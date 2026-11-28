@@ -402,10 +402,17 @@ object MediaSourceFactoryHelper {
         val ctx = context ?: com.example.MainApplication.appContext
         val upstreamFactory = DefaultDataSource.Factory(ctx, httpDsFactory)
 
-        // Don't cache local localhost / 127.0.0.1 streams or Bilibili signed range streams
-        // (CacheDataSource fragments range requests into 4MB chunks which triggers 403/stalls on Bilibili CDNs)
+        // Don't wrap localhost, Bilibili, YouTube CDN (googlevideo.com), HLS (.m3u8), DASH (.mpd), or Matroska (.mkv)
+        // in 4MB fragment CacheDataSource — direct streaming starts immediately without Main-thread SQLite lock or range-chunk throttling.
         val lowerTarget = targetUrl.lowercase()
         val isLocalHost = lowerTarget.contains("127.0.0.1") || lowerTarget.contains("localhost")
+        val isDirectFastStream = lowerTarget.contains("googlevideo.com") ||
+                lowerTarget.contains(".m3u8") ||
+                lowerTarget.contains("/hls/") ||
+                lowerTarget.contains(".mpd") ||
+                lowerTarget.contains(".mkv") ||
+                streamData?.providerId == "youtube" ||
+                streamData?.providerId == "olamovies"
         val isBiliStream = lowerTarget.contains("bilibili") || lowerTarget.contains("bilivideo") ||
                 lowerTarget.contains("biliapi") || lowerTarget.contains("hdslb") ||
                 lowerTarget.contains("szbdyd") || lowerTarget.contains("mcdn") ||
@@ -415,7 +422,7 @@ object MediaSourceFactoryHelper {
                 lowerTarget.contains("mirrorhw") || lowerTarget.contains("mirrorbos") ||
                 lowerTarget.contains("mirror08c") || lowerTarget.contains("bstar") ||
                 lowerTarget.contains("biliintl") || streamData?.providerId?.startsWith("bilibili") == true
-        if (isLocalHost || isBiliStream) {
+        if (isLocalHost || isBiliStream || isDirectFastStream) {
             return upstreamFactory
         }
 
@@ -541,35 +548,10 @@ object MediaSourceFactoryHelper {
                 (rawUrl.contains("/embed/", ignoreCase = true) && !rawUrl.contains(".mp4") && !rawUrl.contains(".m3u8"))
         if (isEmbedWebUrl) return null
 
-        val subtitleConfigs = mutableListOf<MediaItem.SubtitleConfiguration>()
-        if (captionOption != null && !captionOption.url.isNullOrEmpty()) {
-            val cleanCapUrl = sanitizeMediaUrl(captionOption.url)
-            if (cleanCapUrl != null) {
-                val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(cleanCapUrl))
-                    .setMimeType(MimeTypes.TEXT_VTT)
-                    .setLanguage(captionOption.languageCode)
-                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    .build()
-                subtitleConfigs.add(subtitleConfig)
-            }
-        }
-
-        if (streamOption?.subtitles?.isNotEmpty() == true) {
-            streamOption.subtitles.forEach { sub ->
-                val cleanSubUrl = sanitizeMediaUrl(sub.url)
-                if (cleanSubUrl != null) {
-                    val isVtt = sub.format.equals("vtt", ignoreCase = true) || cleanSubUrl.contains(".vtt", ignoreCase = true)
-                    val mimeType = if (isVtt) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
-                    val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(cleanSubUrl))
-                        .setMimeType(mimeType)
-                        .setLanguage(sub.languageCode)
-                        .setLabel(sub.languageName)
-                        .setSelectionFlags(if (sub.languageCode.startsWith("en", ignoreCase = true)) C.SELECTION_FLAG_DEFAULT else 0)
-                        .build()
-                    subtitleConfigs.add(config)
-                }
-            }
-        }
+        // Subtitles are loaded asynchronously by PlaybackSession / SubtitleManager into the Compose overlay.
+        // Do not attach external SubtitleConfigurations into ExoPlayer's MergingMediaSource, which would block
+        // STATE_READY for 5-6s if an external subtitle endpoint times out or returns 404/429.
+        val subtitleConfigs = emptyList<MediaItem.SubtitleConfiguration>()
 
         val vUrl = streamOption?.videoUrl ?: streamOption?.videoStream?.url
         val aUrl = streamOption?.audioUrl ?: streamOption?.audioStream?.url

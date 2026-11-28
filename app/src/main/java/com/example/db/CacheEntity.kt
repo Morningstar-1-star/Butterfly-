@@ -53,6 +53,15 @@ data class BookmarkEntity(
     val channelName: String,
     val thumbnailUrl: String? = null,
     val duration: String = "",
+    val durationSeconds: Long = 0L,
+    val description: String? = null,
+    val category: String? = null,
+    val tagsJson: String = "[]",
+    val primaryCategory: String? = null,
+    val subcategory: String? = null,
+    val tagSource: String = "",
+    val classifiedAt: Long = 0L,
+    val schemaVersion: Int = 0,
     val providerId: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val originalTitle: String = title,
@@ -236,6 +245,9 @@ interface UserDataDao {
 
     @Query("SELECT * FROM watch_later_bookmarks ORDER BY timestamp DESC")
     suspend fun getAllBookmarksList(): List<BookmarkEntity>
+
+    @Query("SELECT * FROM watch_later_bookmarks WHERE videoId = :videoId LIMIT 1")
+    suspend fun getBookmarkById(videoId: String): BookmarkEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBookmark(item: BookmarkEntity)

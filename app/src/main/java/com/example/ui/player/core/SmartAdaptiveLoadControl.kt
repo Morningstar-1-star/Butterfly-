@@ -32,17 +32,17 @@ object SmartAdaptiveLoadControl {
             false
         }
 
-        // Cellular max buffer: 15s (stops runaway mobile data consumption!)
-        // Wi-Fi max buffer: 25s
-        val maxBufferMs = if (isWifi) 25_000 else 15_000
+        // Cellular max buffer: 18s (stops runaway mobile data consumption!)
+        // Wi-Fi max buffer: 30s
+        val maxBufferMs = if (isWifi) 30_000 else 18_000
 
         return DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ 2_000,                       // 2.0s minimum buffer window to prevent stutter at >1.0x speed
-                /* maxBufferMs = */ maxBufferMs,                  // 15s cellular / 25s wifi cap
-                /* bufferForPlaybackMs = */ 450,                  // 450ms ultra-snappy first-frame startup (YouTube-like)
-                /* bufferForPlaybackAfterRebufferMs = */ 1_400    // 1.4s smooth recovery after rebuffer
+                /* minBufferMs = */ 12_000,                       // Continuous 12s ahead buffer so playback never micro-stutters after startup
+                /* maxBufferMs = */ maxBufferMs,                  // 18s cellular / 30s wifi cap
+                /* bufferForPlaybackMs = */ 350,                  // 350ms instant first-frame startup
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000    // 1.0s smooth recovery after rebuffer
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(12_000, true) // 12s back buffer for instant rewind

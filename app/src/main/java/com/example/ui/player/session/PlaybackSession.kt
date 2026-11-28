@@ -148,20 +148,6 @@ class PlaybackSession(private val appContext: Context) {
     private val _isLoopEnabled = MutableStateFlow(false)
     val isLoopEnabled: StateFlow<Boolean> = _isLoopEnabled.asStateFlow()
 
-    private val _loopStartMs = MutableStateFlow<Long?>(null)
-    val loopStartMs: StateFlow<Long?> = _loopStartMs.asStateFlow()
-
-    private val _loopEndMs = MutableStateFlow<Long?>(null)
-    val loopEndMs: StateFlow<Long?> = _loopEndMs.asStateFlow()
-
-    private val _loopCountTarget = MutableStateFlow(0)
-    val loopCountTarget: StateFlow<Int> = _loopCountTarget.asStateFlow()
-
-    private val _loopCountRemaining = MutableStateFlow(0)
-    val loopCountRemaining: StateFlow<Int> = _loopCountRemaining.asStateFlow()
-
-    private var abLoopVideoId: String? = null
-
     private val _videoAspectRatio = MutableStateFlow(16f / 9f)
     val videoAspectRatio: StateFlow<Float> = _videoAspectRatio.asStateFlow()
 
@@ -221,14 +207,6 @@ class PlaybackSession(private val appContext: Context) {
             }
 
             if (state == Player.STATE_ENDED) {
-                val finiteRem = _loopCountRemaining.value
-                if (!_isLoopEnabled.value && _loopCountTarget.value > 0 && finiteRem > 0) {
-                    _loopCountRemaining.value = finiteRem - 1
-                    exo.seekTo(0L)
-                    exo.playWhenReady = true
-                    exo.play()
-                    return
-                }
                 _isPlaying.value = false
                 _isBuffering.value = false
                 _playbackEnded.value = true
@@ -258,16 +236,10 @@ class PlaybackSession(private val appContext: Context) {
             playerCore?.let { core ->
                 val parsed = core.parseAudioTracks(tracks)
                 _audioTracks.value = parsed
-                val prefLang = userPreferredAudioLanguage
-                if (prefLang != null) {
-                    val matching = parsed.find { it.languageCode.equals(prefLang, ignoreCase = true) || it.label.contains(prefLang, ignoreCase = true) }
+                userPreferredAudioLanguage?.let { lang ->
+                    val matching = parsed.find { it.languageCode.equals(lang, ignoreCase = true) || it.label.contains(lang, ignoreCase = true) }
                     if (matching != null && !matching.isSelected) {
                         core.selectAudioTrack(matching)
-                    }
-                } else if (PlaybackPreferences.getInstance(appContext).forceOriginalAudioLanguage.value) {
-                    val originalTrack = core.findOriginalAudioTrack(parsed)
-                    if (originalTrack != null && !originalTrack.isSelected) {
-                        core.selectAudioTrack(originalTrack)
                     }
                 }
             }
@@ -482,26 +454,6 @@ class PlaybackSession(private val appContext: Context) {
             }
         }
 
-        val activeVid = _activeStreamData.value?.videoId
-        if (abLoopVideoId != null && activeVid != abLoopVideoId) {
-            clearAbLoop()
-        }
-        val aMs = _loopStartMs.value
-        val bMs = _loopEndMs.value
-        if (aMs != null && bMs != null && bMs > aMs + 400L && cur >= bMs) {
-            if (_loopCountTarget.value > 0 && _loopCountRemaining.value > 0) {
-                val rem = _loopCountRemaining.value - 1
-                _loopCountRemaining.value = rem
-                if (rem <= 0) {
-                    clearAbLoop()
-                } else {
-                    player.seekTo(aMs)
-                }
-            } else if (_loopCountTarget.value <= 0) {
-                player.seekTo(aMs)
-            }
-        }
-
         SubtitleManager.updatePlaybackPosition(cur)
         smartSkipController.onPositionUpdate(cur)
 
@@ -619,17 +571,6 @@ class PlaybackSession(private val appContext: Context) {
             currentLoadedMediaKey = mediaKey
             resumeController.setPendingResumePosition(effectiveResumePos.takeIf { it > 0L })
 
-            // Auto-enable captions only if user has NOT explicitly closed them
-            if (!userExplicitlyClosedSubtitles) {
-                val initialCaption = captionOption ?: streamData?.captionOptions?.firstOrNull {
-                    it.languageCode.startsWith("en", ignoreCase = true) || it.languageName.contains("english", ignoreCase = true)
-                } ?: streamData?.captionOptions?.firstOrNull()
-
-                if (initialCaption != null) {
-                    selectCaptionOption(appContext ?: context, initialCaption)
-                }
-            }
-
             try {
                 player.playWhenReady = false
                 player.stop()
@@ -673,33 +614,40 @@ class PlaybackSession(private val appContext: Context) {
                     headersCount = streamOption?.headers?.size ?: 0
                 )
 
-                if (streamData?.providerId == "bilibili" || effectivePlayableUrl.contains("bilibili") || effectivePlayableUrl.contains("bilivideo")) {
-                    val host = runCatching { android.net.Uri.parse(effectivePlayableUrl).host }.getOrNull() ?: "unknown"
-                    val protocol = runCatching { android.net.Uri.parse(effectivePlayableUrl).scheme }.getOrNull() ?: "unknown"
-                    Log.i("BilibiliDiagnostics", "Bilibili Stream Prepare: format=${streamOption?.format}, quality=${streamOption?.qualityLabel}, isMuxed=${streamOption?.isMuxed}, protocol=$protocol, host=$host, vUrl=${effectivePlayableUrl.take(120)}")
-                }
-
-                player.playWhenReady = true
                 player.prepare()
+                player.playWhenReady = true
                 _isPlaying.value = true
                 playerCore?.setPlaybackSpeed(_playbackSpeed.value)
 
-                if (streamData != null) {
-                    com.example.smartskip.SmartSkipPlayerEngine.onVideoChanged(
-                        context = appContext,
-                        videoId = streamData.videoId,
-                        durationMs = _durationMs.value,
-                        title = streamData.title,
-                        channelName = streamData.channelName,
-                        providerId = streamData.providerId
-                    )
+                // Defer non-critical subtitle and SmartSkip lookups to background after ExoPlayer has started buffering video
+                if (!userExplicitlyClosedSubtitles) {
+                    val initialCaption = captionOption ?: streamData?.captionOptions?.firstOrNull {
+                        it.languageCode.startsWith("en", ignoreCase = true) || it.languageName.contains("english", ignoreCase = true)
+                    } ?: streamData?.captionOptions?.firstOrNull()
 
-                    SubtitleManager.resolveSubtitlesForPlayback(
-                        context = appContext,
-                        streamData = streamData,
-                        onUsableSubtitleFound = null,
-                        onFallbackToWhisper = null
-                    )
+                    if (initialCaption != null) {
+                        selectCaptionOption(appContext ?: context, initialCaption)
+                    }
+                }
+
+                if (streamData != null) {
+                    scope.launch(Dispatchers.IO) {
+                        com.example.smartskip.SmartSkipPlayerEngine.onVideoChanged(
+                            context = appContext,
+                            videoId = streamData.videoId,
+                            durationMs = _durationMs.value,
+                            title = streamData.title,
+                            channelName = streamData.channelName,
+                            providerId = streamData.providerId
+                        )
+
+                        SubtitleManager.resolveSubtitlesForPlayback(
+                            context = appContext,
+                            streamData = streamData,
+                            onUsableSubtitleFound = null,
+                            onFallbackToWhisper = null
+                        )
+                    }
 
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -708,12 +656,7 @@ class PlaybackSession(private val appContext: Context) {
                                 videoId = streamData.videoId,
                                 title = streamData.title,
                                 channelName = streamData.channelName,
-                                thumbnailUrl = streamData.thumbnailUrl
-                                    ?: if (streamData.providerId == "youtube" && streamData.videoId.length == 11) {
-                                        "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg"
-                                    } else {
-                                        null
-                                    },
+                                thumbnailUrl = "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg",
                                 description = streamData.description,
                                 duration = "",
                                 providerId = streamData.providerId
@@ -797,58 +740,10 @@ class PlaybackSession(private val appContext: Context) {
 
     fun setLoopVideo(enabled: Boolean, context: Context? = null) {
         _isLoopEnabled.value = enabled
-        if (enabled) {
-            _loopCountTarget.value = -1
-            _loopCountRemaining.value = 0
-        } else if (_loopCountTarget.value == -1) {
-            _loopCountTarget.value = 0
-            _loopCountRemaining.value = 0
-        }
         playerCore?.setRepeatMode(if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
         context?.let { ctx ->
             PlaybackPreferences.getInstance(ctx).setLoopVideoEnabled(enabled)
         }
-    }
-
-    fun setLoopCountTarget(count: Int) {
-        _loopCountTarget.value = count
-        if (count < 0) {
-            _loopCountRemaining.value = 0
-            setLoopVideo(true, appContext)
-        } else {
-            _loopCountRemaining.value = count
-            if (_isLoopEnabled.value) {
-                setLoopVideo(false, appContext)
-            }
-        }
-    }
-
-    fun setAbLoopStart(posMs: Long = _currentPositionMs.value) {
-        abLoopVideoId = _activeStreamData.value?.videoId
-        val safeA = posMs.coerceAtLeast(0L)
-        _loopStartMs.value = safeA
-        val curB = _loopEndMs.value
-        if (curB != null && curB <= safeA + 400L) {
-            _loopEndMs.value = null
-        }
-    }
-
-    fun setAbLoopEnd(posMs: Long = _currentPositionMs.value) {
-        abLoopVideoId = _activeStreamData.value?.videoId
-        val curA = _loopStartMs.value ?: 0L
-        if (_loopStartMs.value == null) _loopStartMs.value = curA
-        val safeB = posMs.coerceAtLeast(curA + 500L)
-        _loopEndMs.value = safeB
-    }
-
-    fun clearAbLoop() {
-        _loopStartMs.value = null
-        _loopEndMs.value = null
-        abLoopVideoId = null
-    }
-
-    fun setSkipSilenceEnabled(enabled: Boolean) {
-        playerCore?.setSkipSilenceEnabled(enabled)
     }
 
     fun setSubtitleMode(mode: SubtitleMode) {
@@ -1043,7 +938,6 @@ class PlaybackSession(private val appContext: Context) {
         }
         currentLoadedMediaKey = null
         _activeStreamData.value = null
-        clearAbLoop()
         queueManager.reset()
         _progressFraction.value = 0f
         _currentPositionMs.value = 0L
@@ -1066,7 +960,6 @@ class PlaybackSession(private val appContext: Context) {
         urlRetryCountMap.clear()
         currentLoadedMediaKey = null
         _activeStreamData.value = null
-        clearAbLoop()
         queueManager.reset()
         _isPlaying.value = false
         playerCore?.release()
@@ -1088,10 +981,6 @@ class PlaybackSession(private val appContext: Context) {
         _firstFrameRendered.value = false
         _playbackEnded.value = false
         _isPlaying.value = true
-        clearAbLoop()
-        if (_loopCountTarget.value > 0) {
-            _loopCountRemaining.value = _loopCountTarget.value
-        }
         playerCore?.setPlaybackSpeed(_playbackSpeed.value)
 
         com.example.smartskip.SmartSkipPlayerEngine.onVideoChanged(

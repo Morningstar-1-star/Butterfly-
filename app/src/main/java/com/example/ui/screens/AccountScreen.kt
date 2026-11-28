@@ -1923,7 +1923,7 @@ private fun VideoListBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
-                                 val vTags = remember(video.id) {
+                                 val vTags = remember(video.id, video.primaryCategory, video.subcategory, video.tags) {
                                     com.example.util.SmartTagExtractor.extractTags(video, maxTags = 4)
                                 }
                                 if (vTags.isNotEmpty()) {

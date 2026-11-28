@@ -16,10 +16,14 @@ import com.example.model.ProviderType
 import com.example.model.StreamData
 import com.example.model.VideoItem
 import com.example.util.AppConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -187,13 +191,6 @@ object OlaMoviesProvider {
         } else {
             absolute
         }
-    }
-
-    private fun isUpstreamOriginDown(status: Int, html: String): Boolean {
-        return status in 520..530 ||
-            html.contains("Connection timed out", ignoreCase = true) ||
-            html.contains("error code: 522", ignoreCase = true) ||
-            html.contains("error code: 1016", ignoreCase = true)
     }
 
     private fun isCloudflareChallenge(status: Int, html: String): Boolean {
@@ -523,37 +520,87 @@ object OlaMoviesProvider {
         return metaCache[path]
     }
 
-    /**
-     * Stage 1 Details parser: Fetches the movie/series page via Worker, parses Next.js Flight
-     * release blocks into quality/episode links, and enriches metadata.
-     */
+    fun extractCleanCinemaTitle(rawTitle: String, fallbackPath: String = ""): Pair<String, Int?> {
+        val yearFromTitle = Regex("""\b(19\d{2}|20\d{2})\b""").find(rawTitle)?.value?.toIntOrNull()
+        val yearFromPath = Regex("""-(19\d{2}|20\d{2})(?:-|/|$)""").find(fallbackPath)?.groupValues?.get(1)?.toIntOrNull()
+        val year = yearFromTitle ?: yearFromPath
+
+        var cleaned = rawTitle
+            .replace(Regex("""\s*\|.*$"""), "")
+            .replace(Regex("""\s*Download.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\[.*?\]"""), " ")
+            .replace(Regex("""\(.*?\)"""), " ")
+            .replace(
+                Regex(
+                    """(?i)\b(19\d{2}|20\d{2}|480p|720p|1080p|2160p|4k|uhd|season\s*\d+|s\d{1,2}(?:e\d{1,3})?|ep(?:isode)?\s*\d+|complete|bluray|blu-ray|web-dl|webdl|webrip|hdrip|hdts|camrip|dvdrip|remux|x264|x265|hevc|av1|10bit|8bit|dual\s*audio|multi\s*audio|hindi|english|tamil|telugu|malayalam|kannada|punjabi|esub|msub|org|uncut|extended|imax)\b.*$"""
+                ),
+                ""
+            )
+            .replace(Regex("""[-–—:|]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        if (cleaned.length < 2 && fallbackPath.isNotBlank()) {
+            cleaned = fallbackPath.trimEnd('/').substringAfterLast('/')
+                .replace(Regex("""-(19\d{2}|20\d{2}).*$"""), "")
+                .replace(Regex("""(?i)-(480p|720p|1080p|2160p|4k|season-\d+|s\d+).*$"""), "")
+                .replace('-', ' ')
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        return Pair(cleaned.ifBlank { rawTitle.trim() }, year)
+    }
+
     suspend fun getMeta(linkOrId: String, context: Context? = null): OlaMetaResult = withContext(Dispatchers.IO) {
         val path = extractPath(linkOrId)
         metaCache[path]?.let { cached ->
-            if (cached.directLinks.isNotEmpty()) return@withContext cached
+            if (cached.directLinks.isNotEmpty() || cached.title.isNotBlank()) return@withContext cached
         }
 
         val baseUrl = getBaseUrl()
         val pageUrl = "$baseUrl$path"
-        val (status, html) = workerGet(pageUrl, mapOf("Referer" to "$baseUrl/"))
-
-        if (isCloudflareChallenge(status, html)) {
-            throw OlaMoviesException("OlaMovies is showing a browser check (HTTP $status). Try refreshing or updating the OlaMovies domain in Settings.")
+        val (status, html) = try {
+            withTimeoutOrNull(5500L) {
+                workerGet(pageUrl, mapOf("Referer" to "$baseUrl/"))
+            } ?: Pair(0, "")
+        } catch (_: Exception) {
+            Pair(0, "")
         }
-        if (status !in 200..299 || html.isBlank()) {
-            throw OlaMoviesException("Failed to load OlaMovies details page (HTTP $status).")
+
+        val slugTitle = path.trimEnd('/').substringAfterLast('/')
+            .replace('-', ' ')
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val isSeriesFromPath = Regex("^/(tv-series|tv-shows)/").containsMatchIn(path) ||
+            Regex("\\b(season|s\\d{2})\\b", RegexOption.IGNORE_CASE).containsMatchIn(path)
+
+        if (status !in 200..299 || html.isBlank() || isCloudflareChallenge(status, html)) {
+            val (cleanSlug, year) = extractCleanCinemaTitle(slugTitle, path)
+            val fallbackTitle = if (year != null) "$cleanSlug ($year)" else cleanSlug.ifBlank { slugTitle }
+            return@withContext OlaMetaResult(
+                path = path,
+                title = fallbackTitle,
+                synopsis = "Direct Cinema Stream • $fallbackTitle",
+                posterUrl = "",
+                backdropUrl = "",
+                imdbId = "",
+                isSeries = isSeriesFromPath,
+                directLinks = emptyList(),
+                cast = emptyList(),
+                rating = ""
+            )
         }
 
         val doc = Jsoup.parse(html)
         val rawTitle = doc.selectFirst("title")?.text()?.trim().orEmpty()
-        var title = rawTitle
+        val title = rawTitle
             .replace(Regex("\\s*\\|\\s*OlaMovies.*$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*Download.*$", RegexOption.IGNORE_CASE), "")
             .trim()
-            .ifBlank { path.substringAfterLast('/').replace('-', ' ') }
+            .ifBlank { slugTitle }
 
-        var synopsis = doc.selectFirst("meta[name=description]")?.attr("content")?.trim().orEmpty()
-        val isSeries = Regex("^/(tv-series|tv-shows)/").containsMatchIn(path) ||
+        val synopsis = doc.selectFirst("meta[name=description]")?.attr("content")?.trim().orEmpty()
+        val isSeries = isSeriesFromPath ||
             Regex("\\bseason\\b", RegexOption.IGNORE_CASE).containsMatchIn(title)
 
         val blob = extractFlightBlob(html)
@@ -624,86 +671,24 @@ object OlaMoviesProvider {
             collectItems(rel.optJSONArray("packs"), isPack = true)
         }
 
-        // Best-effort poster & IMDb ID lookup via /api/search + Cinemeta (matching meta.js)
-        var poster = ""
-        var background = ""
-        var imdbId = ""
-        val cast = mutableListOf<String>()
-        var rating = ""
-
-        val slug = path.trimEnd('/').substringAfterLast('/')
-            .replace(Regex("-(19|20)\\d{2}$"), "")
-            .replace('-', ' ')
-
-        if (slug.isNotBlank()) {
-            try {
-                val searchUrl = "$baseUrl/api/search?q=${URLEncoder.encode(slug, "UTF-8")}&limit=8"
-                val (_, sBody) = workerGet(
-                    searchUrl,
-                    mapOf("Accept" to "application/json", "Referer" to "$baseUrl/")
-                )
-                if (sBody.isNotBlank()) {
-                    val sJson = JSONObject(sBody)
-                    val items = sJson.optJSONArray("items")
-                    if (items != null) {
-                        var hit: JSONObject? = null
-                        for (i in 0 until items.length()) {
-                            val obj = items.optJSONObject(i) ?: continue
-                            if (obj.optString("url") == path) {
-                                hit = obj
-                                break
-                            }
-                        }
-                        if (hit == null && items.length() > 0) {
-                            hit = items.optJSONObject(0)
-                        }
-                        if (hit != null) {
-                            val rawImg = hit.optString("poster").ifBlank { hit.optString("image") }
-                            poster = normalizePosterUrl(rawImg, baseUrl)
-                            val im = Pattern.compile("/posters/(tt\\d+)/").matcher(rawImg)
-                            if (im.find()) {
-                                imdbId = im.group(1) ?: ""
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
+        var poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
+            ?.let { normalizePosterUrl(it, baseUrl) }
+            .orEmpty()
+        if (poster.isBlank()) {
+            poster = cardImage(doc, baseUrl)
         }
 
+        var imdbId = ""
+        val imFromPoster = Pattern.compile("/posters/(tt\\d+)/").matcher(poster)
+        if (imFromPoster.find()) {
+            imdbId = imFromPoster.group(1) ?: ""
+        }
         if (imdbId.isBlank()) {
             val m = Pattern.compile("(tt\\d{7,9})").matcher(html)
             if (m.find()) imdbId = m.group(1) ?: ""
         }
-
-        if (imdbId.isNotBlank()) {
-            try {
-                val cmType = if (isSeries) "series" else "movie"
-                val (_, cmBody) = directGet("https://v3-cinemeta.strem.io/meta/$cmType/$imdbId.json")
-                if (cmBody.isNotBlank()) {
-                    val cm = JSONObject(cmBody).optJSONObject("meta")
-                    if (cm != null) {
-                        val cmPoster = cm.optString("poster").trim()
-                        val cmBg = cm.optString("background").trim()
-                        if (cmPoster.isNotBlank() && poster.isBlank()) poster = cmPoster
-                        if (cmBg.isNotBlank()) background = cmBg
-                        val cmDesc = cm.optString("description").trim()
-                        if (cmDesc.isNotBlank()) synopsis = cmDesc
-                        rating = cm.optString("imdbRating").trim()
-                        val castArr = cm.optJSONArray("cast")
-                        if (castArr != null) {
-                            for (i in 0 until castArr.length().coerceAtMost(6)) {
-                                val actor = castArr.optString(i).trim()
-                                if (actor.isNotBlank()) cast.add(actor)
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-            if (poster.isBlank()) {
-                poster = "https://images.metahub.space/poster/medium/$imdbId/img"
-            }
+        if (poster.isBlank() && imdbId.isNotBlank()) {
+            poster = "https://images.metahub.space/poster/medium/$imdbId/img"
         }
 
         val result = OlaMetaResult(
@@ -711,12 +696,12 @@ object OlaMoviesProvider {
             title = title,
             synopsis = synopsis,
             posterUrl = poster,
-            backdropUrl = background.ifBlank { poster },
+            backdropUrl = poster,
             imdbId = imdbId,
             isSeries = isSeries,
             directLinks = allDirectLinks,
-            cast = cast,
-            rating = rating
+            cast = emptyList(),
+            rating = ""
         )
         metaCache[path] = result
         result
@@ -907,14 +892,9 @@ object OlaMoviesProvider {
         if (isWorkerAllowedHost(url)) {
             try {
                 val (status, html) = workerGet(url, mapOf("Referer" to "$baseUrl/"))
-                if (isUpstreamOriginDown(status, html)) {
-                    throw OlaMoviesException("OlaMovies link shortener server is offline (HTTP $status).")
-                }
                 if (status in 200..399 && !isCloudflareChallenge(status, html) && html.isNotBlank()) {
                     return Triple(status, url, html)
                 }
-            } catch (e: OlaMoviesException) {
-                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Worker fetchShortenerPage note for $url: ${e.message}")
             }
@@ -1428,11 +1408,12 @@ object OlaMoviesProvider {
             val parentPath = parts.getOrNull(2).orEmpty()
             val parentMeta = if (parentPath.isNotBlank()) metaCache[parentPath] else null
 
-            val cleanTitle = (parentMeta?.title ?: qualityLabel)
-                .replace(Regex("""\s*\(\d{4}\).*"""), "")
-                .replace(Regex("""\s*Download.*$""", RegexOption.IGNORE_CASE), "")
-                .trim()
-            val isSeries = parentMeta?.isSeries ?: (qualityLabel.contains("episode", true) || qualityLabel.contains("ep", true))
+            val (cleanTitle, _) = extractCleanCinemaTitle(parentMeta?.title ?: qualityLabel, parentPath)
+            val isSeries = parentMeta?.isSeries ?: (
+                parentPath.contains("/tv-", true) ||
+                    qualityLabel.contains("episode", true) ||
+                    qualityLabel.contains("ep", true)
+                )
             val epNum = Regex("""(?i)\b(?:ep|episode)\s*(\d+)\b""").find(qualityLabel)?.groupValues?.get(1)?.toIntOrNull()
                 ?: Regex("""(?i)s\d+e(\d+)""").find(qualityLabel)?.groupValues?.get(1)?.toIntOrNull()
                 ?: 1
@@ -1440,20 +1421,23 @@ object OlaMoviesProvider {
                 ?: Regex("""(?i)s(\d+)e\d+""").find(qualityLabel)?.groupValues?.get(1)?.toIntOrNull()
                 ?: 1
 
-            val options = coroutineScope {
-                val shortenerDeferred = async {
+            val cinemaList = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
+            val resolvedHosterList = java.util.Collections.synchronizedList(mutableListOf<OlaResolvedStream>())
+
+            coroutineScope {
+                val workerScope = CoroutineScope(coroutineContext + SupervisorJob())
+                workerScope.launch {
                     try {
-                        withTimeoutOrNull(7500L) {
+                        val list = withTimeoutOrNull(6000L) {
                             resolveStreamForLink(shortenerUrl, context)
                         }.orEmpty()
+                        resolvedHosterList.addAll(list)
                     } catch (e: Exception) {
                         Log.w(TAG, "resolveStreamForLink failed for $shortenerUrl: ${e.message}")
-                        emptyList()
                     }
                 }
 
-                val fastCinemaDeferred = async {
-                    val cinemaList = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
+                workerScope.launch {
                     try {
                         var tmdbId = ""
                         if (parentMeta?.imdbId?.isNotBlank() == true && parentMeta.imdbId.startsWith("tt")) {
@@ -1462,135 +1446,141 @@ object OlaMoviesProvider {
                         if (tmdbId.isBlank() && cleanTitle.isNotBlank()) {
                             tmdbId = com.example.util.TMDBHelper.resolveTmdbAndImdb(cleanTitle, if (isSeries) "tv" else "movie").first ?: ""
                         }
-                        coroutineScope {
-                            val jobs = mutableListOf<Job>()
-                            if (tmdbId.isNotBlank() && context != null) {
-                                val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
-                                    tmdbId = tmdbId,
-                                    mediaType = if (isSeries) "tv" else "movie",
-                                    title = cleanTitle,
-                                    season = seasonNum,
-                                    episode = epNum
-                                )
-                                jobs += launch {
-                                    try {
-                                        val cinemaStreams = withTimeoutOrNull(8000L) {
-                                            com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(context, tmdbReq)
-                                        }.orEmpty()
-                                        cinemaStreams.forEach { st ->
-                                            cinemaList.add(
-                                                st.copy(
-                                                    qualityLabel = "$qualityLabel • ${st.qualityLabel.substringBefore(" •")}",
-                                                    sourceName = "OlaMovies Direct",
-                                                    releaseTitle = parentMeta?.title ?: cleanTitle
-                                                )
+                        if (tmdbId.isNotBlank() && context != null) {
+                            val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
+                                tmdbId = tmdbId,
+                                mediaType = if (isSeries) "tv" else "movie",
+                                title = cleanTitle,
+                                season = seasonNum,
+                                episode = epNum
+                            )
+                            workerScope.launch {
+                                try {
+                                    val cinemaStreams = withTimeoutOrNull(6500L) {
+                                        com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(context, tmdbReq)
+                                    }.orEmpty()
+                                    cinemaStreams.forEach { st ->
+                                        cinemaList.add(
+                                            st.copy(
+                                                qualityLabel = "$qualityLabel • ${st.qualityLabel.substringBefore(" •")}",
+                                                sourceName = "OlaMovies Direct",
+                                                releaseTitle = parentMeta?.title ?: cleanTitle
                                             )
-                                        }
-                                    } catch (_: Exception) {}
-                                }
-                                jobs += launch {
-                                    try {
-                                        val wasmStreams = withTimeoutOrNull(7500L) {
-                                            com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
-                                                context = context,
-                                                tmdbId = tmdbId,
-                                                isTv = isSeries,
-                                                season = seasonNum,
-                                                episode = epNum,
-                                                title = cleanTitle,
-                                                providerName = "OlaMovies"
-                                            )
-                                        }.orEmpty()
-                                        cinemaList.addAll(wasmStreams)
-                                    } catch (_: Exception) {}
-                                }
-                                jobs += launch {
-                                    try {
-                                        val nuvioStreams = withTimeoutOrNull(8500L) {
-                                            com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(context, tmdbReq)
-                                        }.orEmpty()
-                                        nuvioStreams.forEach { st ->
-                                            cinemaList.add(
-                                                st.copy(
-                                                    qualityLabel = "$qualityLabel • ${st.qualityLabel}",
-                                                    sourceName = "OlaMovies (${st.sourceName.ifBlank { "Nuvio" }})",
-                                                    releaseTitle = parentMeta?.title ?: cleanTitle
-                                                )
-                                            )
-                                        }
-                                    } catch (_: Exception) {}
-                                }
+                                        )
+                                    }
+                                } catch (_: Exception) {}
                             }
-                            if (cleanTitle.isNotBlank()) {
-                                jobs += launch {
-                                    try {
-                                        val unified = withTimeoutOrNull(22000L) {
-                                            com.example.vega.VegaProviderClient.resolveUnified(
-                                                title = cleanTitle,
-                                                tmdbId = tmdbId,
-                                                isTv = isSeries,
-                                                season = seasonNum,
-                                                episode = epNum
+                            workerScope.launch {
+                                try {
+                                    val wasmStreams = withTimeoutOrNull(6500L) {
+                                        com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
+                                            context = context,
+                                            tmdbId = tmdbId,
+                                            isTv = isSeries,
+                                            season = seasonNum,
+                                            episode = epNum,
+                                            title = cleanTitle,
+                                            providerName = "OlaMovies"
+                                        )
+                                    }.orEmpty()
+                                    cinemaList.addAll(wasmStreams)
+                                } catch (_: Exception) {}
+                            }
+                            workerScope.launch {
+                                try {
+                                    val nuvioStreams = withTimeoutOrNull(7000L) {
+                                        com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(context, tmdbReq)
+                                    }.orEmpty()
+                                    nuvioStreams.forEach { st ->
+                                        cinemaList.add(
+                                            st.copy(
+                                                qualityLabel = "$qualityLabel • ${st.qualityLabel}",
+                                                sourceName = "OlaMovies (${st.sourceName.ifBlank { "Nuvio" }})",
+                                                releaseTitle = parentMeta?.title ?: cleanTitle
                                             )
-                                        }.orEmpty()
-                                        unified.forEach { st ->
-                                            cinemaList.add(
-                                                PlayableStreamOption(
-                                                    qualityLabel = "$qualityLabel • ${st.quality.ifBlank { "HD" }} • ${st.server}",
-                                                    format = st.format.lowercase(),
-                                                    isMuxed = true,
-                                                    videoUrl = st.url,
-                                                    audioUrl = null,
-                                                    providerType = ProviderType.DIRECT,
-                                                    headers = st.headers,
-                                                    sourceName = "OlaMovies (${st.server})",
-                                                    releaseTitle = parentMeta?.title ?: cleanTitle
-                                                )
+                                        )
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        if (cleanTitle.isNotBlank()) {
+                            workerScope.launch {
+                                try {
+                                    val unified = withTimeoutOrNull(7000L) {
+                                        com.example.vega.VegaProviderClient.resolveUnified(
+                                            title = cleanTitle,
+                                            tmdbId = tmdbId,
+                                            isTv = isSeries,
+                                            season = seasonNum,
+                                            episode = epNum
+                                        )
+                                    }.orEmpty()
+                                    unified.forEach { st ->
+                                        cinemaList.add(
+                                            PlayableStreamOption(
+                                                qualityLabel = "$qualityLabel • ${st.quality.ifBlank { "HD" }} • ${st.server}",
+                                                format = st.format.lowercase(),
+                                                isMuxed = true,
+                                                videoUrl = st.url,
+                                                audioUrl = null,
+                                                providerType = ProviderType.DIRECT,
+                                                headers = st.headers,
+                                                sourceName = "OlaMovies (${st.server})",
+                                                releaseTitle = parentMeta?.title ?: cleanTitle
                                             )
-                                        }
-                                    } catch (_: Exception) {}
-                                }
+                                        )
+                                    }
+                                } catch (_: Exception) {}
                             }
                         }
                     } catch (e: Exception) {
                         Log.w(TAG, "On-demand cinema stream resolution note: ${e.message}")
                     }
-                    cinemaList.toList()
                 }
 
-                val resolvedStreams = shortenerDeferred.await()
-                val cinemaStreams = fastCinemaDeferred.await()
-                val merged = mutableListOf<PlayableStreamOption>()
-                for (s in resolvedStreams) {
-                    val isHls = s.link.contains(".m3u8", ignoreCase = true)
-                    merged.add(
-                        PlayableStreamOption(
-                            qualityLabel = "$qualityLabel • ${s.server}",
-                            format = if (isHls) "hls" else s.type.ifBlank { "mkv" },
-                            isMuxed = true,
-                            videoUrl = s.link,
-                            audioUrl = null,
-                            providerType = ProviderType.DIRECT,
-                            headers = s.headers,
-                            sourceName = "OlaMovies (${s.server})"
-                        )
-                    )
+                val startWait = System.currentTimeMillis()
+                var firstHitAt = 0L
+                while (System.currentTimeMillis() - startWait < 7500L) {
+                    val hasPlayable = cinemaList.isNotEmpty() || resolvedHosterList.isNotEmpty()
+                    if (hasPlayable) {
+                        if (firstHitAt == 0L) firstHitAt = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - firstHitAt >= 650L) break
+                    }
+                    delay(120L)
                 }
-                merged.addAll(cinemaStreams)
-                merged.distinctBy { it.videoUrl }.toMutableList()
+                workerScope.cancel()
             }
 
-            if (options.isEmpty()) {
+            val options = mutableListOf<PlayableStreamOption>()
+            options.addAll(cinemaList.filter { !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", true) })
+            for (s in resolvedHosterList) {
+                val isHls = s.link.contains(".m3u8", ignoreCase = true)
+                options.add(
+                    PlayableStreamOption(
+                        qualityLabel = "$qualityLabel • ${s.server}",
+                        format = if (isHls) "hls" else s.type.ifBlank { "mkv" },
+                        isMuxed = true,
+                        videoUrl = s.link,
+                        audioUrl = null,
+                        providerType = ProviderType.DIRECT,
+                        headers = s.headers,
+                        sourceName = "OlaMovies (${s.server})"
+                    )
+                )
+            }
+            val dedupedOptions = options.distinctBy { it.videoUrl }.toMutableList()
+
+            if (dedupedOptions.isEmpty()) {
                 throw OlaMoviesException("No playable streams available for $qualityLabel")
             }
 
-            val primary = options.first()
+            val primary = dedupedOptions.first()
 
             if (parentMeta != null) {
                 for (dl in parentMeta.directLinks) {
                     if (dl.link == shortenerUrl) continue
                     val fullLabel = "${dl.quality} • ${dl.title}"
-                    options.add(
+                    dedupedOptions.add(
                         PlayableStreamOption(
                             qualityLabel = fullLabel,
                             format = "mkv",
@@ -1615,7 +1605,7 @@ object OlaMoviesProvider {
                 description = parentMeta?.synopsis ?: "",
                 viewCount = 0L,
                 likeCount = 0L,
-                availableStreamOptions = options,
+                availableStreamOptions = dedupedOptions,
                 selectedStreamOption = primary,
                 hlsUrl = if (primary.videoUrl?.contains(".m3u8", ignoreCase = true) == true) primary.videoUrl else null,
                 relatedVideos = emptyList(),
@@ -1626,142 +1616,125 @@ object OlaMoviesProvider {
             )
         }
 
-        // Case B: Standard movie/series page -> Stage 1 (getMeta) + Parallel Stage 2 (Shortener + Fast TMDB/Nuvio/VidSrc Race)
-        val meta = getMeta(raw, context)
-
-        // Prefer 1080p or 720p first for fastest initial playback, then 2160p/4K or other links
-        val orderedLinks = meta.directLinks.sortedBy { dl ->
-            when {
-                dl.quality.equals("1080p", ignoreCase = true) -> 0
-                dl.quality.equals("720p", ignoreCase = true) -> 1
-                dl.quality.equals("2160p", ignoreCase = true) -> 2
-                dl.quality.equals("480p", ignoreCase = true) -> 3
-                else -> 4
-            }
-        }
+        // Case B: Standard movie/series page -> Parallel Stage 1 (getMeta) + Stage 2 (Fast TMDB/VidSrc/Nuvio/Unified + Shortener Race)
+        val path = extractPath(raw)
+        val (slugSearchTitle, slugYear) = extractCleanCinemaTitle("", path)
+        val isSeriesGuess = Regex("^/(tv-series|tv-shows)/").containsMatchIn(path) ||
+            Regex("\\b(season|s\\d{2})\\b", RegexOption.IGNORE_CASE).containsMatchIn(path)
+        val seasonGuess = Regex("""(?i)(?:season[-_\s]*|s)(\d{1,2})""").find(path)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
         var resolvedStreams: List<OlaResolvedStream>? = null
         var chosenLink: OlaDirectLink? = null
         var lastResolveError: String? = null
         val cinemaOptions = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
 
-        val cleanSearchTitle = com.example.util.TMDBHelper.cleanTitleForSearch(meta.title)
-            .ifBlank {
-                meta.title
-                    .replace(Regex("""\s*\(\d{4}\).*"""), "")
-                    .replace(Regex("""\s*Download.*$""", RegexOption.IGNORE_CASE), "")
-                    .trim()
-            }
-        val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(meta.title)?.value?.toIntOrNull()
+        val metaDeferred = CoroutineScope(coroutineContext).async {
+            getMeta(raw, context)
+        }
+
+        val cachedTitle = metaCache[path]?.title.orEmpty()
+        val (initialCleanTitle, initialYear) = extractCleanCinemaTitle(cachedTitle, path)
+        val effectiveSearchTitle = initialCleanTitle.ifBlank { slugSearchTitle }
+        val effectiveYear = initialYear ?: slugYear
 
         coroutineScope {
-            // Branch 1: Try OlaMovies shortener/hoster links with a strict 7.5s cap so it never blocks playback
-            val shortenerJob = launch {
-                withTimeoutOrNull(7500L) {
-                    for (candidate in orderedLinks.take(2)) {
-                        try {
-                            val streams = resolveStreamForLink(candidate.link, context)
-                            if (streams.isNotEmpty()) {
-                                resolvedStreams = streams
-                                chosenLink = candidate
-                                break
-                            }
-                        } catch (e: Exception) {
-                            lastResolveError = e.message
-                            Log.w(TAG, "Candidate link note (${candidate.title} - ${candidate.link}): ${e.message}")
-                            if (e.message?.contains("shortener", ignoreCase = true) == true ||
-                                e.message?.contains("Cloudflare", ignoreCase = true) == true ||
-                                e.message?.contains("offline", ignoreCase = true) == true
-                            ) break
-                        }
-                    }
-                }
-            }
+            val raceScope = CoroutineScope(coroutineContext + SupervisorJob())
 
-            // Branch 2: Concurrently resolve fast direct HLS/MP4 streams via TMDB + VidSrc + Nuvio + Butterfly Unified
-            val cinemaJob = launch {
+            // Branch 1: Fast direct HLS/MP4 streams via TMDB + VidSrc WASM + Nuvio + Butterfly Unified
+            val cinemaJob = raceScope.launch {
                 try {
                     var tmdbId = ""
-                    if (meta.imdbId.isNotBlank() && meta.imdbId.startsWith("tt")) {
-                        val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(meta.imdbId, if (meta.isSeries) "tv" else "movie")
+                    val cachedImdb = metaCache[path]?.imdbId.orEmpty()
+                    if (cachedImdb.isNotBlank() && cachedImdb.startsWith("tt")) {
+                        val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(cachedImdb, if (isSeriesGuess) "tv" else "movie")
                         tmdbId = found.first ?: ""
                     }
-                    if (tmdbId.isBlank() && cleanSearchTitle.isNotBlank()) {
-                        val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(cleanSearchTitle, if (meta.isSeries) "tv" else "movie")
+                    if (tmdbId.isBlank() && effectiveSearchTitle.isNotBlank()) {
+                        val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(effectiveSearchTitle, if (isSeriesGuess) "tv" else "movie")
                         tmdbId = found.first ?: ""
+                        if (tmdbId.isBlank()) {
+                            val altFound = com.example.util.TMDBHelper.resolveTmdbAndImdb(effectiveSearchTitle, if (isSeriesGuess) "movie" else "tv")
+                            tmdbId = altFound.first ?: ""
+                        }
                     }
 
-                    coroutineScope {
-                        if (tmdbId.isNotBlank() && context != null) {
-                            val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
-                                tmdbId = tmdbId,
-                                mediaType = if (meta.isSeries) "tv" else "movie",
-                                title = cleanSearchTitle,
-                                year = year?.toString() ?: "",
-                                season = 1,
-                                episode = 1
-                            )
-                            launch {
-                                try {
-                                    val tmdbStreams = withTimeoutOrNull(8000L) {
-                                        com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(context, tmdbReq)
-                                    }.orEmpty()
-                                    tmdbStreams.forEach { st ->
+                    if (tmdbId.isNotBlank() && context != null) {
+                        val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
+                            tmdbId = tmdbId,
+                            mediaType = if (isSeriesGuess) "tv" else "movie",
+                            title = effectiveSearchTitle,
+                            year = effectiveYear?.toString() ?: "",
+                            season = seasonGuess,
+                            episode = 1
+                        )
+                        raceScope.launch {
+                            try {
+                                val tmdbStreams = withTimeoutOrNull(6500L) {
+                                    com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(context, tmdbReq)
+                                }.orEmpty()
+                                tmdbStreams.forEach { st ->
+                                    if (!st.videoUrl.isNullOrBlank() && !st.format.equals("embed", true)) {
                                         cinemaOptions.add(
                                             st.copy(
                                                 qualityLabel = "OlaMovies • ${st.qualityLabel.substringBefore(" •")}",
                                                 sourceName = "OlaMovies Direct",
-                                                releaseTitle = meta.title
+                                                releaseTitle = effectiveSearchTitle
                                             )
                                         )
                                     }
-                                } catch (_: Exception) {}
-                            }
-                            launch {
-                                try {
-                                    val wasmStreams = withTimeoutOrNull(7500L) {
-                                        com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
-                                            context = context,
-                                            tmdbId = tmdbId,
-                                            isTv = meta.isSeries,
-                                            season = 1,
-                                            episode = 1,
-                                            title = meta.title,
-                                            providerName = "OlaMovies"
-                                        )
-                                    }.orEmpty()
-                                    cinemaOptions.addAll(wasmStreams)
-                                } catch (_: Exception) {}
-                            }
-                            launch {
-                                try {
-                                    val nuvioStreams = withTimeoutOrNull(8500L) {
-                                        com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(context, tmdbReq)
-                                    }.orEmpty()
-                                    nuvioStreams.forEach { st ->
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        raceScope.launch {
+                            try {
+                                val wasmStreams = withTimeoutOrNull(6500L) {
+                                    com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
+                                        context = context,
+                                        tmdbId = tmdbId,
+                                        isTv = isSeriesGuess,
+                                        season = seasonGuess,
+                                        episode = 1,
+                                        title = effectiveSearchTitle,
+                                        providerName = "OlaMovies"
+                                    )
+                                }.orEmpty()
+                                cinemaOptions.addAll(wasmStreams.filter { !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", true) })
+                            } catch (_: Exception) {}
+                        }
+                        raceScope.launch {
+                            try {
+                                val nuvioStreams = withTimeoutOrNull(7000L) {
+                                    com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(context, tmdbReq)
+                                }.orEmpty()
+                                nuvioStreams.forEach { st ->
+                                    if (!st.videoUrl.isNullOrBlank() && !st.format.equals("embed", true)) {
                                         cinemaOptions.add(
                                             st.copy(
                                                 qualityLabel = "OlaMovies • ${st.qualityLabel}",
                                                 sourceName = "OlaMovies (${st.sourceName.ifBlank { "Nuvio" }})",
-                                                releaseTitle = meta.title
+                                                releaseTitle = effectiveSearchTitle
                                             )
                                         )
                                     }
-                                } catch (_: Exception) {}
-                            }
+                                }
+                            } catch (_: Exception) {}
                         }
+                    }
 
-                        if (cleanSearchTitle.isNotBlank() || tmdbId.isNotBlank()) {
-                            launch {
-                                try {
-                                    val serverStreams = withTimeoutOrNull(22000L) {
-                                        com.example.vega.VegaProviderClient.resolveUnified(
-                                            title = cleanSearchTitle,
-                                            tmdbId = tmdbId,
-                                            isTv = meta.isSeries
-                                        )
-                                    }.orEmpty()
-                                    serverStreams.forEach { st ->
+                    if (effectiveSearchTitle.isNotBlank()) {
+                        raceScope.launch {
+                            try {
+                                val serverStreams = withTimeoutOrNull(7000L) {
+                                    com.example.vega.VegaProviderClient.resolveUnified(
+                                        title = effectiveSearchTitle,
+                                        tmdbId = tmdbId,
+                                        isTv = isSeriesGuess,
+                                        season = seasonGuess,
+                                        episode = 1
+                                    )
+                                }.orEmpty()
+                                serverStreams.forEach { st ->
+                                    if (st.url.isNotBlank()) {
                                         cinemaOptions.add(
                                             PlayableStreamOption(
                                                 qualityLabel = "${st.quality.ifBlank { "HD" }} • ${st.server}",
@@ -1772,12 +1745,12 @@ object OlaMoviesProvider {
                                                 providerType = ProviderType.DIRECT,
                                                 headers = st.headers,
                                                 sourceName = "OlaMovies (${st.server})",
-                                                releaseTitle = meta.title
+                                                releaseTitle = effectiveSearchTitle
                                             )
                                         )
                                     }
-                                } catch (_: Exception) {}
-                            }
+                                }
+                            } catch (_: Exception) {}
                         }
                     }
                 } catch (e: Exception) {
@@ -1785,19 +1758,75 @@ object OlaMoviesProvider {
                 }
             }
 
-            cinemaJob.join()
-            // If fast cinema streams are already ready, don't let a hung shortener delay playback beyond 1.5s more
-            if (cinemaOptions.isNotEmpty() && shortenerJob.isActive) {
-                withTimeoutOrNull(1500L) { shortenerJob.join() }
-                if (shortenerJob.isActive) shortenerJob.cancel()
-            } else {
-                shortenerJob.join()
+            // Branch 2: OlaMovies shortener/hoster links once getMeta completes
+            val shortenerJob = raceScope.launch {
+                val meta = try { metaDeferred.await() } catch (_: Exception) { null } ?: return@launch
+                val orderedLinks = meta.directLinks.sortedBy { dl ->
+                    when {
+                        dl.quality.equals("1080p", ignoreCase = true) -> 0
+                        dl.quality.equals("720p", ignoreCase = true) -> 1
+                        dl.quality.equals("2160p", ignoreCase = true) -> 2
+                        dl.quality.equals("480p", ignoreCase = true) -> 3
+                        else -> 4
+                    }
+                }
+                withTimeoutOrNull(5500L) {
+                    for (candidate in orderedLinks.take(2)) {
+                        try {
+                            val streams = resolveStreamForLink(candidate.link, context)
+                            if (streams.isNotEmpty()) {
+                                resolvedStreams = streams
+                                chosenLink = candidate
+                                break
+                            }
+                        } catch (e: Exception) {
+                            lastResolveError = e.message
+                            if (e.message?.contains("shortener", ignoreCase = true) == true ||
+                                e.message?.contains("Cloudflare", ignoreCase = true) == true
+                            ) break
+                        }
+                    }
+                }
             }
+
+            // Early return as soon as we have playable streams + 700ms grace window so playback starts in ~1.5-3s!
+            val startWait = System.currentTimeMillis()
+            var firstStreamAt = 0L
+            while (System.currentTimeMillis() - startWait < 8000L) {
+                val hasPlayable = cinemaOptions.isNotEmpty() || !resolvedStreams.isNullOrEmpty()
+                if (hasPlayable) {
+                    if (firstStreamAt == 0L) firstStreamAt = System.currentTimeMillis()
+                    if (System.currentTimeMillis() - firstStreamAt >= 700L) break
+                }
+                if (!cinemaJob.isActive && !shortenerJob.isActive) break
+                delay(120L)
+            }
+            raceScope.cancel()
         }
+
+        val meta = try {
+            withTimeoutOrNull(1500L) { metaDeferred.await() }
+        } catch (_: Exception) { null } ?: OlaMetaResult(
+            path = path,
+            title = effectiveSearchTitle.ifBlank { "OlaMovies Stream" },
+            synopsis = "",
+            posterUrl = "",
+            backdropUrl = "",
+            imdbId = "",
+            isSeries = isSeriesGuess,
+            directLinks = emptyList()
+        )
 
         val streamOptions = mutableListOf<PlayableStreamOption>()
 
-        // 1. Add immediately resolved hoster mirrors (if any)
+        // 1. Add fast direct HLS/MP4 cinema streams first for guaranteed instant 0:00 playback
+        streamOptions.addAll(
+            cinemaOptions
+                .filter { !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", true) }
+                .distinctBy { it.videoUrl }
+        )
+
+        // 2. Add resolved hoster mirrors (HubCloud, Pixeldrain, Gofile, GDFlix)
         val finalResolvedStreams = resolvedStreams
         val finalChosenLink = chosenLink
         if (!finalResolvedStreams.isNullOrEmpty() && finalChosenLink != null) {
@@ -1819,9 +1848,6 @@ object OlaMoviesProvider {
             }
         }
 
-        // 2. Add cinema direct streams (TMDB Direct, VidSrc WASM, Nuvio, Unified Server)
-        streamOptions.addAll(cinemaOptions.distinctBy { it.videoUrl })
-
         // 3. Add all other Stage 1 quality / episode links for on-demand switching in the player
         for (dl in meta.directLinks) {
             if (finalChosenLink != null && dl.link == finalChosenLink.link) continue
@@ -1841,19 +1867,14 @@ object OlaMoviesProvider {
             )
         }
 
-        if (streamOptions.isEmpty()) {
-            val qualitiesFound = meta.directLinks.take(6).joinToString(", ") { "${it.quality} (${it.title})" }
-            throw OlaMoviesException(
-                "Stage 1 found ${meta.directLinks.size} links [$qualitiesFound], but playback stream resolution timed out."
-            )
-        }
-
-        // Never give the player an unresolved "olamovies_resolve::" placeholder (= stuck at 0:00).
-        val primary = streamOptions.firstOrNull { it.videoUrl?.startsWith("olamovies_resolve::") == false }
-            ?: throw OlaMoviesException(
-                "Found ${meta.directLinks.size} releases but none resolved to a playable link: " +
-                    (lastResolveError ?: "hosters returned nothing")
-            )
+        val primary = streamOptions.firstOrNull {
+            !it.videoUrl.isNullOrBlank() &&
+                !it.videoUrl.startsWith("olamovies_resolve::") &&
+                !it.format.equals("embed", ignoreCase = true)
+        } ?: throw OlaMoviesException(
+            "Unable to resolve playable stream for '${meta.title}'. " +
+                (lastResolveError ?: "Please try another title or mirror.")
+        )
         val fullDescription = buildString {
             if (meta.rating.isNotBlank()) append("IMDb ★ ${meta.rating}\n")
             if (meta.cast.isNotEmpty()) append("Cast: ${meta.cast.joinToString(", ")}\n\n")

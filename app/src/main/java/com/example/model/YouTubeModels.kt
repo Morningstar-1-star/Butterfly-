@@ -21,6 +21,12 @@ data class VideoItem(
     val providerId: String? = null,
     val tags: List<String> = emptyList(),
     val description: String? = null,
+    val category: String? = null,
+    val primaryCategory: String? = null,
+    val subcategory: String? = null,
+    val tagSource: String? = null,
+    val classifiedAt: Long = 0L,
+    val tagSchemaVersion: Int = 0,
     val previewThumbnails: List<String> = emptyList(),
     val previewClipUrl: String? = null,
     val originalTitle: String? = null,
@@ -45,19 +51,22 @@ data class VideoItem(
 
     val secondaryTitle: String?
         get() = null
+
     val cleanTags: List<String>
         get() {
-            val listTags = tags.map { it.replace("#", "").trim() }.filter { it.isNotEmpty() }
-            if (listTags.isNotEmpty()) return listTags.distinct().take(5)
-
-            val stopWords = setOf("with", "from", "that", "this", "what", "video", "official", "full", "hd", "4k", "2024", "2025", "2026", "the", "and", "for", "you", "about", "are", "have", "more")
-            val extracted = (title + " " + uploaderName)
-                .split(" ", "-", "_", "|", "/", ":", ",", "[", "]", "(", ")")
+            val genericStopTags = setOf(
+                "video", "videos", "youtube", "official", "new", "full", "hd", "4k",
+                "watch", "free", "online", "trending", "viral", "clip", "channel"
+            )
+            return tags
                 .map { it.replace("#", "").trim() }
-                .filter { word -> word.length >= 3 && word.lowercase() !in stopWords && word.any { c -> c.isLetter() } }
+                .filter { tag ->
+                    tag.length >= 2 &&
+                    !tag.startsWith("__") &&
+                    tag.lowercase() !in genericStopTags
+                }
                 .distinctBy { it.lowercase() }
-
-            return extracted.take(5)
+                .take(5)
         }
 
     val formattedDuration: String

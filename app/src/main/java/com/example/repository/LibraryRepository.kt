@@ -35,16 +35,7 @@ class LibraryRepository(context: Context) {
 
     val watchLaterFlow: Flow<List<VideoItem>> = dao.getBookmarksFlow().map { list ->
         list.map { entity ->
-            val base = VideoItem(
-                id = entity.videoId,
-                title = entity.title,
-                uploaderName = entity.channelName,
-                thumbnailUrl = entity.thumbnailUrl,
-                providerId = entity.providerId,
-                durationSeconds = 0L
-            )
-            val tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(base)
-            base.copy(tags = tags)
+            com.example.util.SavedVideoTagEnricher.bookmarkEntityToVideoItem(entity)
         }
     }
 
@@ -88,13 +79,7 @@ class LibraryRepository(context: Context) {
 
     suspend fun addBookmark(video: VideoItem) = withContext(Dispatchers.IO) {
         dao.insertBookmark(
-            BookmarkEntity(
-                videoId = video.id,
-                title = video.title,
-                channelName = video.uploaderName,
-                thumbnailUrl = video.thumbnailUrl,
-                providerId = video.providerId
-            )
+            com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(video)
         )
     }
 
@@ -143,56 +128,10 @@ class LibraryRepository(context: Context) {
     }
 
     private fun serializeVideos(videos: List<VideoItem>): String {
-        val arr = JSONArray()
-        videos.forEach { v ->
-            val obj = JSONObject()
-            obj.put("id", v.id)
-            obj.put("title", v.title)
-            obj.put("uploaderName", v.uploaderName)
-            obj.put("thumbnailUrl", v.thumbnailUrl)
-            obj.put("providerId", v.providerId)
-            obj.put("durationSeconds", v.durationSeconds)
-            obj.put("description", v.description)
-            val tagsArr = JSONArray()
-            v.tags.forEach { tagsArr.put(it) }
-            obj.put("tags", tagsArr)
-            arr.put(obj)
-        }
-        return arr.toString()
+        return com.example.util.SavedVideoTagEnricher.serializePlaylistVideos(videos)
     }
 
     private fun deserializeVideos(jsonStr: String): List<VideoItem> {
-        if (jsonStr.isBlank()) return emptyList()
-        return try {
-            val arr = JSONArray(jsonStr)
-            val list = mutableListOf<VideoItem>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val tagsList = mutableListOf<String>()
-                val tagsArr = obj.optJSONArray("tags")
-                if (tagsArr != null) {
-                    for (j in 0 until tagsArr.length()) {
-                        tagsList.add(tagsArr.optString(j))
-                    }
-                }
-                val base = VideoItem(
-                    id = obj.optString("id"),
-                    title = obj.optString("title"),
-                    uploaderName = obj.optString("uploaderName"),
-                    thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
-                    providerId = obj.optString("providerId").takeIf { !it.isNullOrEmpty() },
-                    durationSeconds = obj.optLong("durationSeconds", 0L),
-                    description = obj.optString("description").takeIf { it.isNotBlank() },
-                    tags = tagsList
-                )
-                val finalVideo = if (base.tags.isEmpty()) {
-                    base.copy(tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(base))
-                } else base
-                list.add(finalVideo)
-            }
-            list
-        } catch (e: Exception) {
-            emptyList()
-        }
+        return com.example.util.SavedVideoTagEnricher.deserializePlaylistVideos(jsonStr)
     }
 }

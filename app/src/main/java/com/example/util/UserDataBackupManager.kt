@@ -71,6 +71,16 @@ object UserDataBackupManager {
             obj.put("title", item.title)
             obj.put("channelName", item.channelName)
             obj.put("thumbnailUrl", item.thumbnailUrl ?: "")
+            obj.put("duration", item.duration)
+            obj.put("durationSeconds", item.durationSeconds)
+            obj.put("description", item.description ?: "")
+            obj.put("category", item.category ?: "")
+            obj.put("tagsJson", item.tagsJson)
+            obj.put("primaryCategory", item.primaryCategory ?: "")
+            obj.put("subcategory", item.subcategory ?: "")
+            obj.put("tagSource", item.tagSource)
+            obj.put("classifiedAt", item.classifiedAt)
+            obj.put("schemaVersion", item.schemaVersion)
             obj.put("providerId", item.providerId ?: "youtube")
             obj.put("timestamp", item.timestamp)
             bookmarkArray.put(obj)
@@ -184,6 +194,16 @@ object UserDataBackupManager {
                             title = obj.optString("title", vid),
                             channelName = obj.optString("channelName", ""),
                             thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
+                            duration = obj.optString("duration", ""),
+                            durationSeconds = obj.optLong("durationSeconds", 0L),
+                            description = obj.optString("description", "").ifBlank { null },
+                            category = obj.optString("category", "").ifBlank { null },
+                            tagsJson = obj.optString("tagsJson", "[]"),
+                            primaryCategory = obj.optString("primaryCategory", "").ifBlank { null },
+                            subcategory = obj.optString("subcategory", "").ifBlank { null },
+                            tagSource = obj.optString("tagSource", ""),
+                            classifiedAt = obj.optLong("classifiedAt", 0L),
+                            schemaVersion = obj.optInt("schemaVersion", 0),
                             providerId = obj.optString("providerId", "youtube"),
                             timestamp = obj.optLong("timestamp", System.currentTimeMillis())
                         )

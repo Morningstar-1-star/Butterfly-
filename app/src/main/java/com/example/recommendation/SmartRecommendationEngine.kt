@@ -133,20 +133,22 @@ object SmartRecommendationEngine {
             }
         }
 
-        // Baseline Language Preferences: Promote Chinese, Japanese, Hindi, English out of the box
-        langScores["en"] = 8.0f
+        // Baseline Language Preferences: Prioritize English & Hindi with balanced international support
+        langScores["en"] = 18.0f
         langScores["hi"] = 14.0f
-        langScores["ja"] = 14.0f
-        langScores["zh"] = 14.0f
+        langScores["ja"] = 10.0f
+        langScores["zh"] = 8.0f
         langScores["ko"] = 10.0f
         langScores["other"] = 4.0f
 
         val providerScores = mutableMapOf<String, Float>()
+        // Prioritize YouTube as the primary top source out of the box
+        providerScores["youtube"] = 18.0f
         val hashtagScores = mutableMapOf<String, Float>()
 
         // Seed with learned affinities from persistent memory
         for ((p, aff) in UserActivityMemory.getProviderAffinities()) {
-            providerScores[p] = aff
+            providerScores[p] = (providerScores[p] ?: 0f) + aff
         }
         for ((ht, aff) in UserActivityMemory.getHashtagAffinities()) {
             hashtagScores[ht] = aff
@@ -753,6 +755,41 @@ object SmartRecommendationEngine {
                 if (result.none { it.id == scored.video.id }) {
                     result.add(scored.video.copy(recommendationReason = scored.explanation))
                 }
+            }
+        }
+
+        // Enforce YouTube top priority and strict non-YouTube provider anti-clumping on Home feed
+        if (activeVideo == null && result.size > 2) {
+            val ytItems = result.filter { (it.providerId ?: "youtube") == "youtube" }.toMutableList()
+            val nonYtByProv = result.filter { (it.providerId ?: "youtube") != "youtube" }
+                .groupBy { it.providerId ?: "other" }
+                .mapValues { (_, list) -> list.take(5).toMutableList() }
+                .toMutableMap()
+
+            if (ytItems.isNotEmpty() && nonYtByProv.isNotEmpty()) {
+                val diversified = mutableListOf<VideoItem>()
+                // Top 3 slots prioritized for YouTube
+                repeat(3.coerceAtMost(ytItems.size)) {
+                    diversified.add(ytItems.removeAt(0))
+                }
+                var lastNonYtProv = ""
+                while (ytItems.isNotEmpty() || nonYtByProv.values.any { it.isNotEmpty() }) {
+                    // Add 2 YouTube items
+                    repeat(2) {
+                        if (ytItems.isNotEmpty()) {
+                            diversified.add(ytItems.removeAt(0))
+                        }
+                    }
+                    // Pick 1 random non-YouTube provider different from lastNonYtProv
+                    val availableProvs = nonYtByProv.entries.filter { it.value.isNotEmpty() }
+                    if (availableProvs.isNotEmpty()) {
+                        val candidateEntry = availableProvs.filter { it.key != lastNonYtProv }.randomOrNull()
+                            ?: availableProvs.random()
+                        lastNonYtProv = candidateEntry.key
+                        diversified.add(candidateEntry.value.removeAt(0))
+                    }
+                }
+                return diversified
             }
         }
 

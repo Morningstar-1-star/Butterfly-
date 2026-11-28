@@ -5,8 +5,11 @@ import android.util.Log
 import java.net.URLEncoder
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -88,59 +91,7 @@ object YouTubeExtractorHelper {
     suspend fun fetchYouTubeTrending(context: Context? = null, page: Int = 1, forceRefresh: Boolean = false): List<VideoItem> = withContext(Dispatchers.IO) {
         val combinedTrending = mutableListOf<VideoItem>()
 
-        // Step 1: NewPipe Trending Kiosk (Fast-Path) on page 1 or initial load
-        if (page <= 1 && !forceRefresh) {
-            try {
-                ensureNewPipeInitialized()
-                val kioskInfo = kotlinx.coroutines.withTimeoutOrNull(2500L) {
-                    org.schabi.newpipe.extractor.kiosk.KioskInfo.getInfo(
-                        ServiceList.YouTube,
-                        "Trending"
-                    )
-                }
-                val items = kioskInfo?.relatedItems?.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
-                    ?.mapNotNull { item ->
-                        val vId = when {
-                            item.url.contains("v=") -> item.url.substringAfter("v=").substringBefore("&").substringBefore("?")
-                            item.url.contains("youtu.be/") -> item.url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&")
-                            item.url.length == 11 -> item.url
-                            else -> item.url.substringAfterLast("/").takeIf { it.length == 11 }
-                        }
-                        if (vId.isNullOrBlank()) return@mapNotNull null
-                        val rawThumb = item.thumbnails?.firstOrNull()?.url
-                        val thumb = if (!rawThumb.isNullOrBlank()) rawThumb else "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
-                        val uploaderAvatar = try {
-                            item.uploaderAvatars?.firstOrNull()?.url
-                        } catch (e: Exception) {
-                            null
-                        }
-                        val uploaderUrl = try { item.uploaderUrl } catch (e: Exception) { null }
-                        val uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toString()
-                        val videoItem = VideoItem(
-                            id = vId,
-                            title = item.name ?: "YouTube Video",
-                            uploaderName = item.uploaderName ?: "YouTube",
-                            uploaderUrl = uploaderUrl,
-                            uploaderAvatarUrl = uploaderAvatar,
-                            viewCount = item.viewCount,
-                            durationSeconds = item.duration,
-                            uploadDate = uploadDate,
-                            thumbnailUrl = thumb,
-                            providerId = "youtube"
-                        )
-                        if (com.example.util.LanguageFilterHelper.isAllowedVideoItem(videoItem)) videoItem else null
-                    } ?: emptyList()
-                if (items.isNotEmpty()) {
-                    Log.i(TAG, "Fetched ${items.size} trending videos via NewPipe Kiosk")
-                    combinedTrending.addAll(items)
-                    return@withContext combinedTrending.distinctBy { it.id }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "NewPipe trending kiosk fetch note: ${e.message}")
-            }
-        }
-
-        // Step 2: Dynamic trending search rotation for refresh / multi-page discovery
+        // Step 1: NewPipe Trending Kiosk + Parallel Topic Search for rich YouTube pool
         val trendingQueries = listOf(
             "trending music",
             "trending gaming",
@@ -150,21 +101,75 @@ object YouTubeExtractorHelper {
             "popular podcasts",
             "trending sports highlights"
         )
-        val query = trendingQueries[((page - 1).coerceAtLeast(0) + if (forceRefresh) (1..trendingQueries.size).random() else 0) % trendingQueries.size]
+        val primaryQuery = trendingQueries[((page - 1).coerceAtLeast(0) + if (forceRefresh) (1..trendingQueries.size).random() else 0) % trendingQueries.size]
 
-        try {
-            val topicResults = kotlinx.coroutines.withTimeoutOrNull(3000L) {
-                searchYouTube(query, context).take(20)
-            } ?: emptyList()
-            combinedTrending.addAll(topicResults)
-        } catch (e: Exception) {
-            Log.w(TAG, "Dynamic trending search fallback note: ${e.message}")
+        coroutineScope {
+            val kioskDeferred = if (page <= 1 && !forceRefresh) {
+                async {
+                    try {
+                        ensureNewPipeInitialized()
+                        val kioskInfo = withTimeoutOrNull(2500L) {
+                            org.schabi.newpipe.extractor.kiosk.KioskInfo.getInfo(
+                                ServiceList.YouTube,
+                                "Trending"
+                            )
+                        }
+                        kioskInfo?.relatedItems?.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+                            ?.mapNotNull { item ->
+                                val vId = when {
+                                    item.url.contains("v=") -> item.url.substringAfter("v=").substringBefore("&").substringBefore("?")
+                                    item.url.contains("youtu.be/") -> item.url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&")
+                                    item.url.length == 11 -> item.url
+                                    else -> item.url.substringAfterLast("/").takeIf { it.length == 11 }
+                                }
+                                if (vId.isNullOrBlank()) return@mapNotNull null
+                                val rawThumb = item.thumbnails?.firstOrNull()?.url
+                                val thumb = if (!rawThumb.isNullOrBlank()) rawThumb else "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
+                                val uploaderAvatar = try { item.uploaderAvatars?.firstOrNull()?.url } catch (_: Exception) { null }
+                                val uploaderUrl = try { item.uploaderUrl } catch (_: Exception) { null }
+                                val shortDesc = try { item.shortDescription } catch (_: Exception) { null }
+                                val uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toString()
+                                val videoItem = VideoItem(
+                                    id = vId,
+                                    title = item.name ?: "YouTube Video",
+                                    uploaderName = item.uploaderName ?: "YouTube",
+                                    uploaderUrl = uploaderUrl,
+                                    uploaderAvatarUrl = uploaderAvatar,
+                                    viewCount = item.viewCount,
+                                    durationSeconds = item.duration,
+                                    uploadDate = uploadDate,
+                                    thumbnailUrl = thumb,
+                                    description = shortDesc,
+                                    providerId = "youtube"
+                                )
+                                if (com.example.util.LanguageFilterHelper.isAllowedVideoItem(videoItem)) videoItem else null
+                            } ?: emptyList()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "NewPipe trending kiosk fetch note: ${e.message}")
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val searchDeferred = async {
+                try {
+                    withTimeoutOrNull(2800L) {
+                        searchYouTube(primaryQuery, context).take(22)
+                    } ?: emptyList()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Dynamic trending search fallback note: ${e.message}")
+                    emptyList()
+                }
+            }
+
+            kioskDeferred?.await()?.let { combinedTrending.addAll(it) }
+            combinedTrending.addAll(searchDeferred.await())
         }
 
         if (combinedTrending.isEmpty()) {
             try {
                 val fallbackResults = kotlinx.coroutines.withTimeoutOrNull(2500L) {
-                    searchYouTube("trending", context).take(15)
+                    searchYouTube("trending", context).take(20)
                 } ?: emptyList()
                 combinedTrending.addAll(fallbackResults)
             } catch (e: Exception) {
@@ -220,6 +225,7 @@ object YouTubeExtractorHelper {
                         null
                     }
                     val uploaderUrl = try { item.uploaderUrl } catch (e: Exception) { null }
+                    val shortDesc = try { item.shortDescription } catch (_: Exception) { null }
                     val uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toString()
                     val videoItem = VideoItem(
                         id = vId,
@@ -231,6 +237,7 @@ object YouTubeExtractorHelper {
                         durationSeconds = item.duration,
                         uploadDate = uploadDate,
                         thumbnailUrl = thumb,
+                        description = shortDesc,
                         providerId = "youtube"
                     )
                     if (com.example.util.LanguageFilterHelper.isAllowedVideoItem(videoItem)) videoItem else null
@@ -1418,16 +1425,10 @@ object YouTubeExtractorHelper {
                         Log.w(TAG, "Error extracting YouTube subtitles: ${e.message}")
                     }
 
-                    if (extractedCaptions.isEmpty() && videoId.isNotBlank()) {
-                        // Provide default auto-caption timedtext endpoint as ready fallback
-                        extractedCaptions.add(
-                            CaptionOption(
-                                languageName = "English (Auto)",
-                                languageCode = "en",
-                                format = "vtt",
-                                url = "https://www.youtube.com/api/timedtext?v=$videoId&lang=en&fmt=vtt"
-                            )
-                        )
+                    val extractedCategory = try {
+                        streamInfo.category?.takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
                     }
 
                     val bestStoryboardSpec = try {
@@ -1473,7 +1474,7 @@ object YouTubeExtractorHelper {
                         hlsUrl = streamInfo.hlsUrl,
                         relatedVideos = extractedRelated,
                         tags = streamInfo.tags ?: emptyList(),
-                        category = null,
+                        category = extractedCategory,
                         providerId = "youtube",
                         providerType = ProviderType.DIRECT,
                         headers = ytHeaders,
@@ -1687,6 +1688,96 @@ object YouTubeExtractorHelper {
         }
 
         return@withContext suggestions.distinct()
+    }
+
+    data class EnrichedVideoMetadata(
+        val videoId: String,
+        val title: String,
+        val uploaderName: String,
+        val description: String?,
+        val category: String?,
+        val tags: List<String>,
+        val durationSeconds: Long,
+        val thumbnailUrl: String?
+    )
+
+    private val metadataTagCache = java.util.concurrent.ConcurrentHashMap<String, EnrichedVideoMetadata>()
+
+    /**
+     * Fetches full YouTube metadata (tags, category, description, duration, uploader) once
+     * when a video is saved to Watch Later or a playlist, without resolving full playback streams.
+     */
+    suspend fun fetchVideoMetadataForTagging(
+        videoIdOrUrl: String,
+        providerId: String? = "youtube"
+    ): EnrichedVideoMetadata? = withContext(Dispatchers.IO) {
+        val clean = videoIdOrUrl.trim()
+        if (clean.isBlank() || clean.startsWith("custom_")) return@withContext null
+
+        val pId = (providerId ?: "youtube").lowercase().trim()
+        if (pId.isNotBlank() && pId != "youtube" && pId != "yt") {
+            return@withContext null
+        }
+
+        val targetUrl = when {
+            clean.contains("v=") -> "https://www.youtube.com/watch?v=${clean.substringAfter("v=").substringBefore("&")}"
+            clean.contains("youtu.be/") -> "https://www.youtube.com/watch?v=${clean.substringAfter("youtu.be/").substringBefore("?")}"
+            clean.contains("/shorts/") -> "https://www.youtube.com/watch?v=${clean.substringAfter("/shorts/").substringBefore("?")}"
+            clean.startsWith("http") -> clean
+            else -> "https://www.youtube.com/watch?v=$clean"
+        }
+
+        val vId = when {
+            targetUrl.contains("v=") -> targetUrl.substringAfter("v=").substringBefore("&")
+            else -> clean
+        }
+
+        metadataTagCache[vId]?.let { return@withContext it }
+
+        // Check if already in streamResolutionCache
+        getCachedStream("youtube", vId)?.let { cached ->
+            val meta = EnrichedVideoMetadata(
+                videoId = vId,
+                title = cached.title,
+                uploaderName = cached.channelName,
+                description = cached.description,
+                category = cached.category,
+                tags = cached.tags,
+                durationSeconds = 0L,
+                thumbnailUrl = cached.thumbnailUrl
+            )
+            metadataTagCache[vId] = meta
+            return@withContext meta
+        }
+
+        try {
+            ensureNewPipeInitialized()
+            val streamInfo = withTimeoutOrNull(6500L) {
+                StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
+            } ?: return@withContext null
+
+            val desc = try { streamInfo.description?.content } catch (_: Exception) { null }
+            val cat = try { streamInfo.category?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
+            val tags = try { streamInfo.tags?.filter { it.isNotBlank() } ?: emptyList() } catch (_: Exception) { emptyList() }
+            val dur = try { streamInfo.duration.takeIf { it > 0 } ?: 0L } catch (_: Exception) { 0L }
+            val thumb = try { streamInfo.thumbnails?.firstOrNull()?.url } catch (_: Exception) { null }
+
+            val result = EnrichedVideoMetadata(
+                videoId = vId,
+                title = streamInfo.name ?: "",
+                uploaderName = streamInfo.uploaderName ?: "",
+                description = desc,
+                category = cat,
+                tags = tags,
+                durationSeconds = dur,
+                thumbnailUrl = thumb
+            )
+            metadataTagCache[vId] = result
+            result
+        } catch (e: Exception) {
+            Log.w(TAG, "Metadata enrichment fetch note for $vId: ${e.message}")
+            null
+        }
     }
 
     suspend fun searchVideos(query: String, context: Context? = null): FeedResult = withContext(Dispatchers.IO) {

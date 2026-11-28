@@ -103,4 +103,88 @@ class VerifiedFixesRegressionTest {
         assertNotNull(seederMatch)
         assertEquals(85, seederMatch!!.groupValues[1].toInt())
     }
+
+    @Test
+    fun testSmartTagExtractorAndPersistentBookmarkTags() {
+        // 1. Verify cleanTags never splits title or uploader into random words when tags is empty
+        val untaggedItem = com.example.model.VideoItem(
+            id = "abc123xyz01",
+            title = "Random Unclassified Walking Around The Park",
+            uploaderName = "John Doe"
+        )
+        assertTrue("cleanTags must be empty when tags are empty (never split title words)", untaggedItem.cleanTags.isEmpty())
+        val fallbackTags = com.example.util.SmartTagExtractor.extractTags(untaggedItem)
+        assertFalse("Must never return fake 'Trending' tag", fallbackTags.any { it.category == "trending" || it.displayName == "Trending" })
+        assertEquals("untagged", fallbackTags.first().category)
+
+        // 2. Acceptance Test: 5 distinct saved videos (Trailer, Gameplay, News, Tech Review, Comedy/Funny)
+        val trailerVideo = com.example.model.VideoItem(
+            id = "trl_001",
+            title = "Dune: Part Two | Official Trailer",
+            uploaderName = "Warner Bros. Pictures",
+            durationSeconds = 182L,
+            category = "Film & Animation",
+            tags = listOf("Dune", "Timothee Chalamet", "Sci-Fi")
+        )
+        val gameplayVideo = com.example.model.VideoItem(
+            id = "gmp_002",
+            title = "Black Myth: Wukong - Full Boss Fight & PS5 Walkthrough Part 1 (4K 60FPS)",
+            uploaderName = "theRadBrad",
+            durationSeconds = 2100L,
+            category = "Gaming",
+            tags = listOf("Black Myth Wukong", "PS5")
+        )
+        val newsVideo = com.example.model.VideoItem(
+            id = "nws_003",
+            title = "Global Markets React to Central Bank Interest Rate Decision",
+            uploaderName = "BBC News",
+            durationSeconds = 420L,
+            category = "News & Politics"
+        )
+        val techReviewVideo = com.example.model.VideoItem(
+            id = "tch_004",
+            title = "Galaxy S26 Ultra Review: The Truth After 30 Days!",
+            uploaderName = "Marques Brownlee",
+            durationSeconds = 950L,
+            category = "Science & Technology",
+            tags = listOf("Samsung", "Snapdragon")
+        )
+        val funnyVideo = com.example.model.VideoItem(
+            id = "fun_005",
+            title = "When Asian Parents See Your B+ Report Card",
+            uploaderName = "Steven He",
+            durationSeconds = 240L,
+            category = "Comedy"
+        )
+
+        val savedList = listOf(trailerVideo, gameplayVideo, newsVideo, techReviewVideo, funnyVideo).map { video ->
+            val entity = com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(video)
+            com.example.util.SavedVideoTagEnricher.bookmarkEntityToVideoItem(entity)
+        }
+
+        // Verify Trailer
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[0], "trailer"))
+        assertEquals("trailer", savedList[0].primaryCategory)
+
+        // Verify Gameplay
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[1], "gameplay"))
+        assertEquals("gameplay", savedList[1].primaryCategory)
+
+        // Verify News
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[2], "news"))
+        assertEquals("news", savedList[2].primaryCategory)
+
+        // Verify Tech & Review
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[3], "tech"))
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[3], "review"))
+
+        // Verify Funny / Comedy
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[4], "funny"))
+        assertTrue(com.example.util.SmartTagExtractor.matchesTag(savedList[4], "comedy"))
+
+        // Verify filtering by "gameplay" chip lists only the gameplay video
+        val gameplayFiltered = savedList.filter { com.example.util.SmartTagExtractor.matchesTag(it, "gameplay") }
+        assertEquals(1, gameplayFiltered.size)
+        assertEquals("gmp_002", gameplayFiltered.first().id)
+    }
 }

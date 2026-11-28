@@ -47,6 +47,7 @@ fun LibraryScreen(
     bottomPadding: androidx.compose.ui.unit.Dp = 80.dp
 ) {
     val savedList by viewModel.watchLaterList.collectAsState()
+    val batchProgress by com.example.util.SavedVideoTagEnricher.batchProgress.collectAsState()
     
     // Resolve real TMDB posters for saved items that have fallback images (Movie/Series only)
     val processedPosterItemIds = remember { mutableSetOf<String>() }
@@ -77,18 +78,22 @@ fun LibraryScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showBottomSheet by remember { mutableStateOf(false) }
 
-    // Smart Tag Chips calculated dynamically
+    // Smart Tag Chips calculated from stored classification
     val tagChips = remember(savedList) {
         SmartTagExtractor.buildSmartTagChips(savedList)
     }
 
     // Filtered & Sorted Video List
     val filteredList = remember(savedList, searchQuery, selectedTagKey, sortOrder) {
-        var list = savedList.filter { video ->
+        val list = savedList.filter { video ->
             val matchesQuery = searchQuery.isBlank() || 
                 video.title.contains(searchQuery, ignoreCase = true) ||
                 video.uploaderName.contains(searchQuery, ignoreCase = true) ||
-                SmartTagExtractor.extractTags(video).any { it.displayName.contains(searchQuery, ignoreCase = true) }
+                video.tags.any { it.contains(searchQuery, ignoreCase = true) } ||
+                SmartTagExtractor.extractTags(video).any {
+                    it.displayName.contains(searchQuery, ignoreCase = true) ||
+                    it.category.contains(searchQuery, ignoreCase = true)
+                }
             
             val matchesTag = SmartTagExtractor.matchesTag(video, selectedTagKey)
             
@@ -96,10 +101,10 @@ fun LibraryScreen(
         }
 
         when (sortOrder) {
-            "Date added (oldest)" -> list
-            "Title (A-Z)" -> list.sortedBy { it.title }
+            "Date added (oldest)" -> list.reversed()
+            "Title (A-Z)" -> list.sortedBy { it.title.lowercase() }
             "Duration (longest)" -> list.sortedByDescending { it.durationSeconds }
-            else -> list.reversed() // Date added (newest)
+            else -> list // Date added (newest)
         }
     }
 
@@ -468,6 +473,52 @@ fun LibraryScreen(
                             }
                         }
                     }
+
+                    if (batchProgress.isRunning && batchProgress.totalCount > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1E1E1E),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tagging ${batchProgress.processedCount}/${batchProgress.totalCount} saved videos...",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFFFD600)
+                                    )
+                                    Text(
+                                        text = batchProgress.currentTitle.take(24),
+                                        fontSize = 10.sp,
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = {
+                                        (batchProgress.processedCount.toFloat() / batchProgress.totalCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                                    },
+                                    color = Color(0xFFFFD600),
+                                    trackColor = Color.White.copy(alpha = 0.12f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -602,11 +653,38 @@ fun LibraryScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Re-scan Smart Tags
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.rescanSavedVideoTags()
+                            showBottomSheet = false
+                        }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color(0xFFFFD600),
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = "Re-scan Smart Tags (Enrich Metadata)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                }
+
                 // Remove watched videos
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
+                            viewModel.removeWatchedFromWatchLater()
                             showBottomSheet = false
                         }
                         .padding(vertical = 8.dp),
@@ -708,14 +786,14 @@ private fun YouTubePlaylistListItem(
         com.example.util.ThumbnailOptimizer.buildThumbnailRequest(context, video.thumbnailUrl, preferCompact = true)
     }
 
-    // Extract smart tags for this video
-    val tags = remember(video) {
-        SmartTagExtractor.extractTags(video)
+    // Extract smart tags from stored classification for this video
+    val tags = remember(video.id, video.primaryCategory, video.subcategory, video.tags) {
+        SmartTagExtractor.extractTags(video, maxTags = 4)
     }
 
     // Duration text calculation
     val durationText = remember(video.durationSeconds) {
-        if (video.durationSeconds <= 0) "12:45"
+        if (video.durationSeconds <= 0) ""
         else {
             val hours = video.durationSeconds / 3600
             val minutes = (video.durationSeconds % 3600) / 60
@@ -766,19 +844,21 @@ private fun YouTubePlaylistListItem(
             }
 
             // Duration Badge bottom right
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = durationText,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
+            if (durationText.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = durationText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
 

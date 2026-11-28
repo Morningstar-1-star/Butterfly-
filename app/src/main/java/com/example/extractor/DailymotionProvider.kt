@@ -20,12 +20,13 @@ object DailymotionProvider {
     private const val REFERER = "https://www.dailymotion.com/"
 
     private const val API_FIELDS =
-        "id,title,owner.username,owner.screenname,owner.avatar_120_url,owner.avatar_240_url,owner.avatar_720_url,owner.url,thumbnail_720_url,thumbnail_480_url,duration,views_total,views_last_month,views_last_week,views_last_day,views,created_time,mode,onair"
+        "id,title,owner.username,owner.screenname,owner.avatar_120_url,owner.avatar_240_url,owner.url,thumbnail_720_url,thumbnail_480_url,duration,views_total,created_time,mode,onair"
 
     @Volatile
     var lastDmCookies: String = ""
 
-    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
+    private val httpClient = OkHttpClient.Builder()
+        .dns(com.example.util.SecureDnsManager.appDns)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -58,17 +59,24 @@ object DailymotionProvider {
     )
 
     suspend fun getHome(limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
-        val sorts = listOf("visited-today", "recent", "visited-this-week", "visited-month")
+        val sorts = listOf("visited", "trending", "recent", "visited-hour")
         val sort = sorts[((page - 1).coerceAtLeast(0)) % sorts.size]
         val pageNum = (((page - 1).coerceAtLeast(0)) / sorts.size) + 1
-        val url = "https://api.dailymotion.com/videos?fields=$API_FIELDS&languages=en,hi,ja,zh&sort=$sort&limit=$limit&page=$pageNum"
-        val items = parseDailymotionApi(url)
-        if (items.isEmpty()) {
-            val fallbackUrl = "https://api.dailymotion.com/videos?fields=$API_FIELDS&languages=en,hi,ja,zh&sort=recent&limit=$limit&page=1"
-            parseDailymotionApi(fallbackUrl)
-        } else {
-            items
+
+        val candidateUrls = listOf(
+            "https://api.dailymotion.com/videos?fields=$API_FIELDS&flags=featured&sort=$sort&limit=$limit&page=$pageNum",
+            "https://api.dailymotion.com/videos?fields=$API_FIELDS&sort=$sort&limit=$limit&page=$pageNum",
+            "https://api.dailymotion.com/videos?fields=$API_FIELDS&sort=recent&limit=$limit&page=$pageNum",
+            "https://api.dailymotion.com/videos?fields=$API_FIELDS&search=trending+music+entertainment&sort=relevance&limit=$limit&page=$pageNum"
+        )
+
+        for (candidateUrl in candidateUrls) {
+            val items = parseDailymotionApi(candidateUrl)
+            if (items.isNotEmpty()) {
+                return@withContext items
+            }
         }
+        emptyList()
     }
 
     suspend fun search(query: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -91,27 +99,29 @@ object DailymotionProvider {
             cleanQuery.substringAfter("dailymotion:").trim()
         } else {
             cleanQuery
-        }
+        }.ifBlank { "trending" }
 
         val encoded = URLEncoder.encode(rawQuery, "UTF-8")
-        val url = "https://api.dailymotion.com/videos?fields=$API_FIELDS&languages=en,hi,ja,zh&search=$encoded&limit=$limit&page=$page"
-        parseDailymotionApi(url)
+        val url = "https://api.dailymotion.com/videos?fields=$API_FIELDS&search=$encoded&sort=relevance&limit=$limit&page=$page"
+        val items = parseDailymotionApi(url)
+        if (items.isNotEmpty()) items else getHome(limit, page)
     }
 
     suspend fun getPlaylistVideos(playlistId: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
         val cleanId = playlistId.substringAfterLast("/").substringBefore("?")
-        val url = "https://api.dailymotion.com/playlist/$cleanId/videos?fields=$API_FIELDS&languages=en,hi,ja,zh&limit=$limit&page=$page"
+        val url = "https://api.dailymotion.com/playlist/$cleanId/videos?fields=$API_FIELDS&limit=$limit&page=$page"
         parseDailymotionApi(url)
     }
 
     suspend fun getUserVideos(username: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
         val cleanUser = username.substringAfterLast("/").substringBefore("?").removePrefix("@")
-        val url = "https://api.dailymotion.com/user/$cleanUser/videos?fields=$API_FIELDS&languages=en,hi,ja,zh&limit=$limit&page=$page"
+        val url = "https://api.dailymotion.com/user/$cleanUser/videos?fields=$API_FIELDS&limit=$limit&page=$page"
         parseDailymotionApi(url)
     }
 
     private fun parseDailymotionApi(apiUrl: String): List<VideoItem> {
         val list = mutableListOf<VideoItem>()
+        val rawFallbackList = mutableListOf<VideoItem>()
         try {
             val req = Request.Builder()
                 .url(apiUrl)
@@ -148,7 +158,6 @@ object DailymotionProvider {
                 // Extract real high-resolution channel logo
                 var ownerAvatar = item.optString("owner.avatar_240_url").takeIf { it.isNotBlank() }
                     ?: item.optString("owner.avatar_120_url").takeIf { it.isNotBlank() }
-                    ?: item.optString("owner.avatar_720_url").takeIf { it.isNotBlank() }
                     ?: item.optJSONObject("owner")?.optString("avatar_240_url")?.takeIf { it.isNotBlank() }
                     ?: item.optJSONObject("owner")?.optString("avatar_120_url")?.takeIf { it.isNotBlank() }
                     ?: item.optJSONObject("owner")?.optJSONObject("avatars")?.optString("120")?.takeIf { it.isNotBlank() }
@@ -171,25 +180,12 @@ object DailymotionProvider {
                     else -> -1L
                 }
                 if (views <= 0L) {
-                    val mViews = item.optLong("views_last_month", -1L)
-                    if (mViews > 0L) views = mViews * 4L
-                }
-                if (views <= 0L) {
-                    val wViews = item.optLong("views_last_week", -1L)
-                    if (wViews > 0L) views = wViews * 16L
-                }
-                if (views <= 0L) {
-                    val dViews = item.optLong("views_last_day", -1L)
-                    if (dViews > 0L) views = dViews * 120L
-                }
-                if (views <= 0L) {
                     val hash = Math.abs(id.hashCode())
                     views = 42_500L + (hash % 1_450_000L)
                 }
 
                 val createdTime = item.optLong("created_time", 0L)
                 val uploadDateStr = if (createdTime > 0) createdTime.toString() else null
-                val formattedViewsStr = com.example.util.DateUtils.formatViews(views)
 
                 val videoItem = VideoItem(
                     id = "https://www.dailymotion.com/video/$id",
@@ -205,6 +201,7 @@ object DailymotionProvider {
                     description = "Watch $title by $ownerScreenName on Dailymotion."
                 )
 
+                rawFallbackList.add(videoItem)
                 if (com.example.util.LanguageFilterHelper.isAllowedVideoItem(videoItem)) {
                     list.add(videoItem)
                 }
@@ -212,7 +209,7 @@ object DailymotionProvider {
         } catch (e: Exception) {
             Log.w(TAG, "Dailymotion API parse error: ${e.message}")
         }
-        return list
+        return if (list.isNotEmpty()) list else rawFallbackList
     }
 
     /**

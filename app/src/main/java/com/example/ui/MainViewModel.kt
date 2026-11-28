@@ -100,57 +100,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val userDataDao = AppDatabase.getInstance(application).userDataDao()
 
     private fun serializeVideos(videos: List<VideoItem>): String {
-        val arr = JSONArray()
-        videos.forEach { v ->
-            val obj = JSONObject()
-            obj.put("id", v.id)
-            obj.put("title", v.title)
-            obj.put("uploaderName", v.uploaderName)
-            obj.put("thumbnailUrl", v.thumbnailUrl)
-            obj.put("providerId", v.providerId)
-            obj.put("durationSeconds", v.durationSeconds)
-            obj.put("description", v.description)
-            val tagsArr = JSONArray()
-            v.tags.forEach { tagsArr.put(it) }
-            obj.put("tags", tagsArr)
-            arr.put(obj)
-        }
-        return arr.toString()
+        return com.example.util.SavedVideoTagEnricher.serializePlaylistVideos(videos)
     }
 
     private fun deserializeVideos(jsonStr: String): List<VideoItem> {
-        if (jsonStr.isBlank()) return emptyList()
-        return try {
-            val arr = JSONArray(jsonStr)
-            val list = mutableListOf<VideoItem>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val tagsList = mutableListOf<String>()
-                val tagsArr = obj.optJSONArray("tags")
-                if (tagsArr != null) {
-                    for (j in 0 until tagsArr.length()) {
-                        tagsList.add(tagsArr.optString(j))
-                    }
-                }
-                val base = VideoItem(
-                    id = obj.optString("id"),
-                    title = obj.optString("title"),
-                    uploaderName = obj.optString("uploaderName"),
-                    thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
-                    providerId = obj.optString("providerId").takeIf { !it.isNullOrEmpty() },
-                    durationSeconds = obj.optLong("durationSeconds", 0L),
-                    description = obj.optString("description").takeIf { it.isNotBlank() },
-                    tags = tagsList
-                )
-                val finalVideo = if (base.tags.isEmpty()) {
-                    base.copy(tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(base))
-                } else base
-                list.add(finalVideo)
-            }
-            list
-        } catch (e: Exception) {
-            emptyList()
-        }
+        return com.example.util.SavedVideoTagEnricher.deserializePlaylistVideos(jsonStr)
     }
 
     val libraryRepository = com.example.repository.LibraryRepository(application)
@@ -241,7 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "xhamster", "beeg", "4tube", "rule34video", "youporn"
     )
     private val normalIdsList = listOf(
-        "youtube", "rutube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent"
+        "youtube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent"
     )
     val defaultDisabledProviderIds = emptySet<String>()
     val defaultEnabledNormalIdsList = normalIdsList
@@ -304,7 +258,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "tencent", "vqq", "qq", "wetv" -> listOf("tencent", "vqq", "qq", "wetv")
             "bilibili", "bili" -> listOf("bilibili", "bili")
             "youtube", "yt" -> listOf("youtube", "yt")
-            "rutube", "rt" -> listOf("rutube", "rt")
             "dailymotion", "dm" -> listOf("dailymotion", "dm")
             "disney", "disneyplus" -> listOf("disney", "disneyplus")
             "hotstar", "jiohotstar", "hotstarseries" -> listOf("hotstar", "jiohotstar", "hotstarseries")
@@ -898,7 +851,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "decryptor", "tmdb_embed", "vidsrc", "nuvio",
             "bun-tel-meg", "bunkr", "telegram", "mega"
         )
-        val baseSet = (setOf("all", "youtube", "rutube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent") + defaultEnabledNormalIdsList).toMutableSet()
+        val baseSet = (setOf("all", "youtube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent") + defaultEnabledNormalIdsList).toMutableSet()
         if (!settingsPrefs.getBoolean("clean_sources_v4", false)) {
             settingsPrefs.edit()
                 .putStringSet("enabled_provider_ids", baseSet)
@@ -930,14 +883,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putStringSet("enabled_provider_ids", resolved)
                 .putStringSet("normal_enabled_provider_ids", resolved)
                 .putBoolean("olamovies_enabled_v1", true)
-                .apply()
-        }
-        if (!settingsPrefs.getBoolean("rutube_enabled_v1", false)) {
-            resolved.add("rutube")
-            settingsPrefs.edit()
-                .putStringSet("enabled_provider_ids", resolved)
-                .putStringSet("normal_enabled_provider_ids", resolved)
-                .putBoolean("rutube_enabled_v1", true)
                 .apply()
         }
         resolved
@@ -1035,7 +980,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val longestAppStreak: StateFlow<Int> = _longestAppStreak.asStateFlow()
 
-    fun isBlockedVideo(item: VideoItem, ignoreWatched: Boolean = false): Boolean {
+    fun isBlockedVideo(item: VideoItem): Boolean {
         if (isDemoOrPlaceholderVideo(item)) return true
 
         val vid = item.id.trim()
@@ -1048,11 +993,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (vid.isNotEmpty() && (hidden.contains(vid) || notInt.contains(vid) || disliked.contains(vid) || com.example.recommendation.UserActivityMemory.isDisliked(vid))) return true
         if (ch.isNotEmpty() && (blockedChans.contains(ch) || com.example.recommendation.UserActivityMemory.getDislikedChannels().contains(ch))) return true
 
-        if (!ignoreWatched) {
-            // Filter out videos where watched fraction >= 85% from discovery feeds
-            val watchedFraction = _watchProgressMap.value[vid] ?: 0f
-            if (watchedFraction >= 0.85f) return true
-        }
+        // Filter out videos where watched fraction >= 85%
+        val watchedFraction = _watchProgressMap.value[vid] ?: 0f
+        if (watchedFraction >= 0.85f) return true
 
         return false
     }
@@ -1074,7 +1017,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { list, adultEnabled, activeProv ->
         val isAdultContext = adultEnabled || isAdultProviderId(activeProv) || isAdultSearchQuery(_searchQuery.value)
         list.filter { item ->
-            if (isBlockedVideo(item, ignoreWatched = true)) return@filter false
+            if (isBlockedVideo(item)) return@filter false
             if (isAdultContext) {
                 (isAdultVideoItem(item) || isAdultProviderId(item.providerId)) && !isNormalProvider(item.providerId)
             } else {
@@ -1428,13 +1371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val bookmarkEntities = _watchLaterList.value.map { video ->
-            BookmarkEntity(
-                videoId = video.id,
-                title = video.title ?: video.id,
-                channelName = video.uploaderName ?: "",
-                thumbnailUrl = video.thumbnailUrl,
-                providerId = video.providerId ?: "youtube"
-            )
+            com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(video)
         }
 
         val likedEntities = _likedVideos.value.map { video ->
@@ -1552,13 +1489,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         backup.watchLaterList.forEach { video ->
             userDataDao.insertBookmark(
-                BookmarkEntity(
-                    videoId = video.id,
-                    title = video.title ?: video.id,
-                    channelName = video.uploaderName ?: "",
-                    thumbnailUrl = video.thumbnailUrl,
-                    providerId = video.providerId ?: "youtube"
-                )
+                com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(video)
             )
             totalRestored++
         }
@@ -2260,23 +2191,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.ui.player.GlobalPlayerManager.clearQueue()
     }
 
+    fun rescanSavedVideoTags() {
+        com.example.util.SavedVideoTagEnricher.runBatchEnrichmentIfNeeded(
+            context = getApplication(),
+            forceRescan = true
+        )
+    }
+
     fun addToWatchLater(video: VideoItem) {
-        val enriched = if (video.tags.isEmpty()) {
-            video.copy(tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(video))
-        } else video
-        if (_watchLaterList.value.none { it.id == enriched.id }) {
+        val enriched = com.example.util.SmartTagExtractor.applyClassification(
+            video,
+            source = video.tagSource ?: "rule"
+        )
+        val existingIndex = _watchLaterList.value.indexOfFirst { it.id == enriched.id }
+        if (existingIndex < 0) {
             _watchLaterList.value = listOf(enriched) + _watchLaterList.value
             com.example.recommendation.UserActivityMemory.recordBookmark(enriched, getApplication())
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     userDataDao.insertBookmark(
-                        BookmarkEntity(
-                            videoId = enriched.id,
-                            title = enriched.title ?: enriched.id,
-                            channelName = enriched.uploaderName ?: "",
-                            thumbnailUrl = enriched.thumbnailUrl,
-                            providerId = enriched.providerId
-                        )
+                        com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(enriched)
+                    )
+                    // Enrich once in background using NewPipe StreamInfo (tags, category, description, duration)
+                    com.example.util.SavedVideoTagEnricher.enqueueBookmarkEnrichment(
+                        context = getApplication(),
+                        video = enriched
                     )
                     val syncPayload = org.json.JSONObject().apply {
                         put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
@@ -2299,6 +2238,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             repersonalizeHomeFeed()
+        } else {
+            // Update existing bookmark metadata/poster if changed
+            val currentList = _watchLaterList.value.toMutableList()
+            currentList[existingIndex] = enriched
+            _watchLaterList.value = currentList
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val existing = userDataDao.getBookmarkById(enriched.id)
+                    userDataDao.insertBookmark(
+                        com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(
+                            video = enriched,
+                            existingTimestamp = existing?.timestamp
+                        )
+                    )
+                } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -2315,7 +2270,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.supabase.SupabaseSyncManager.enqueueSync("BOOKMARK", item.id, "DELETE", "{}")
             }
         } else {
-            val videoItem = VideoItem(
+            val baseItem = VideoItem(
                 id = item.id,
                 title = item.title,
                 uploaderName = "${item.mediaType.label} • ${if (item.releaseYear.isNotBlank()) item.releaseYear else "Popular"}",
@@ -2323,17 +2278,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 providerId = item.source.name.lowercase(),
                 description = item.overview
             )
+            val videoItem = com.example.util.SmartTagExtractor.applyClassification(baseItem, source = "enriched")
             _watchLaterList.value = listOf(videoItem) + _watchLaterList.value.filterNot { it.id == item.id }
             com.example.recommendation.UserActivityMemory.recordBookmark(videoItem, getApplication())
             viewModelScope.launch(Dispatchers.IO) {
                 userDataDao.insertBookmark(
-                    BookmarkEntity(
-                        videoId = videoItem.id,
-                        title = videoItem.title,
-                        channelName = videoItem.uploaderName,
-                        thumbnailUrl = videoItem.thumbnailUrl,
-                        providerId = videoItem.providerId
-                    )
+                    com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(videoItem)
                 )
                 val syncPayload = org.json.JSONObject().apply {
                     put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
@@ -2512,9 +2462,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addToPlaylist(playlistId: String, video: VideoItem) {
-        val enriched = if (video.tags.isEmpty()) {
-            video.copy(tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(video))
-        } else video
+        val enriched = com.example.util.SmartTagExtractor.applyClassification(
+            video,
+            source = video.tagSource ?: "rule"
+        )
         _userPlaylists.value = _userPlaylists.value.map { pl ->
             if (pl.id == playlistId) {
                 if (pl.videos.none { it.id == enriched.id }) {
@@ -2524,6 +2475,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val vJson = serializeVideos(updated.videos)
                         userDataDao.insertOrUpdatePlaylist(
                             UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = vJson)
+                        )
+                        com.example.util.SavedVideoTagEnricher.enqueuePlaylistVideoEnrichment(
+                            context = getApplication(),
+                            playlistId = playlistId,
+                            video = enriched
                         )
                         val syncPayload = org.json.JSONObject().apply {
                             put("playlist_id", playlistId)
@@ -3128,15 +3084,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             launch {
                 userDataDao.getBookmarksFlow().collect { bookmarkEntities ->
                     _watchLaterList.value = bookmarkEntities.map { entity ->
-                        val base = VideoItem(
-                            id = entity.videoId,
-                            title = entity.title,
-                            uploaderName = entity.channelName,
-                            thumbnailUrl = entity.thumbnailUrl,
-                            providerId = entity.providerId
-                        )
-                        val tags = com.example.util.SmartTagExtractor.extractSemanticKeywords(base)
-                        base.copy(tags = tags)
+                        com.example.util.SavedVideoTagEnricher.bookmarkEntityToVideoItem(entity)
+                    }
+                    if (bookmarkEntities.isNotEmpty()) {
+                        com.example.util.SavedVideoTagEnricher.runBatchEnrichmentIfNeeded(getApplication())
                     }
                 }
             }
@@ -3573,7 +3524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Keep persistent pref as false so app always launches in normal mode after close/reopen
                 settingsPrefs.edit().putBoolean("adult_content_enabled", false).apply()
             } catch (_: Exception) {}
-        } else if (providerId == "olamovies" || providerId == "rutube" || providerId == "tencent" || providerId == "youtube" || providerId == "sonyliv" || providerId == "hotstar" || providerId == "bilibili" || providerId == "amazonminitv" || providerId == "crunchyroll" || providerId.startsWith("vega_")) {
+        } else if (providerId == "olamovies" || providerId == "tencent" || providerId == "youtube" || providerId == "sonyliv" || providerId == "hotstar" || providerId == "bilibili" || providerId == "amazonminitv" || providerId == "crunchyroll" || providerId.startsWith("vega_")) {
             _adultContentEnabled.value = false
             try {
                 settingsPrefs.edit().putBoolean("adult_content_enabled", false).apply()
@@ -3677,16 +3628,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     category = "Video",
                     isEnabled = enabledSet.contains("youtube"),
                     isDefault = (activeId == "youtube")
-                )
-            )
-            uiList.add(
-                ProviderUiItem(
-                    id = "rutube",
-                    name = "RuTube",
-                    description = "HD videos, music, movies & shows via yt-dlp",
-                    category = "Video",
-                    isEnabled = enabledSet.contains("rutube"),
-                    isDefault = (activeId == "rutube")
                 )
             )
             uiList.add(
@@ -4298,7 +4239,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val searchFastCache = java.util.concurrent.ConcurrentHashMap<String, List<VideoItem>>()
-    private val searchFastCacheTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var searchJob: kotlinx.coroutines.Job? = null
 
     fun loadHomeCategoryTopic(category: String) {
@@ -4373,14 +4313,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (res.isNotEmpty()) synchronized(collected) { collected.addAll(res) }
                             }
                         }
-                        if ((activeProv == "all" || activeProv == "rutube") && enabledSet.contains("rutube")) {
-                            launch(Dispatchers.IO) {
-                                val res = kotlinx.coroutines.withTimeoutOrNull(5000L) {
-                                    com.example.extractor.RutubeProvider.search(cleanTag, 15)
-                                } ?: emptyList()
-                                if (res.isNotEmpty()) synchronized(collected) { collected.addAll(res) }
-                            }
-                        }
                     }
                 }
                 val items = synchronized(collected) { collected.toList() }
@@ -4397,7 +4329,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun performSearch(query: String? = null, exactLiteral: Boolean = false) {
+    fun performSearch(query: String? = null) {
         val rawInput = (query ?: _searchQuery.value).trim()
         if (rawInput.isBlank()) return
         if (query != null && _searchQuery.value != rawInput) {
@@ -4407,12 +4339,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tagAnalysis = com.example.util.CategoryTagDetector.analyzeQuery(rawInput)
         _detectedCategoryTags.value = tagAnalysis.detectedTags
 
-        val rawCleanQuery = if (exactLiteral) rawInput else if (tagAnalysis.cleanTitle.isNotBlank()) tagAnalysis.cleanTitle else rawInput
-        var sanitized = if (exactLiteral) {
-            com.example.util.SmartSearchSanitizer.CleanQueryResult(rawInput, rawInput, null)
-        } else {
-            com.example.util.SmartSearchSanitizer.sanitizeQuery(rawCleanQuery)
-        }
+        val rawCleanQuery = if (tagAnalysis.cleanTitle.isNotBlank()) tagAnalysis.cleanTitle else rawInput
+        var sanitized = com.example.util.SmartSearchSanitizer.sanitizeQuery(rawCleanQuery)
         _activeSearchSanitizedResult.value = sanitized
 
         var searchTarget = sanitized.cleanQuery
@@ -4476,7 +4404,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (e: Exception) {
                         Log.w("MainViewModel", "Direct URL match extraction note: ${e.message}")
                     }
-                } else if (!exactLiteral && correctedTarget == null && rawCleanQuery.length >= 3) {
+                } else if (correctedTarget == null && rawCleanQuery.length >= 3) {
                     // Smart async typo correction (Google / DDG suggest)
                     try {
                         val smart = com.example.util.SmartSearchSanitizer.resolveSmartQuery(rawCleanQuery)
@@ -4503,18 +4431,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val isQueryAdult = tagAnalysis.isAdultTagDetected || isAdultSearchQuery(searchTarget)
                 val adultEnabled = _adultContentEnabled.value || isProvAdult || isQueryAdult
                 val enabledSet = _enabledProviderIds.value
-                val effectiveEnabled = if (enabledSet.isEmpty()) setOf("youtube", "bilibili", "dailymotion", "rutube") else enabledSet
-
-                val searchCacheKey = "$activeProv|$adultEnabled|${searchTarget.lowercase()}|$exactLiteral"
-                val cachedList = searchFastCache[searchCacheKey]
-                val cachedTs = searchFastCacheTimes[searchCacheKey] ?: 0L
-                val cacheAgeMs = System.currentTimeMillis() - cachedTs
-                if (!cachedList.isNullOrEmpty() && cacheAgeMs < 90_000L) {
-                    _searchResults.value = cachedList
-                    if (cacheAgeMs < 25_000L) {
-                        return@launch
-                    }
-                }
 
                 val collectedList = java.util.Collections.synchronizedList(mutableListOf<VideoItem>())
 
@@ -4759,7 +4675,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         // MULTI SOURCE NORMAL SEARCH: Strictly ENABLED normal providers only (no 18+ sources)
                         // 1. YouTube
-                        if (!isBiliSearch && effectiveEnabled.contains("youtube")) {
+                        if (!isBiliSearch && (enabledSet.contains("youtube") || activeProv == "all")) {
                             launch(Dispatchers.IO) {
                                 try {
                                     val ytResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -4774,7 +4690,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 2. Bilibili
-                        if (effectiveEnabled.contains("bilibili") || isBiliSearch) {
+                        if (enabledSet.contains("bilibili") || isBiliSearch || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val biliResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -4789,7 +4705,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 3. Tencent Video (WeTV)
-                        if (effectiveEnabled.contains("tencent") || effectiveEnabled.contains("wetv")) {
+                        if (enabledSet.contains("tencent") || enabledSet.contains("wetv") || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val tencentResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -4804,7 +4720,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 3b. OlaMovies (Native Worker proxy)
-                        if (effectiveEnabled.contains("olamovies")) {
+                        if (enabledSet.contains("olamovies") || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val olaResults = kotlinx.coroutines.withTimeoutOrNull(8000L) {
@@ -4820,7 +4736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                         // 4. TMDB Embed (Only if user installed and enabled it)
                         val tmdbActive = tmdbRepository.isMasterEnabled.value && tmdbRepository.installedProviders.value.any { it.isEnabled }
-                        if (tmdbActive && (effectiveEnabled.contains("tmdb_embed") || effectiveEnabled.contains("tmdb"))) {
+                        if (tmdbActive && (enabledSet.contains("tmdb_embed") || enabledSet.contains("tmdb") || activeProv == "all")) {
                             launch(Dispatchers.IO) {
                                 try {
                                     val tmdbResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -4835,7 +4751,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 6. Dailymotion
-                        if (effectiveEnabled.contains("dailymotion")) {
+                        if (enabledSet.contains("dailymotion") || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val dmResults = kotlinx.coroutines.withTimeoutOrNull(4500L) {
@@ -4849,23 +4765,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                        // 6b. RuTube (yt-dlp playable)
-                        if (effectiveEnabled.contains("rutube")) {
-                            launch(Dispatchers.IO) {
-                                try {
-                                    val rtResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
-                                        com.example.extractor.RutubeProvider.search(searchTarget, 20)
-                                    } ?: emptyList()
-                                    if (rtResults.isNotEmpty()) {
-                                        synchronized(collectedList) { collectedList.addAll(rtResults) }
-                                        updateUiResults()
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
-
                         // 7. Archive.org
-                        if (effectiveEnabled.contains("archive_org") || effectiveEnabled.contains("archive")) {
+                        if (enabledSet.contains("archive_org") || enabledSet.contains("archive") || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val archResults = kotlinx.coroutines.withTimeoutOrNull(4500L) {
@@ -4880,7 +4781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 8. Torrent / Anime
-                        if (effectiveEnabled.contains("torrent")) {
+                        if (enabledSet.contains("torrent") || activeProv == "all") {
                             launch(Dispatchers.IO) {
                                 try {
                                     val tResults = kotlinx.coroutines.withTimeoutOrNull(4500L) {
@@ -4949,42 +4850,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // Fallback 1: If typo auto-correction yielded empty results, retry literal user query on YouTube
-                val snapshotAfter = synchronized(collectedList) { collectedList.toList() }
-                if (snapshotAfter.isEmpty() && correctedTarget != null && !adultEnabled && (activeProv == "all" || activeProv == "youtube")) {
-                    val literalFallback = kotlinx.coroutines.withTimeoutOrNull(6000L) {
-                        com.example.extractor.YouTubeExtractorHelper.searchYouTube(rawCleanQuery, getApplication())
-                    } ?: emptyList()
-                    if (literalFallback.isNotEmpty()) {
-                        synchronized(collectedList) { collectedList.addAll(literalFallback) }
-                    }
-                }
-                // Fallback 2: Ensure YouTube always returns rich results via yt-dlp when sparse
-                if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && effectiveEnabled.contains("youtube")) {
-                    val ytCount = synchronized(collectedList) {
-                        collectedList.count { it.providerId.equals("youtube", true) || it.providerId.isNullOrBlank() }
-                    }
-                    if (ytCount < 3) {
-                        val ytDlpFallback = kotlinx.coroutines.withTimeoutOrNull(6500L) {
-                            com.example.extractor.YtDlpResolver.search(getApplication(), rawCleanQuery, limit = 20, providerId = "youtube")
-                        } ?: emptyList()
-                        if (ytDlpFallback.isNotEmpty()) {
-                            synchronized(collectedList) { collectedList.addAll(ytDlpFallback) }
-                        }
-                    }
-                }
-
                 updateUiResults()
-
-                val finalCached = _searchResults.value
-                if (finalCached.isNotEmpty() && _searchQuery.value.isNotBlank()) {
-                    if (searchFastCache.size > 40) {
-                        searchFastCache.clear()
-                        searchFastCacheTimes.clear()
-                    }
-                    searchFastCache[searchCacheKey] = finalCached
-                    searchFastCacheTimes[searchCacheKey] = System.currentTimeMillis()
-                }
             } catch (e: Exception) {
                 Log.e("MainViewModel", "performSearch error", e)
             } finally {
@@ -5045,8 +4911,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val enabledSet = _enabledProviderIds.value
 
                 val collectedFeed = mutableListOf<VideoItem>()
+                val feedSeed = System.currentTimeMillis()
 
-                // Helper to produce a stable balanced feed without random reshuffling shifts
+                // Helper to produce a YouTube-prioritized, randomly interleaved feed without contiguous provider blocks
                 fun buildBalancedFeed(items: List<VideoItem>): List<VideoItem> {
                     val filtered = items
                         .distinctBy { (it.providerId ?: "") + "_" + it.id }
@@ -5073,21 +4940,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         return filtered
                     }
 
-                    val groupedByProvider = filtered.groupBy { it.providerId ?: "youtube" }
-                    val balancedList = mutableListOf<VideoItem>()
-                    var index = 0
-                    var hasMore = true
-                    while (hasMore) {
-                        hasMore = false
-                        for ((_, providerItems) in groupedByProvider) {
-                            if (index < providerItems.size) {
-                                balancedList.add(providerItems[index])
-                                hasMore = true
+                    val baseList = if (!adultEnabled) {
+                        val ytItems = filtered.filter { it.providerId == "youtube" || it.providerId.isNullOrBlank() }
+                        val otherByProvider = filtered
+                            .filterNot { it.providerId == "youtube" || it.providerId.isNullOrBlank() }
+                            .groupBy { it.providerId ?: "other" }
+                            .mapValues { (provId, list) ->
+                                list.shuffled(java.util.Random(feedSeed xor provId.hashCode().toLong())).take(5).toMutableList()
                             }
+                            .toMutableMap()
+
+                        // Build a randomized non-YouTube queue where no provider appears twice in a row
+                        val interleavedOthers = mutableListOf<VideoItem>()
+                        val rng = java.util.Random(feedSeed)
+                        var lastOtherProv: String? = null
+                        while (otherByProvider.values.any { it.isNotEmpty() }) {
+                            val activeKeys = otherByProvider.filterValues { it.isNotEmpty() }.keys.toList()
+                            val candidateKeys = activeKeys.filter { it != lastOtherProv }.ifEmpty { activeKeys }
+                            val chosenKey = candidateKeys[rng.nextInt(candidateKeys.size)]
+                            val bucket = otherByProvider[chosenKey]!!
+                            interleavedOthers.add(bucket.removeAt(0))
+                            lastOtherProv = chosenKey
                         }
-                        index++
+
+                        if (ytItems.isEmpty()) {
+                            interleavedOthers
+                        } else {
+                            val combined = mutableListOf<VideoItem>()
+                            var ytIdx = 0
+                            var otherIdx = 0
+                            // Top 3 slots strictly YouTube
+                            repeat(3) {
+                                if (ytIdx < ytItems.size) {
+                                    combined.add(ytItems[ytIdx++])
+                                }
+                            }
+                            // Interleave 2 YouTube videos followed by 1 random non-YouTube video
+                            while (ytIdx < ytItems.size || otherIdx < interleavedOthers.size) {
+                                repeat(2) {
+                                    if (ytIdx < ytItems.size) {
+                                        combined.add(ytItems[ytIdx++])
+                                    }
+                                }
+                                if (otherIdx < interleavedOthers.size) {
+                                    combined.add(interleavedOthers[otherIdx++])
+                                }
+                            }
+                            combined
+                        }
+                    } else {
+                        val groupedByProvider = filtered.groupBy { it.providerId ?: "other" }
+                            .mapValues { (provId, list) ->
+                                list.shuffled(java.util.Random(feedSeed xor provId.hashCode().toLong())).toMutableList()
+                            }
+                        val balancedList = mutableListOf<VideoItem>()
+                        val rng = java.util.Random(feedSeed)
+                        var lastProv: String? = null
+                        while (groupedByProvider.values.any { it.isNotEmpty() }) {
+                            val activeKeys = groupedByProvider.filterValues { it.isNotEmpty() }.keys.toList()
+                            val candidateKeys = activeKeys.filter { it != lastProv }.ifEmpty { activeKeys }
+                            val chosenKey = candidateKeys[rng.nextInt(candidateKeys.size)]
+                            balancedList.add(groupedByProvider[chosenKey]!!.removeAt(0))
+                            lastProv = chosenKey
+                        }
+                        if (balancedList.isNotEmpty()) balancedList else filtered
                     }
-                    val baseList = if (balancedList.isNotEmpty()) balancedList else filtered
+
                     if (activeProv == "all") {
                         val taste = getLiveTasteVector(candidatePool = baseList)
                         if (taste.totalInteractions > 0 || taste.searchTokens.isNotEmpty() || _subscribedChannels.value.isNotEmpty() || _likedVideoIds.value.isNotEmpty()) {
@@ -5113,7 +5031,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // --- MULTI-TIER SCHEDULING WITH GLOBAL CONCURRENCY & CIRCUIT BREAKER ---
-                val provLimit = if (activeProv == "all") 20 else 50
+                val provLimit = if (activeProv == "all") 16 else 50
                 val globalLimiter = kotlinx.coroutines.sync.Semaphore(12)
 
                 var lastUiUpdateTime = 0L
@@ -5123,16 +5041,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val currentSnapshot = synchronized(collectedFeed) { ArrayList(collectedFeed) }
                     val balanced = buildBalancedFeed(currentSnapshot)
                     if (balanced.isNotEmpty()) {
-                        val existing = _trendingVideos.value
-                        if (existing.isEmpty() || forceRefresh) {
-                            _trendingVideos.value = balanced
-                        } else {
-                            val existingIds = existing.mapTo(HashSet()) { (it.providerId ?: "") + "_" + it.id }
-                            val newAppendOnly = balanced.filter { !existingIds.contains((it.providerId ?: "") + "_" + it.id) }
-                            if (newAppendOnly.isNotEmpty()) {
-                                _trendingVideos.value = existing + newAppendOnly
-                            }
-                        }
+                        _trendingVideos.value = balanced
                         _isLoadingTrending.value = false
                         _isFeedRefreshing.value = false
                         lastUiUpdateTime = System.currentTimeMillis()
@@ -5231,14 +5140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    // 1. YouTube (Instant dispatch - Mainstream only)
+                    // 1. YouTube (Instant dispatch - Mainstream top priority)
                     if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
                         launch(Dispatchers.IO) {
-                            val ytItems = fetchSafely("youtube", 3500L) {
+                            val ytItems = fetchSafely("youtube", 4500L) {
                                 com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication(), targetPage, forceRefresh)
                             }
                             if (ytItems.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") ytItems.take(25) else ytItems)
+                                updateFeedProgressively(if (activeProv == "all") ytItems.take(36) else ytItems)
                             }
                         }
                     }
@@ -5246,11 +5155,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // 2. Archive.org (Mainstream only)
                     if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
                         launch(Dispatchers.IO) {
-                            val arcItems = fetchSafely("archive_org", 3500L) {
+                            val arcItems = fetchSafely("archive_org", if (activeProv == "archive_org") 8000L else 3500L) {
                                 com.example.extractor.ArchiveOrgProvider.getHome(targetPage)
                             }
                             if (arcItems.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") arcItems.take(20) else arcItems)
+                                updateFeedProgressively(if (activeProv == "all") arcItems.shuffled().take(5) else arcItems)
                             }
                         }
                     }
@@ -5258,23 +5167,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // 3. Dailymotion (Mainstream only)
                     if (!adultEnabled && (activeProv == "all" || activeProv == "dailymotion") && enabledSet.contains("dailymotion")) {
                         launch(Dispatchers.IO) {
-                            val dmItems = fetchSafely("dailymotion", 3500L) {
+                            val dmItems = fetchSafely("dailymotion", if (activeProv == "dailymotion") 10000L else 4500L) {
                                 com.example.extractor.MultiSourceProvider.getHome(getApplication(), "dailymotion", provLimit, targetPage)
                             }
                             if (dmItems.isNotEmpty()) {
-                                updateFeedProgressively(dmItems)
-                            }
-                        }
-                    }
-
-                    // 3b. RuTube (Mainstream only, yt-dlp powered playback)
-                    if (!adultEnabled && (activeProv == "all" || activeProv == "rutube") && enabledSet.contains("rutube")) {
-                        launch(Dispatchers.IO) {
-                            val rtItems = fetchSafely("rutube", if (activeProv == "rutube") 9000L else 4500L) {
-                                com.example.extractor.RutubeProvider.getHome(provLimit, targetPage)
-                            }
-                            if (rtItems.isNotEmpty()) {
-                                updateFeedProgressively(rtItems)
+                                updateFeedProgressively(if (activeProv == "all") dmItems.shuffled().take(5) else dmItems)
                             }
                         }
                     }
@@ -5286,7 +5183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 com.example.extractor.BilibiliProvider.getHomeVideos(targetPage, provLimit)
                             }
                             if (biliItems.isNotEmpty()) {
-                                updateFeedProgressively(biliItems)
+                                updateFeedProgressively(if (activeProv == "all") biliItems.shuffled().take(5) else biliItems)
                             }
                         }
                     }
@@ -5294,11 +5191,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // 5. Tencent Video (Mainstream only)
                     if (!adultEnabled && (activeProv == "all" || activeProv == "tencent") && enabledSet.contains("tencent")) {
                         launch(Dispatchers.IO) {
-                            val tencentItems = fetchSafely("tencent", 4000L) {
+                            val tencentItems = fetchSafely("tencent", if (activeProv == "tencent") 10000L else 4000L) {
                                 com.example.extractor.MultiSourceProvider.getHome(getApplication(), "tencent", provLimit, targetPage)
                             }
                             if (tencentItems.isNotEmpty()) {
-                                updateFeedProgressively(tencentItems)
+                                updateFeedProgressively(if (activeProv == "all") tencentItems.shuffled().take(5) else tencentItems)
                             }
                         }
                     }
@@ -5310,7 +5207,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 com.example.extractor.OlaMoviesProvider.getHome(page = targetPage, limit = provLimit, context = getApplication())
                             }
                             if (olaItems.isNotEmpty()) {
-                                updateFeedProgressively(olaItems)
+                                updateFeedProgressively(if (activeProv == "all") olaItems.shuffled().take(5) else olaItems)
                             }
                         }
                     }
@@ -5384,7 +5281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    listOf("olamovies", "rutube", "tencent", "dailymotion", "bilibili")
+                    emptyList()
                 }
                 val targetFastSources = when {
                     activeProv == "all" -> fastMultiSources.filter { enabledSet.contains(it) && (if (adultEnabled) isAdultProviderId(it) && !isNormalProvider(it) else !isAdultProviderId(it)) }
@@ -5458,7 +5355,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                             if (vResults.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") vResults.take(15) else vResults)
+                                updateFeedProgressively(if (activeProv == "all") vResults.shuffled().take(5) else vResults)
                             }
                         }
                     }
@@ -5470,7 +5367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 fetchTorrentTrendingFeed()
                             }
                             if (torrentItems.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") torrentItems.take(15) else torrentItems)
+                                updateFeedProgressively(if (activeProv == "all") torrentItems.shuffled().take(5) else torrentItems)
                             }
                         }
                     }
@@ -5526,7 +5423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
                             "spankbang", "playvid", "txxx"
                         ) else listOf(
-                            "olamovies", "rutube", "tencent", "dailymotion", "bilibili"
+                            "olamovies", "tencent", "dailymotion", "bilibili"
                         )
                         multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
                             try {
@@ -5563,11 +5460,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     currentTrendingPage++
                     if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
-                        val ytMore = com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication())
-                        newItems.addAll(if (activeProv == "all") ytMore.take(20) else ytMore)
+                        val ytMore = com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication(), currentTrendingPage)
+                        newItems.addAll(if (activeProv == "all") ytMore.take(24) else ytMore)
                     }
                     if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
-                        newItems.addAll(com.example.extractor.ArchiveOrgProvider.getHome(currentTrendingPage))
+                        val arcMore = com.example.extractor.ArchiveOrgProvider.getHome(currentTrendingPage)
+                        newItems.addAll(if (activeProv == "all") arcMore.shuffled().take(4) else arcMore)
                     }
                     if (((activeProv == "all" && adultEnabled) || activeProv == "eporner") && enabledSet.contains("eporner")) {
                         newItems.addAll(com.example.extractor.EpornerProvider.getHome(if (activeProv == "all") 20 else 40, currentTrendingPage))
@@ -5582,11 +5480,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
                             "playvid", "txxx"
                         ) else listOf(
-                            "olamovies", "rutube", "tencent", "dailymotion", "bilibili"
+                            "olamovies", "tencent", "dailymotion", "bilibili"
                         )
                         multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
                             try {
-                                newItems.addAll(com.example.extractor.MultiSourceProvider.getHome(getApplication(), p, 15, currentTrendingPage))
+                                val moreItems = com.example.extractor.MultiSourceProvider.getHome(getApplication(), p, 12, currentTrendingPage)
+                                newItems.addAll(if (!adultEnabled) moreItems.shuffled().take(4) else moreItems)
                             } catch (_: Exception) {}
                         }
                     } else if (activeProv != "youtube" && activeProv != "archive_org" && activeProv != "eporner" && activeProv != "spankbang" && enabledSet.contains(activeProv)) {
@@ -5612,21 +5511,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     val balancedNew = if (activeProv == "all") {
-                        val grouped = filtered.groupBy { it.providerId ?: "youtube" }
-                        val bList = mutableListOf<VideoItem>()
-                        var idx = 0
-                        var more = true
-                        while (more) {
-                            more = false
-                            for ((_, pItems) in grouped) {
-                                if (idx < pItems.size) {
-                                    bList.add(pItems[idx])
-                                    more = true
-                                }
-                            }
-                            idx++
+                        val ytList = filtered.filter { it.providerId == "youtube" || it.providerId.isNullOrBlank() }
+                        val otherBuckets = filtered
+                            .filterNot { it.providerId == "youtube" || it.providerId.isNullOrBlank() }
+                            .groupBy { it.providerId ?: "other" }
+                            .mapValues { (_, list) -> list.shuffled().toMutableList() }
+                            .toMutableMap()
+                        val otherShuffled = mutableListOf<VideoItem>()
+                        val rng = java.util.Random()
+                        var lastP: String? = null
+                        while (otherBuckets.values.any { it.isNotEmpty() }) {
+                            val keys = otherBuckets.filterValues { it.isNotEmpty() }.keys.toList()
+                            val candidates = keys.filter { it != lastP }.ifEmpty { keys }
+                            val chosen = candidates[rng.nextInt(candidates.size)]
+                            otherShuffled.add(otherBuckets[chosen]!!.removeAt(0))
+                            lastP = chosen
                         }
-                        bList
+                        if (ytList.isEmpty()) {
+                            otherShuffled
+                        } else {
+                            val merged = mutableListOf<VideoItem>()
+                            var yIdx = 0
+                            var oIdx = 0
+                            while (yIdx < ytList.size || oIdx < otherShuffled.size) {
+                                repeat(2) {
+                                    if (yIdx < ytList.size) merged.add(ytList[yIdx++])
+                                }
+                                if (oIdx < otherShuffled.size) merged.add(otherShuffled[oIdx++])
+                            }
+                            merged
+                        }
                     } else {
                         filtered
                     }
@@ -5644,46 +5558,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private var recsJob: Job? = null
-
-    private fun seedInitialPlayerRecommendations(
-        videoId: String,
-        providerId: String?,
-        activeItem: VideoItem?
-    ) {
-        viewModelScope.launch(Dispatchers.Default) {
-            try {
-                if (_playerRecommendations.value.isNotEmpty()) return@launch
-                val isAdultPlaying = isAdultProviderId(providerId) ||
-                    (activeItem != null && (isAdultVideoItem(activeItem) || isAdultProviderId(activeItem.providerId))) ||
-                    isAdultProviderId(_activeProviderId.value)
-
-                val inMemoryPool = (_trendingVideos.value + _recommendedVideos.value + _searchResults.value + _searchDrivenRecommendations.value)
-                    .asSequence()
-                    .filter { it.id != videoId && !isBlockedVideo(it) }
-                    .filter { item ->
-                        if (isAdultPlaying) (isAdultVideoItem(item) || isAdultProviderId(item.providerId)) && !isNormalProvider(item.providerId)
-                        else !isAdultVideoItem(item) && !isAdultProviderId(item.providerId)
-                    }
-                    .distinctBy { (it.providerId ?: "") + "_" + it.id }
-                    .take(40)
-                    .toList()
-
-                if (inMemoryPool.isEmpty() || _activeVideoId.value != videoId) return@launch
-                val ranked = rankFallbackRelated(inMemoryPool, videoId, activeItem)
-                if (ranked.isNotEmpty() && _activeVideoId.value == videoId && _playerRecommendations.value.isEmpty()) {
-                    _playerRecommendations.value = ranked.take(25)
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
     fun loadMorePlayerRecommendations(streamData: StreamData? = null) {
         if (_isLoadingPlayerRecs.value) return
         _isLoadingPlayerRecs.value = true
 
-        recsJob?.cancel()
-        recsJob = viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 playerRecsPage++
                 val vid = streamData?.videoId ?: _activeVideoId.value ?: ""
@@ -5706,7 +5585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         (activeItem != null && isAdultVideoItem(activeItem)) ||
                         isAdultSearchQuery(title)
 
-                val discovered = java.util.Collections.synchronizedList(mutableListOf<VideoItem>())
+                val discovered = mutableListOf<VideoItem>()
 
                 // 1. Primary Goldmine: Real related items extracted from streamData
                 if (streamData != null && streamData.relatedVideos.isNotEmpty()) {
@@ -5744,102 +5623,127 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val enabledSet = _enabledProviderIds.value
-                // Run all candidate searches in parallel with tight timeouts so recommendations never take 10-15s
-                supervisorScope {
-                    val tasks = mutableListOf<Deferred<List<VideoItem>>>()
-                    if (isAdultPlaying) {
-                        val primaryProv = providerId.lowercase()
-                        if (enabledSet.contains(primaryProv)) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    when {
-                                        primaryProv.contains("eporner") -> com.example.extractor.EpornerProvider.search(targetTerm, 15, playerRecsPage)
-                                        primaryProv.contains("spankbang") -> com.example.extractor.SpankBangProvider.search(targetTerm, 15, playerRecsPage)
-                                        primaryProv.contains("xnxx") -> com.example.extractor.XnxxProvider.search(targetTerm, 15, playerRecsPage)
-                                        primaryProv.contains("hellporno") -> com.example.extractor.HellPornoProvider.search(targetTerm, 15, playerRecsPage)
-                                        else -> com.example.extractor.MultiSourceProvider.search(getApplication(), primaryProv, targetTerm, 15, playerRecsPage)
-                                    }
-                                }.orEmpty().filter { it.id != vid }
+                if (isAdultPlaying) {
+                    // STRICTLY ADULT SOURCES ONLY (Only enabled providers)
+                    val primaryProv = providerId.lowercase()
+                    if (enabledSet.contains(primaryProv)) {
+                        when {
+                            primaryProv.contains("eporner") -> {
+                                try {
+                                    discovered.addAll(com.example.extractor.EpornerProvider.search(targetTerm, 15).filter { it.id != vid })
+                                } catch (_: Exception) {}
+                            }
+                            primaryProv.contains("spankbang") -> {
+                                try {
+                                    discovered.addAll(com.example.extractor.SpankBangProvider.search(targetTerm, playerRecsPage).filter { it.id != vid })
+                                } catch (_: Exception) {}
+                            }
+                            primaryProv.contains("xnxx") -> {
+                                try {
+                                    discovered.addAll(com.example.extractor.XnxxProvider.search(targetTerm, playerRecsPage).filter { it.id != vid })
+                                } catch (_: Exception) {}
+                            }
+                            primaryProv.contains("hellporno") -> {
+                                try {
+                                    discovered.addAll(com.example.extractor.HellPornoProvider.search(targetTerm, playerRecsPage).filter { it.id != vid })
+                                } catch (_: Exception) {}
+                            }
+                            else -> {
+                                try {
+                                    discovered.addAll(com.example.extractor.MultiSourceProvider.search(getApplication(), primaryProv, targetTerm, 15, playerRecsPage).filter { it.id != vid })
+                                } catch (_: Exception) {}
                             }
                         }
-                        val adultFallbacks = listOf("eporner", "spankbang", "xnxx", "sextb")
-                            .filter { enabledSet.contains(it) && it != primaryProv }
-                            .take(2)
+                    }
+
+                    // Proactively fill with top enabled adult providers if discovered is still small
+                    if (discovered.size < 12) {
+                        val adultFallbacks = listOf("eporner", "spankbang", "xnxx", "hellporno", "pornhub", "xvideos").filter { enabledSet.contains(it) }
                         for (fallbackProv in adultFallbacks) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.MultiSourceProvider.search(getApplication(), fallbackProv, targetTerm, 10, 1)
-                                }.orEmpty().filter { it.id != vid }
+                            if (fallbackProv != primaryProv && discovered.size < 25) {
+                                try {
+                                    val more = com.example.extractor.MultiSourceProvider.search(getApplication(), fallbackProv, targetTerm, 10, 1)
+                                    discovered.addAll(more.filter { it.id != vid })
+                                } catch (_: Exception) {}
                             }
                         }
-                    } else {
-                        val cleanProvider = providerId.lowercase()
-                        if ((cleanProvider.contains("bilibili") || vid.startsWith("BV") || vid.startsWith("av")) && enabledSet.contains("bilibili")) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.BilibiliProvider.searchBilibili(targetTerm, 1, 18)
-                                }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
-                            }
-                        } else if (cleanProvider == "rutube" && enabledSet.contains("rutube")) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.RutubeProvider.search(targetTerm, 18, playerRecsPage)
-                                }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
-                            }
-                        } else if ((cleanProvider.contains("tencent") || cleanProvider.contains("vqq")) && enabledSet.contains("tencent")) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.MultiSourceProvider.search(getApplication(), "tencent", targetTerm, 15, 1)
-                                }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
-                            }
-                        } else if (cleanProvider in setOf("olamovies", "dailymotion", "vimeo", "archive", "archive_org", "animepahe", "gogoanime") && enabledSet.contains(cleanProvider)) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.MultiSourceProvider.search(getApplication(), cleanProvider, targetTerm, 15, 1)
-                                }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
-                            }
-                        } else if (cleanProvider.startsWith("vidsrc") || cleanProvider.startsWith("tmdb") || cleanProvider.startsWith("decryptor")) {
-                            tasks += async {
-                                withTimeoutOrNull(4500L) {
-                                    com.example.extractor.MultiSourceProvider.search(getApplication(), "tmdb", targetTerm, 10, 1)
-                                }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
+                    }
+                } else {
+                    // STRICTLY NORMAL SOURCES ONLY
+                    if (activeItem != null) {
+                        val clipAnalysis = com.example.recommendation.ClipToFullContentHelper.analyzeVideo(activeItem)
+                        if (clipAnalysis.type != com.example.recommendation.ClipToFullContentHelper.ClipType.NOT_A_CLIP && clipAnalysis.searchQueries.isNotEmpty()) {
+                            for (fullQ in clipAnalysis.searchQueries.take(3)) {
+                                try {
+                                    when (val fullRes = YouTubeExtractorHelper.searchVideos(fullQ, getApplication())) {
+                                        is com.example.model.FeedResult.Success -> {
+                                            discovered.addAll(fullRes.items.filter { it.id != vid && !isAdultVideoItem(it) })
+                                        }
+                                        else -> {}
+                                    }
+                                } catch (_: Exception) {}
                             }
                         }
+                    }
 
-                        if (activeItem != null) {
-                            val clipAnalysis = com.example.recommendation.ClipToFullContentHelper.analyzeVideo(activeItem)
-                            if (clipAnalysis.type != com.example.recommendation.ClipToFullContentHelper.ClipType.NOT_A_CLIP && clipAnalysis.searchQueries.isNotEmpty()) {
-                                val fullQ = clipAnalysis.searchQueries.first()
-                                tasks += async {
-                                    withTimeoutOrNull(4500L) {
-                                        YouTubeExtractorHelper.searchYouTube(fullQ, getApplication())
-                                    }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
+                    val cleanProvider = providerId.lowercase()
+                    if ((cleanProvider.contains("bilibili") || vid.startsWith("BV") || vid.startsWith("av")) && enabledSet.contains("bilibili")) {
+                        try {
+                            val biliItems = com.example.extractor.BilibiliProvider.searchBilibili(targetTerm, 1, 20)
+                            discovered.addAll(biliItems.filter { it.id != vid && !isAdultVideoItem(it) })
+                        } catch (_: Exception) {}
+                    } else if ((cleanProvider.contains("tencent") || cleanProvider.contains("vqq")) && enabledSet.contains("tencent")) {
+                        try {
+                            val tencentItems = com.example.extractor.MultiSourceProvider.search(getApplication(), "tencent", targetTerm, 15, 1)
+                            discovered.addAll(tencentItems.filter { it.id != vid && !isAdultVideoItem(it) })
+                        } catch (_: Exception) {}
+                    } else if (cleanProvider in setOf("animepahe", "gogoanime") && enabledSet.contains(cleanProvider)) {
+                        try {
+                            val animeItems = com.example.extractor.MultiSourceProvider.search(getApplication(), cleanProvider, targetTerm, 15, 1)
+                            discovered.addAll(animeItems.filter { it.id != vid && !isAdultVideoItem(it) })
+                        } catch (_: Exception) {}
+                    } else if (cleanProvider in setOf("olamovies", "dailymotion", "vimeo", "archive", "archive_org") && enabledSet.contains(cleanProvider)) {
+                        try {
+                            val provItems = com.example.extractor.MultiSourceProvider.search(getApplication(), cleanProvider, targetTerm, 15, 1)
+                            discovered.addAll(provItems.filter { it.id != vid && !isAdultVideoItem(it) })
+                        } catch (_: Exception) {}
+                    } else if (cleanProvider.startsWith("vidsrc") || cleanProvider.startsWith("tmdb") || cleanProvider.startsWith("decryptor")) {
+                        try {
+                            val tmdbItems = com.example.extractor.MultiSourceProvider.search(getApplication(), "tmdb", targetTerm, 10, 1)
+                            discovered.addAll(tmdbItems.filter { it.id != vid && !isAdultVideoItem(it) })
+                        } catch (_: Exception) {}
+                    }
+
+                    if (discovered.size < 12) {
+                        try {
+                            when (val res = YouTubeExtractorHelper.searchVideos(targetTerm, getApplication())) {
+                                is com.example.model.FeedResult.Success -> {
+                                    val items = res.items.filter { it.id != vid && !isAdultVideoItem(it) }
+                                    discovered.addAll(items)
                                 }
+                                else -> {}
                             }
-                        }
-
-                        tasks += async {
-                            withTimeoutOrNull(4500L) {
-                                YouTubeExtractorHelper.searchYouTube(targetTerm, getApplication())
-                            }.orEmpty().filter { it.id != vid && !isAdultVideoItem(it) }
-                        }
+                        } catch (_: Exception) {}
                     }
 
-                    tasks.awaitAll().forEach { batch ->
-                        if (batch.isNotEmpty()) discovered.addAll(batch)
+                    if (discovered.isEmpty()) {
+                        val fallbackTopic = DIVERSE_TOPICS[playerRecsPage % DIVERSE_TOPICS.size]
+                        try {
+                            when (val res = YouTubeExtractorHelper.searchVideos(fallbackTopic, getApplication())) {
+                                is com.example.model.FeedResult.Success -> {
+                                    discovered.addAll(res.items.filter { it.id != vid && !isAdultVideoItem(it) })
+                                }
+                                else -> {}
+                            }
+                        } catch (_: Exception) {}
+                    }
+
+                    if (discovered.isEmpty()) {
+                        discovered.addAll(_trendingVideos.value.filter { it.id != vid && !isAdultVideoItem(it) }.take(20))
                     }
                 }
 
-                if (discovered.isEmpty()) {
-                    discovered.addAll(
-                        (_trendingVideos.value + _recommendedVideos.value)
-                            .filter { it.id != vid && if (isAdultPlaying) isAdultVideoItem(it) else !isAdultVideoItem(it) && !isAdultProviderId(it.providerId) }
-                            .take(20)
-                    )
-                }
-
-                val candidateSnapshot = synchronized(discovered) { discovered.toList() }
-                val tasteVector = getLiveTasteVector(candidatePool = candidateSnapshot)
+                val tasteVector = getLiveTasteVector(candidatePool = discovered)
                 val currentPlaying = _activeVideoItem.value ?: streamData?.let {
                     VideoItem(
                         id = it.videoId,
@@ -5851,7 +5755,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val rankedDiscovered = com.example.recommendation.SmartRecommendationEngine.rankCandidateVideos(
-                    candidates = candidateSnapshot,
+                    candidates = discovered,
                     tasteVector = tasteVector,
                     activeVideo = currentPlaying,
                     blockedVideoIds = _hiddenVideoIds.value + _notInterestedVideoIds.value + _dislikedVideoIds.value + com.example.recommendation.UserActivityMemory.getDislikedVideoIds(),
@@ -5860,7 +5764,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val current = _playerRecommendations.value
                 val combined = (rankedDiscovered + current)
-                    .distinctBy { (it.providerId ?: "") + "_" + it.id }
+                    .distinctBy { it.id }
                     .filterNot { isBlockedVideo(it) }
 
                 // Pin any confirmed Full Movie, Full Match, Full Episode or Reaction Next Part to the top (#1 spot)
@@ -5880,9 +5784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (finalIsolatedRecs.isNotEmpty() && (_activeVideoId.value == vid || vid.isBlank())) {
-                    _playerRecommendations.value = finalIsolatedRecs
-                }
+                _playerRecommendations.value = finalIsolatedRecs
 
                 // Ensure home feed keeps filling up as well
                 if (_trendingVideos.value.size < 60) {
@@ -5993,7 +5895,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cleanIdOrUrl.contains("mega.nz", ignoreCase = true) || cleanIdOrUrl.contains("mega.io", ignoreCase = true) || cleanIdOrUrl.contains("mega.co.nz", ignoreCase = true) || cleanIdOrUrl.contains("#F!") || cleanIdOrUrl.contains("#!") || cleanIdOrUrl.startsWith("mega_") -> "mega"
                 cleanIdOrUrl.startsWith("tg_") || cleanIdOrUrl.contains("t.me/") -> "telegram"
                 cleanIdOrUrl.contains("youtube.com", ignoreCase = true) || cleanIdOrUrl.contains("youtu.be", ignoreCase = true) -> "youtube"
-                cleanIdOrUrl.contains("rutube.ru", ignoreCase = true) || cleanIdOrUrl.startsWith("rutube:", ignoreCase = true) -> "rutube"
                 cleanIdOrUrl.contains("dailymotion.com", ignoreCase = true) || cleanIdOrUrl.contains("dai.ly", ignoreCase = true) -> "dailymotion"
                 cleanIdOrUrl.contains("eporner.com", ignoreCase = true) -> "eporner"
                 cleanIdOrUrl.contains("archive.org", ignoreCase = true) -> "archive_org"
@@ -6103,7 +6004,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isYtId && (currentMatch == null || currentMatch.title == cleanIdOrUrl)) {
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    val client = com.example.util.NetworkManager.scraperClient.newBuilder()
+                    val client = okhttp3.OkHttpClient.Builder()
                         .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                         .build()
@@ -6145,19 +6046,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isSeasonsLoading.value = false
         com.example.ui.player.GlobalPlayerManager.resetFirstFrameState()
 
-        // Immediately navigate to dedicated player screen and seed recommendations concurrently with stream resolution
+        // Immediately navigate to dedicated player screen
         dismissOpeningAnimation()
         _currentScreen.value = AppScreen.PLAYER
-        seedInitialPlayerRecommendations(cleanIdOrUrl, targetProviderId, initialVideoItem)
-        loadMorePlayerRecommendations(
-            StreamData(
-                videoId = cleanIdOrUrl,
-                title = initialVideoItem.title,
-                channelName = initialVideoItem.uploaderName,
-                providerId = targetProviderId ?: initialVideoItem.providerId,
-                tags = initialVideoItem.tags
-            )
-        )
 
         // Launch extraction job immediately with dedicated high-priority playbackDispatcher
         activePlaybackJob = viewModelScope.launch(playbackDispatcher) {
@@ -6255,7 +6146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Race the selected Vega provider against fast TMDB/VidSrc/Nuvio fallback streams so dead Vega sources auto-skip without hanging
                     coroutineScope {
                         val vegaDeferred = async {
-                            withTimeoutOrNull(25000L) {
+                            withTimeoutOrNull(11000L) {
                                 com.example.vega.VegaProviderClient.resolveFullVegaPlayback(rawProv, link)
                             }
                         }
@@ -6312,31 +6203,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                                     directOptions.addAll(nuvioStreams)
                                                 } catch (_: Exception) {}
                                             }
-                                        }
-                                        launch {
-                                            try {
-                                                val unifiedStreams = withTimeoutOrNull(18000L) {
-                                                    com.example.vega.VegaProviderClient.resolveUnified(
-                                                        title = cleanSearchTitle.ifBlank { movieOrSeriesTitle },
-                                                        tmdbId = resolvedTmdbId,
-                                                        isTv = isTv
-                                                    )
-                                                }.orEmpty()
-                                                unifiedStreams.forEach { st ->
-                                                    directOptions.add(
-                                                        PlayableStreamOption(
-                                                            qualityLabel = "${st.quality.ifBlank { "HD" }} • ${st.server}",
-                                                            format = st.format.lowercase(),
-                                                            isMuxed = true,
-                                                            videoUrl = st.url,
-                                                            audioUrl = null,
-                                                            providerType = com.example.model.ProviderType.VEGA,
-                                                            headers = st.headers,
-                                                            sourceName = st.server
-                                                        )
-                                                    )
-                                                }
-                                            } catch (_: Exception) {}
                                         }
                                     }
                                 }
@@ -6430,12 +6296,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             cleanIdOrUrl.startsWith("tmdb")
 
                     if (primaryResult is YouTubeExtractorHelper.ExtractionResult.Error && isCinemaProvider) {
-                        val fallbackTitle = com.example.util.StreamCategorizer.extractCleanSearchTitle(initialVideoItem.title)
+                        val (cleanCinemaTitle, _) = com.example.extractor.OlaMoviesProvider.extractCleanCinemaTitle(
+                            initialVideoItem.title,
+                            cleanIdOrUrl
+                        )
+                        val fallbackTitle = cleanCinemaTitle.ifBlank {
+                            com.example.util.StreamCategorizer.extractCleanSearchTitle(initialVideoItem.title)
+                        }
                         val isTv = cleanIdOrUrl.contains("tv", true) || cleanIdOrUrl.contains("series", true) || initialVideoItem.title.contains("season", true)
                         val mediaType = if (isTv) "tv" else "movie"
                         val rescueOptions = mutableListOf<PlayableStreamOption>()
                         try {
-                            val tmdbId = Regex("""\b(\d{3,8})\b""").find(cleanIdOrUrl)?.value
+                            val explicitTmdbId = if (!cleanIdOrUrl.startsWith("olamovies")) {
+                                Regex("""(?::|/)(\d{3,8})(?::|/|$)""").find(cleanIdOrUrl)?.groupValues?.getOrNull(1)
+                            } else null
+                            val tmdbId = explicitTmdbId
                                 ?: com.example.util.TMDBHelper.resolveTmdbAndImdb(fallbackTitle.ifBlank { initialVideoItem.title }, mediaType).first
                                 ?: ""
                             if (tmdbId.isNotBlank()) {
@@ -6572,12 +6447,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (result.streamData.relatedVideos.isNotEmpty()) {
                         val isAdultPlaying = isAdultProviderId(targetProviderId) || isAdultProviderId(result.streamData.providerId) || isAdultSearchQuery(result.streamData.title)
-                        val streamRecs = result.streamData.relatedVideos.filter {
+                        _playerRecommendations.value = result.streamData.relatedVideos.filter {
                             if (isAdultPlaying) (isAdultVideoItem(it) || isAdultProviderId(it.providerId)) && !isNormalProvider(it.providerId)
                             else !isAdultVideoItem(it) && !isAdultProviderId(it.providerId)
                         }
-                        _playerRecommendations.value = (streamRecs + _playerRecommendations.value)
-                            .distinctBy { (it.providerId ?: "") + "_" + it.id }
                     }
                     loadTvSeasons(result.streamData)
 
