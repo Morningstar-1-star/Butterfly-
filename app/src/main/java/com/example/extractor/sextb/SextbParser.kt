@@ -42,7 +42,7 @@ object SextbParser {
                 }
 
                 val id = extractVideoIdFromUrl(rawHref)
-                if (id.isBlank()) continue
+                if (id.isBlank() || isNonVideoPath(rawHref)) continue
 
                 val title = el.selectFirst(".tray-item-title")?.text()?.trim()
                     ?: linkEl.attr("title").ifBlank { linkEl.text() }
@@ -60,12 +60,14 @@ object SextbParser {
                 }?.let { if (it.startsWith("//")) "https:$it" else it }
                     ?.takeIf { it.isNotBlank() && !it.endsWith(".svg") }
 
-                val durationText = el.selectFirst(".tray-film-views, .duration, .time, span[class*=\"duration\"]")?.text()?.trim() ?: ""
+                val durationText = el.selectFirst(".tray-film-views, .tray-item-runtime, .duration, .time, span[class*=\"duration\"]")?.text()?.trim() ?: ""
                 val durationSec = parseDurationToSeconds(durationText)
 
                 val qualityBadge = el.selectFirst(".tray-item-quality, .quality, .hd, .badge")?.text()?.trim()
+                val javCode = el.selectFirst(".tray-item-code")?.text()?.trim()
                 val tags = mutableListOf<String>()
                 if (!qualityBadge.isNullOrBlank()) tags.add(qualityBadge)
+                if (!javCode.isNullOrBlank()) tags.add(javCode)
 
                 items.add(
                     VideoItem(
@@ -97,7 +99,7 @@ object SextbParser {
             if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) continue
 
             val id = extractVideoIdFromUrl(rawHref)
-            if (id.isBlank()) continue
+            if (id.isBlank() || isNonVideoPath(rawHref)) continue
 
             val title = el.selectFirst(".title, h2, h3, h4, .video-title, a[title]")?.let {
                 it.attr("title").ifBlank { it.text() }
@@ -173,7 +175,7 @@ object SextbParser {
 
         // 5. Duration
         val ogDuration = doc.selectFirst("meta[property=\"og:video:duration\"]")?.attr("content")?.trim()?.toLongOrNull() ?: -1L
-        val htmlDuration = doc.selectFirst(".duration, span:contains(Duration) ~ span")?.text()?.trim() ?: ""
+        val htmlDuration = doc.selectFirst(".tray-item-runtime, .duration, span[class*=\"duration\"], span:contains(Duration) ~ span")?.text()?.trim() ?: ""
         val durationSeconds = if (ogDuration > 0) ogDuration else parseDurationToSeconds(htmlDuration)
 
         // 6. Actors
@@ -385,12 +387,15 @@ object SextbParser {
         while (fileMatcher.find()) {
             val fileUrl = fileMatcher.group(1)
             if (!fileUrl.isNullOrBlank() && fileUrl.startsWith("http")) {
-                val isHls = fileUrl.contains(".m3u8")
+                val isHls = fileUrl.contains(".m3u8", ignoreCase = true) ||
+                    fileUrl.contains("playlist.txt", ignoreCase = true) ||
+                    fileUrl.contains("/index.txt", ignoreCase = true)
                 sources.add(
                     VideoSource(
                         url = fileUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
                         quality = "1080p",
+                        isHls = isHls,
                         headers = mapOf("Referer" to referer)
                     )
                 )
@@ -454,10 +459,26 @@ object SextbParser {
         }
     }
 
+    private fun isNonVideoPath(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("/tag/") ||
+                lower.contains("/category/") ||
+                lower.contains("/actress/") ||
+                lower.contains("/actor/") ||
+                lower.contains("/studio/") ||
+                lower.contains("/director/") ||
+                lower.contains("/genre/") ||
+                Regex("""/pg-\d+/?$""").containsMatchIn(lower)
+    }
+
     private fun isValidEmbedUrl(url: String?): Boolean {
         if (url.isNullOrBlank() || !url.startsWith("http")) return false
         val lower = url.lowercase()
-        return lower.contains("streamtb") || lower.contains("embed") || lower.contains("player") ||
+        return lower.contains("streamtb") || lower.contains("stbturbo") ||
+                lower.contains("f4scdn") || lower.contains("f4splay") || lower.contains("f4stream") ||
+                lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
+                lower.contains("streamwish") || lower.contains("filelions") || lower.contains("dood") ||
+                lower.contains("streamtape") || lower.contains("embed") || lower.contains("player") ||
                 lower.contains("stream") || lower.contains("video")
     }
 }

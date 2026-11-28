@@ -660,7 +660,12 @@ class PlaybackSession(private val appContext: Context) {
                                 videoId = streamData.videoId,
                                 title = streamData.title,
                                 channelName = streamData.channelName,
-                                thumbnailUrl = "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg",
+                                thumbnailUrl = streamData.thumbnailUrl
+                                    ?: if (streamData.providerId == "youtube" && streamData.videoId.length == 11) {
+                                        "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg"
+                                    } else {
+                                        null
+                                    },
                                 description = streamData.description,
                                 duration = "",
                                 providerId = streamData.providerId

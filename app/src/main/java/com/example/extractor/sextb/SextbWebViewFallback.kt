@@ -198,23 +198,37 @@ object SextbWebViewFallback {
                     ): WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return null
 
-                        // 1. Direct media stream interception (.m3u8, .mp4)
+                        // 1. Direct media stream interception (.m3u8, playlist.txt, .mp4)
                         if (isMediaStreamUrl(reqUrl) && isResolved.compareAndSet(false, true)) {
                             Log.i(TAG, "SEXТB fallback: Detected playable stream via request interception: ${sanitizeLogUrl(reqUrl)}")
 
-                            val streamHost = StbturboExtractor.extractHost(reqUrl)
-                            val playbackHost = if (streamHost.isNotBlank()) streamHost else "stbturbo.xyz"
+                            val refererFromReq = request.requestHeaders?.entries
+                                ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                            val originFromReq = request.requestHeaders?.entries
+                                ?.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value
+                            val fallbackHost = StbturboExtractor.extractHost(reqUrl).ifBlank { "stbturbo.xyz" }
+                            val effectiveReferer = refererFromReq?.takeIf { it.isNotBlank() } ?: "https://$fallbackHost/"
+                            val effectiveOrigin = originFromReq?.takeIf { it.isNotBlank() } ?: try {
+                                val u = java.net.URI(effectiveReferer)
+                                "${u.scheme}://${u.host}"
+                            } catch (_: Exception) {
+                                "https://$fallbackHost"
+                            }
+
                             val reqHeaders = mutableMapOf(
                                 "User-Agent" to SextbResolver.DEFAULT_UA,
-                                "Referer" to "https://$playbackHost/",
-                                "Origin" to "https://$playbackHost"
+                                "Referer" to effectiveReferer,
+                                "Origin" to effectiveOrigin
                             )
 
-                            val isHls = reqUrl.contains(".m3u8")
+                            val isHls = reqUrl.contains(".m3u8", ignoreCase = true) ||
+                                reqUrl.contains("playlist.txt", ignoreCase = true) ||
+                                reqUrl.contains("/index.txt", ignoreCase = true)
                             val source = VideoSource(
                                 url = reqUrl,
                                 mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
                                 quality = "1080p",
+                                isHls = isHls,
                                 headers = reqHeaders,
                                 sourceName = "SEXТB Stream"
                             )
@@ -273,9 +287,9 @@ object SextbWebViewFallback {
                                                             if (matches) {
                                                                 for (var i = 0; i < matches.length; i++) {
                                                                     var m = matches[i].replace(/\\\//g, '/');
-                                                                    if (m.indexOf('.m3u8') !== -1 || m.indexOf('.mp4') !== -1) {
+                                                                    if (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1) {
                                                                         window.SextbBridge.onMediaFound(m);
-                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1) {
+                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1) {
                                                                         window.SextbBridge.onIframeFound(m);
                                                                     }
                                                                 }
@@ -304,9 +318,9 @@ object SextbWebViewFallback {
                                                     if (matches) {
                                                         for (var i = 0; i < matches.length; i++) {
                                                             var m = matches[i].replace(/\\\//g, '/');
-                                                            if (m.indexOf('.m3u8') !== -1 || m.indexOf('.mp4') !== -1) {
+                                                            if (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1) {
                                                                 window.SextbBridge.onMediaFound(m);
-                                                            } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1) {
+                                                            } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1) {
                                                                 window.SextbBridge.onIframeFound(m);
                                                             }
                                                         }
@@ -402,6 +416,8 @@ object SextbWebViewFallback {
         if (!url.startsWith("http")) return false
         val lower = url.lowercase()
         return lower.contains(".m3u8") ||
+               lower.contains("playlist.txt") ||
+               lower.contains("/index.txt") ||
                (lower.contains(".mp4") && !lower.contains("preview") && !lower.contains("thumb")) ||
                lower.contains("master.m3u8") ||
                lower.contains("index.m3u8")

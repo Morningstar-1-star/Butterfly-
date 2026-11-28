@@ -43,10 +43,11 @@ object SupJavEmbedResolvers {
                     sources.addAll(resolveTvlogy(embedUrl, parentPageUrl))
                 }
 
-                // 2. StreamWish / Wishembed / Awish / Dwish / Strwish / Cdnwish
+                // 2. StreamWish / Wishembed / Awish / Dwish / Strwish / Cdnwish / Hglink / Ryderjet / Playmogo
                 lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
                         lower.contains("dwish") || lower.contains("embedwish") || lower.contains("strwish") ||
-                        lower.contains("cdnwish") || lower.contains("sfastwish") || lower.contains("filelions") -> {
+                        lower.contains("cdnwish") || lower.contains("sfastwish") || lower.contains("filelions") ||
+                        lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") -> {
                     sources.addAll(resolveStreamwish(embedUrl, parentPageUrl))
                 }
 

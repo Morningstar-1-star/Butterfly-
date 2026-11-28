@@ -38,13 +38,13 @@ object StreamTapeExtractor {
                 .header("Referer", referer ?: "https://sextb.net/")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) {
-                Log.w(TAG, "HTTP ${resp.code} fetching StreamTape embed at $url")
-                return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "HTTP ${resp.code} fetching StreamTape embed at $url")
+                    return@withContext emptyList()
+                }
+                resp.body?.string() ?: ""
             }
-
-            val html = resp.body?.string() ?: ""
             val extracted = extractFromHtml(html, url, userAgent)
             sources.addAll(extracted)
         } catch (e: Exception) {

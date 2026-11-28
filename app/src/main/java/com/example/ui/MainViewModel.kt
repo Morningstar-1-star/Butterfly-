@@ -6124,7 +6124,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Race the selected Vega provider against fast TMDB/VidSrc/Nuvio fallback streams so dead Vega sources auto-skip without hanging
                     coroutineScope {
                         val vegaDeferred = async {
-                            withTimeoutOrNull(11000L) {
+                            withTimeoutOrNull(25000L) {
                                 com.example.vega.VegaProviderClient.resolveFullVegaPlayback(rawProv, link)
                             }
                         }

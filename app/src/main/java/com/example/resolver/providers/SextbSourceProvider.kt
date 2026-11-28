@@ -41,8 +41,6 @@ class SextbSourceProvider : SourceProvider {
 
     override val supportedMediaTypes: Set<MediaType> = setOf(
         MediaType.JAV,
-        MediaType.VIDEO,
-        MediaType.MOVIE,
         MediaType.UNKNOWN
     )
 
@@ -63,9 +61,9 @@ class SextbSourceProvider : SourceProvider {
                     candidates.add(mapToCandidate(src, identity.title.ifBlank { "SEXТB Video" }, query))
                 }
             } else {
-                // 2. Otherwise search for matching videos
-                val searchResults = SextbProvider.search(query, limit = 10)
-                for (item in searchResults.take(10)) {
+                // 2. Otherwise search top matches (bounded to 2 to avoid blocking universal resolution)
+                val searchResults = SextbProvider.search(query, limit = 5)
+                for (item in searchResults.take(2)) {
                     val pageUrl = item.uploaderUrl ?: SextbProvider.normalizePageUrl(item.id)
                     val sources = SextbProvider.resolveSource(pageUrl)
                     for (src in sources) {

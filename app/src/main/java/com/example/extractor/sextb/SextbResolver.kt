@@ -1,13 +1,16 @@
 package com.example.extractor.sextb
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
+import com.example.extractor.supjav.SupJavEmbedResolvers
 import com.example.model.CaptionOption
 import com.example.util.JsUnpacker
 import com.example.util.SecureDnsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -16,6 +19,18 @@ import org.jsoup.Jsoup
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+
+data class SextbPlayerTokens(
+    val filmId: String,
+    val pt: String,
+    val pk: String
+)
+
+data class AjaxPlayerDecryptResult(
+    val iframes: List<String>,
+    val nextPt: String? = null,
+    val nextPk: String? = null
+)
 
 /**
  * Resolves SEXТB page and iframe embed endpoints using the real upstream pipeline:
@@ -112,30 +127,55 @@ object SextbResolver {
         }
 
         // 4. Upstream SEXТB Pipeline:
-        // Details page -> .episode-list .btn-player -> data-id + data-source -> POST /ajax/player -> iframe
+        // Details page -> filmId / __pt / __pk tokens + .btn-player (data-id & data-source)
+        //   -> POST /ajax/player (rotating pt/pk + XOR-encrypted player_enc) -> iframe (F4, Stbturbo, etc.)
+        val tokens = extractPlayerTokens(html)
+        var currentPt = tokens.pt
+        var currentPk = tokens.pk
+
         val btnPlayers = doc.select(".episode-list .btn-player, .btn-player, .play-btn, .btn-play, [data-source], [data-film], [data-id], .server-item, .episode-item a, a[data-id]")
-        var globalFilmId = doc.selectFirst(".episode-list .btn-player, .btn-player, [data-source], [data-film]")?.let {
-            it.attr("data-source").ifBlank { it.attr("data-film") }.ifBlank { it.attr("data-film-id") }
-        }?.ifBlank { "" } ?: ""
+        var globalFilmId = tokens.filmId
 
         if (globalFilmId.isBlank()) {
-            val filmMatch = Regex("""(?:film_id|filmId|film)\s*[:=]\s*["']?(\d+)""").find(html)
-            if (filmMatch != null) {
-                globalFilmId = filmMatch.groupValues[1]
-            }
+            globalFilmId = doc.selectFirst(".episode-list .btn-player, .btn-player, [data-source], [data-film]")?.let {
+                it.attr("data-source").ifBlank { it.attr("data-film") }.ifBlank { it.attr("data-film-id") }
+            }?.ifBlank { "" } ?: ""
         }
 
         if (btnPlayers.isNotEmpty()) {
-            Log.d(TAG, "SEXТB resolver: Found ${btnPlayers.size} player buttons in details page")
+            Log.d(TAG, "SEXТB resolver: Found ${btnPlayers.size} player buttons in details page (filmId=$globalFilmId, hasToken=${currentPt.isNotBlank() && currentPk.isNotBlank()})")
             val seenEpisodes = mutableSetOf<String>()
-            for (btn in btnPlayers) {
+            // Prefer real server buttons over VIP login buttons, and skip negative IDs like -1000000
+            val orderedButtons = btnPlayers.sortedBy { btn ->
+                val text = btn.text().lowercase()
+                when {
+                    text.contains("f4") -> 0
+                    text.contains("sw") -> 1
+                    text.contains("dd") -> 2
+                    text.contains("fl") -> 3
+                    text.contains("vip") -> 10
+                    else -> 5
+                }
+            }
+            for (btn in orderedButtons) {
                 val episode = btn.attr("data-id").ifBlank { btn.attr("data-episode") }.ifBlank { btn.attr("data-ep") }.trim()
+                val episodeNum = episode.toLongOrNull()
+                if (episode.isBlank() || (episodeNum != null && episodeNum <= 0L) || seenEpisodes.contains(episode)) continue
                 val filmId = btn.attr("data-source").ifBlank { btn.attr("data-film") }.ifBlank { btn.attr("data-film-id") }.ifBlank { globalFilmId }.trim()
-                if (episode.isBlank() || seenEpisodes.contains(episode)) continue
+                if (filmId.isBlank()) continue
                 seenEpisodes.add(episode)
 
-                val iframes = resolveAjaxPlayerIframes(episode, filmId, pageOrEmbedUrl)
-                for (iframeUrl in iframes) {
+                val ajaxResult = resolveAjaxPlayerEncrypted(
+                    episode = episode,
+                    filmId = filmId,
+                    refererUrl = pageOrEmbedUrl,
+                    pt = currentPt,
+                    pk = currentPk
+                )
+                if (!ajaxResult.nextPt.isNullOrBlank()) currentPt = ajaxResult.nextPt
+                if (!ajaxResult.nextPk.isNullOrBlank()) currentPk = ajaxResult.nextPk
+
+                for (iframeUrl in ajaxResult.iframes) {
                     val iframeStreams = resolveIframeEmbed(iframeUrl, pageOrEmbedUrl)
                     resolvedSources.addAll(iframeStreams)
                 }
@@ -184,30 +224,74 @@ object SextbResolver {
         normalized
     }
 
+    fun extractPlayerTokens(html: String): SextbPlayerTokens {
+        val filmId = Regex("""(?:var|let|const)?\s*(?:filmId|film_id|film)\s*[:=]\s*["']?(\d+)["']?""")
+            .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val pt = Regex("""(?:window\.__pt|var\s+__pt|__pt)\s*=\s*["']([^"']+)["']""")
+            .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val pk = Regex("""(?:window\.__pk|var\s+__pk|__pk)\s*=\s*["']([^"']+)["']""")
+            .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        return SextbPlayerTokens(filmId = filmId, pt = pt, pk = pk)
+    }
+
+    fun decryptPlayerPayload(encryptedBase64: String, key: String): String {
+        if (encryptedBase64.isBlank() || key.isBlank()) return ""
+        return try {
+            val raw = Base64.decode(encryptedBase64.trim(), Base64.DEFAULT)
+            val keyBytes = key.toByteArray(Charsets.UTF_8)
+            if (keyBytes.isEmpty()) return ""
+            val out = ByteArray(raw.size)
+            for (i in raw.indices) {
+                out[i] = (raw[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+            }
+            String(out, Charsets.UTF_8)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed decrypting SEXTB player payload: ${e.message}")
+            ""
+        }
+    }
+
     /**
      * Executes the upstream POST /ajax/player call.
-     * Form parameters: episode = data-id, filmId = data-source
-     * Returns list of extracted iframe URLs.
+     * Supports both legacy plain HTML responses and encrypted `player_enc` + rotating `pt`/`pk` responses.
      */
     suspend fun resolveAjaxPlayerIframes(
         episode: String,
         filmId: String,
         refererUrl: String
-    ): List<String> = withContext(Dispatchers.IO) {
-        val iframes = mutableListOf<String>()
+    ): List<String> = resolveAjaxPlayerEncrypted(
+        episode = episode,
+        filmId = filmId,
+        refererUrl = refererUrl,
+        pt = "",
+        pk = ""
+    ).iframes
+
+    suspend fun resolveAjaxPlayerEncrypted(
+        episode: String,
+        filmId: String,
+        refererUrl: String,
+        pt: String,
+        pk: String
+    ): AjaxPlayerDecryptResult = withContext(Dispatchers.IO) {
         try {
-            val formBody = FormBody.Builder()
+            val formBuilder = FormBody.Builder()
                 .add("episode", episode)
                 .add("filmId", filmId)
-                .add("film_id", filmId)
-                .add("id", episode)
-                .add("source", filmId)
-                .add("server", "1")
-                .build()
+            if (pt.isNotBlank()) {
+                formBuilder.add("pt", pt)
+            } else {
+                // Legacy mock/mirror compatibility when no session token exists
+                formBuilder
+                    .add("film_id", filmId)
+                    .add("id", episode)
+                    .add("source", filmId)
+                    .add("server", "1")
+            }
 
             val req = Request.Builder()
                 .url(AJAX_PLAYER_URL)
-                .post(formBody)
+                .post(formBuilder.build())
                 .header("User-Agent", DEFAULT_UA)
                 .header("Referer", refererUrl)
                 .header("Origin", MAIN_URL)
@@ -216,32 +300,90 @@ object SextbResolver {
                 .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (resp.isSuccessful) {
-                val responseBody = resp.body?.string() ?: ""
-                val extracted = extractIframeUrlsFromAjaxResponse(responseBody)
-                iframes.addAll(extracted)
-                Log.d(TAG, "POST /ajax/player extracted ${iframes.size} iframes: $iframes")
-            } else {
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val responseBody = resp.body?.string() ?: ""
+                    val result = extractEncryptedAjaxResponse(responseBody, pk)
+                    Log.d(TAG, "POST /ajax/player extracted ${result.iframes.size} iframes: ${result.iframes}")
+                    return@withContext result
+                }
                 Log.w(TAG, "POST /ajax/player returned HTTP ${resp.code}, trying GET fallback")
-                val getUrl = "$AJAX_PLAYER_URL?episode=$episode&filmId=$filmId&film_id=$filmId"
-                val getReq = Request.Builder()
-                    .url(getUrl)
-                    .header("User-Agent", DEFAULT_UA)
-                    .header("Referer", refererUrl)
-                    .header("X-Requested-With", "XMLHttpRequest")
-                    .build()
-                val getResp = httpClient.newCall(getReq).execute()
+            }
+
+            val getUrl = "$AJAX_PLAYER_URL?episode=$episode&filmId=$filmId&film_id=$filmId"
+            val getReq = Request.Builder()
+                .url(getUrl)
+                .header("User-Agent", DEFAULT_UA)
+                .header("Referer", refererUrl)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .build()
+            httpClient.newCall(getReq).execute().use { getResp ->
                 if (getResp.isSuccessful) {
                     val responseBody = getResp.body?.string() ?: ""
-                    val extracted = extractIframeUrlsFromAjaxResponse(responseBody)
-                    iframes.addAll(extracted)
+                    return@withContext extractEncryptedAjaxResponse(responseBody, pk)
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed POST to /ajax/player (episode=$episode, filmId=$filmId): ${e.message}")
         }
-        iframes
+        AjaxPlayerDecryptResult(emptyList())
+    }
+
+    fun extractEncryptedAjaxResponse(responseBody: String, currentPk: String): AjaxPlayerDecryptResult {
+        val trimmed = responseBody.trim()
+        if (trimmed.startsWith("{")) {
+            try {
+                val json = JSONObject(trimmed)
+                val nextPt = json.optString("next_pt").ifBlank { null }
+                val nextPk = json.optString("next_pk").ifBlank { null }
+                val playerEnc = json.optString("player_enc")
+                val decodedSnippet = if (playerEnc.isNotBlank() && currentPk.isNotBlank()) {
+                    decryptPlayerPayload(playerEnc, currentPk)
+                } else {
+                    json.optString("html").ifBlank { json.optString("player").ifBlank { json.optString("iframe") } }
+                }
+                if (decodedSnippet.isNotBlank()) {
+                    val iframes = extractIframeUrlsPreservingQuery(decodedSnippet)
+                    return AjaxPlayerDecryptResult(iframes = iframes, nextPt = nextPt, nextPk = nextPk)
+                }
+                val directUrl = json.optString("url")
+                if (directUrl.startsWith("http")) {
+                    return AjaxPlayerDecryptResult(
+                        iframes = listOf(normalizeEmbedUrlPreservingQuery(directUrl)),
+                        nextPt = nextPt,
+                        nextPk = nextPk
+                    )
+                }
+                return AjaxPlayerDecryptResult(emptyList(), nextPt = nextPt, nextPk = nextPk)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed parsing JSON from /ajax/player: ${e.message}")
+            }
+        }
+
+        val iframes = extractIframeUrlsPreservingQuery(responseBody)
+        return AjaxPlayerDecryptResult(iframes = iframes)
+    }
+
+    private fun extractIframeUrlsPreservingQuery(snippet: String): List<String> {
+        val list = mutableListOf<String>()
+        val doc = Jsoup.parse(snippet)
+        for (iframe in doc.select("iframe")) {
+            val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
+            if (src.isNotBlank()) {
+                val normalized = normalizeEmbedUrlPreservingQuery(src)
+                if (normalized.isNotBlank() && !list.contains(normalized)) {
+                    list.add(normalized)
+                }
+            }
+        }
+        val iframeRegex = Regex("""(?:<iframe[^>]+src=|"iframe"\s*:\s*|src=)\\?["']([^"'\\]+)\\?["']""", RegexOption.IGNORE_CASE)
+        for (match in iframeRegex.findAll(snippet)) {
+            val normalized = normalizeEmbedUrlPreservingQuery(match.groupValues[1])
+            if (normalized.isNotBlank() && !list.contains(normalized)) {
+                list.add(normalized)
+            }
+        }
+        return list
     }
 
     /**
@@ -274,7 +416,7 @@ object SextbResolver {
         }
 
         // 3. Direct embed player URLs anywhere in response
-        val embedRegex = Regex("""https?://[^"'\s<>]*(?:stbturbo|streamtape|streamtb)[^"'\s<>]*""", RegexOption.IGNORE_CASE)
+        val embedRegex = Regex("""https?://[^"'\s<>]*(?:stbturbo|streamtape|streamtb|f4scdn|f4splay|f4stream|hglink|ryderjet|playmogo)[^"'\s<>]*""", RegexOption.IGNORE_CASE)
         for (match in embedRegex.findAll(responseBody)) {
             val src = match.groupValues[0].replace("\\/", "/").trim()
             val cleaned = cleanIframeUrl(src)
@@ -292,21 +434,185 @@ object SextbResolver {
     suspend fun resolveIframeEmbed(iframeUrl: String, parentReferer: String = "https://sextb.net/"): List<VideoSource> = withContext(Dispatchers.IO) {
         val lower = iframeUrl.lowercase()
         when {
+            isF4EmbedUrl(lower) -> {
+                extractF4Stream(iframeUrl, parentReferer)
+            }
             StbturboExtractor.canHandle(iframeUrl) -> {
                 StbturboExtractor.extractStream(iframeUrl, parentReferer)
             }
             StreamTapeExtractor.canHandle(iframeUrl) -> {
                 StreamTapeExtractor.extractStream(iframeUrl, parentReferer)
             }
+            isSupJavSupportedEmbed(lower) -> {
+                resolveViaSupJavBridge(iframeUrl, parentReferer)
+            }
             else -> {
-                // First try Stbturbo extraction pattern (#video_player[data-hash])
                 val stbStreams = StbturboExtractor.extractStream(iframeUrl, parentReferer)
                 if (stbStreams.isNotEmpty()) {
                     stbStreams
                 } else {
-                    resolveGenericEmbed(iframeUrl, parentReferer)
+                    val generic = resolveGenericEmbed(iframeUrl, parentReferer)
+                    if (generic.isNotEmpty()) generic else resolveViaSupJavBridge(iframeUrl, parentReferer)
                 }
             }
+        }
+    }
+
+    fun isF4EmbedUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("f4scdn.") || lower.contains("f4splay.") || lower.contains("f4stream.")
+    }
+
+    private fun isSupJavSupportedEmbed(lower: String): Boolean {
+        return lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
+            lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
+            lower.contains("dwish") || lower.contains("filelions") || lower.contains("dood") ||
+            lower.contains("ds2play") || lower.contains("voe.sx")
+    }
+
+    private suspend fun resolveViaSupJavBridge(embedUrl: String, parentReferer: String): List<VideoSource> {
+        return try {
+            SupJavEmbedResolvers.resolveEmbed(embedUrl, parentReferer).map { sup ->
+                VideoSource(
+                    url = sup.url,
+                    mimeType = sup.mimeType,
+                    quality = normalizeQualityFromText(sup.quality),
+                    isHls = sup.isHls,
+                    headers = sup.headers,
+                    sourceName = sup.sourceName
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "SupJav embed bridge failed for $embedUrl: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun normalizeQualityFromText(text: String): String {
+        val lower = text.lowercase()
+        return when {
+            lower.contains("2160") || lower.contains("4k") -> "4K"
+            lower.contains("1080") -> "1080p"
+            lower.contains("720") -> "720p"
+            lower.contains("480") -> "480p"
+            lower.contains("360") -> "360p"
+            else -> "1080p"
+        }
+    }
+
+    /**
+     * Resolves SEXTB F4 server (`f4scdn.com` -> 302 -> `f4splay.vip/e/...` -> `data-api` JSON -> `/playlist.txt` HLS).
+     */
+    suspend fun extractF4Stream(embedUrl: String, parentReferer: String = "https://sextb.net/"): List<VideoSource> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url(embedUrl)
+                .header("User-Agent", DEFAULT_UA)
+                .header("Referer", parentReferer.ifBlank { "https://sextb.net/" })
+                .header("Origin", extractOrigin(parentReferer.ifBlank { MAIN_URL }))
+                .build()
+
+            val (finalEmbedUrl, embedHtml) = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "F4 embed returned HTTP ${resp.code} for $embedUrl")
+                    return@withContext emptyList()
+                }
+                resp.request.url.toString() to (resp.body?.string() ?: "")
+            }
+
+            val finalOrigin = extractOrigin(finalEmbedUrl)
+            val doc = Jsoup.parse(embedHtml, finalEmbedUrl)
+            val dataApi = doc.selectFirst("[data-api]")?.attr("data-api")?.trim()
+                ?: Regex("""data-api\s*=\s*["']([^"']+)["']""").find(embedHtml)?.groupValues?.getOrNull(1)?.trim()
+
+            if (!dataApi.isNullOrBlank()) {
+                val baseApiUrl = when {
+                    dataApi.startsWith("http") -> dataApi
+                    dataApi.startsWith("/") -> "$finalOrigin$dataApi"
+                    else -> "$finalOrigin/$dataApi"
+                }
+                val originReferer = extractOrigin(parentReferer.ifBlank { MAIN_URL }) + "/"
+                val apiHttpUrl = baseApiUrl.toHttpUrlOrNull()?.newBuilder()
+                    ?.addQueryParameter("ab", "0")
+                    ?.addQueryParameter("r", originReferer)
+                    ?.addQueryParameter("s", "0")
+                    ?.build()
+
+                if (apiHttpUrl != null) {
+                    val apiReq = Request.Builder()
+                        .url(apiHttpUrl)
+                        .header("User-Agent", DEFAULT_UA)
+                        .header("Referer", finalEmbedUrl)
+                        .header("Origin", finalOrigin)
+                        .header("Accept", "application/json, */*")
+                        .build()
+
+                    httpClient.newCall(apiReq).execute().use { apiResp ->
+                        if (apiResp.isSuccessful) {
+                            val jsonBody = apiResp.body?.string() ?: ""
+                            val parsed = extractF4SourcesFromApiJson(
+                                jsonBody = jsonBody,
+                                finalEmbedUrl = finalEmbedUrl,
+                                finalOrigin = finalOrigin
+                            )
+                            if (parsed.isNotEmpty()) {
+                                return@withContext parsed
+                            }
+                        } else {
+                            Log.w(TAG, "F4 data-api returned HTTP ${apiResp.code} for $apiHttpUrl")
+                        }
+                    }
+                }
+            }
+
+            // Fallback: scan unpacked embed HTML directly
+            val unpacked = unpackAllScripts(embedHtml)
+            extractStreamUrlsFromText(unpacked, finalEmbedUrl)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed extracting F4 embed $embedUrl: ${e.message}")
+            emptyList()
+        }
+    }
+
+    fun extractF4SourcesFromApiJson(
+        jsonBody: String,
+        finalEmbedUrl: String,
+        finalOrigin: String = extractOrigin(finalEmbedUrl)
+    ): List<VideoSource> {
+        if (jsonBody.isBlank()) return emptyList()
+        return try {
+            val json = JSONObject(jsonBody)
+            var streamUrl = json.optString("src").trim()
+            if (streamUrl.isBlank()) {
+                val relUrl = json.optString("url").trim()
+                if (relUrl.startsWith("http")) streamUrl = relUrl
+                else if (relUrl.startsWith("/")) streamUrl = "$finalOrigin$relUrl"
+            }
+            if (streamUrl.isBlank()) return emptyList()
+
+            val type = json.optString("type").lowercase()
+            val isHls = type == "hls" ||
+                streamUrl.contains(".m3u8", ignoreCase = true) ||
+                streamUrl.contains("playlist.txt", ignoreCase = true) ||
+                streamUrl.contains("/index.txt", ignoreCase = true)
+
+            listOf(
+                VideoSource(
+                    url = streamUrl,
+                    mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
+                    quality = "1080p",
+                    isHls = isHls,
+                    headers = mapOf(
+                        "User-Agent" to DEFAULT_UA,
+                        "Referer" to finalEmbedUrl,
+                        "Origin" to finalOrigin
+                    ),
+                    sourceName = "SEXTB F4"
+                )
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed parsing F4 API JSON: ${e.message}")
+            emptyList()
         }
     }
 
@@ -423,10 +729,17 @@ object SextbResolver {
         return StbturboExtractor.httpsify(cleaned)
     }
 
+    fun normalizeEmbedUrlPreservingQuery(raw: String): String {
+        val cleaned = raw.replace("\\\"", "").replace("\\/", "/").trim()
+        return StbturboExtractor.httpsify(cleaned)
+    }
+
     fun isEmbedPlayerUrl(url: String): Boolean {
         val lower = url.lowercase()
-        return StbturboExtractor.canHandle(lower) ||
+        return isF4EmbedUrl(lower) ||
+                StbturboExtractor.canHandle(lower) ||
                 StreamTapeExtractor.canHandle(lower) ||
+                isSupJavSupportedEmbed(lower) ||
                 lower.contains("/embed/") ||
                 lower.contains("/e/") ||
                 lower.contains("streamtb") ||
@@ -465,16 +778,28 @@ object SextbResolver {
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
             if (!headers.containsKey("User-Agent")) reqBuilder.header("User-Agent", DEFAULT_UA)
 
-            val resp = httpClient.newCall(reqBuilder.build()).execute()
-            if (resp.isSuccessful) {
-                resp.body?.string()
-            } else {
-                Log.w(TAG, "HTTP fetch failed for $url: ${resp.code}")
-                null
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    resp.body?.string()
+                } else {
+                    Log.w(TAG, "HTTP fetch failed for $url: ${resp.code}")
+                    null
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Network exception fetching $url: ${e.message}")
             null
+        }
+    }
+
+    private fun extractOrigin(url: String): String {
+        return try {
+            val uri = URI(url)
+            val scheme = uri.scheme ?: "https"
+            val host = uri.host ?: return MAIN_URL
+            "$scheme://$host"
+        } catch (_: Exception) {
+            MAIN_URL
         }
     }
 

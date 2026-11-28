@@ -29,7 +29,7 @@ object StbturboExtractor {
 
     fun canHandle(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.contains("stbturbo.xyz") || lower.contains("stbturbo") || lower.contains("stb") ||
+        return lower.contains("stbturbo.xyz") || lower.contains("stbturbo") || lower.contains("stbcdn") ||
                 lower.contains("streamtb")
     }
 
@@ -49,13 +49,13 @@ object StbturboExtractor {
                 .header("Referer", referer ?: "https://sextb.net/")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) {
-                Log.w(TAG, "HTTP ${resp.code} fetching Stbturbo embed at $url")
-                return@withContext emptyList()
+            var html = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "HTTP ${resp.code} fetching Stbturbo embed at $url")
+                    return@withContext emptyList()
+                }
+                resp.body?.string() ?: ""
             }
-
-            var html = resp.body?.string() ?: ""
 
             // Handle JS challenge redirect: window.location.replace('https://stbturbo.xyz/?ch=1&js=...&sid=...')
             val redirRegex = Regex("""window\.location\.replace\(['"]([^'"]+)['"]\)""")
@@ -72,13 +72,14 @@ object StbturboExtractor {
                     .header("Referer", url)
                     .build()
 
-                val redirResp = httpClient.newCall(redirReq).execute()
-                if (redirResp.isSuccessful) {
-                    val redirHtml = redirResp.body?.string() ?: ""
-                    val redirSources = extractFromHtml(redirHtml, url, userAgent)
-                    if (redirSources.isNotEmpty()) {
-                        sources.addAll(redirSources)
-                        return@withContext sources
+                httpClient.newCall(redirReq).execute().use { redirResp ->
+                    if (redirResp.isSuccessful) {
+                        val redirHtml = redirResp.body?.string() ?: ""
+                        val redirSources = extractFromHtml(redirHtml, url, userAgent)
+                        if (redirSources.isNotEmpty()) {
+                            sources.addAll(redirSources)
+                            return@withContext sources
+                        }
                     }
                 }
 
@@ -89,9 +90,10 @@ object StbturboExtractor {
                     .header("Referer", referer ?: "https://sextb.net/")
                     .build()
 
-                val retryResp = httpClient.newCall(retryReq).execute()
-                if (retryResp.isSuccessful) {
-                    html = retryResp.body?.string() ?: html
+                httpClient.newCall(retryReq).execute().use { retryResp ->
+                    if (retryResp.isSuccessful) {
+                        html = retryResp.body?.string() ?: html
+                    }
                 }
             }
 

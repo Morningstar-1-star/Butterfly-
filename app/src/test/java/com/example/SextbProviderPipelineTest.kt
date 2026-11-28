@@ -374,5 +374,66 @@ class SextbProviderPipelineTest {
         assertEquals("sextb", sourceProvider.id)
         assertEquals("SEXТB", sourceProvider.displayName)
         assertTrue(sourceProvider.supportedMediaTypes.contains(MediaType.JAV))
+        assertFalse(sourceProvider.supportedMediaTypes.contains(MediaType.MOVIE))
+    }
+
+    // 15. Encrypted /ajax/player XOR Decryption & Token Rotation
+    @Test
+    fun testEncryptedAjaxPlayerDecryptionAndRotation() {
+        val pageHtml = """
+            <script>
+                var filmId = 16956164;
+                window.__pt = 'tok_initial_1';
+                window.__pk = 'secretkey';
+            </script>
+        """.trimIndent()
+        val tokens = SextbResolver.extractPlayerTokens(pageHtml)
+        assertEquals("16956164", tokens.filmId)
+        assertEquals("tok_initial_1", tokens.pt)
+        assertEquals("secretkey", tokens.pk)
+
+        val plainSnippet = """<iframe src="https://f4scdn.com/e/g2wkmofk?poster=https%3A%2F%2Fimg.test%2Fp.jpg" allowfullscreen></iframe>"""
+        val keyBytes = tokens.pk.toByteArray(Charsets.UTF_8)
+        val rawBytes = plainSnippet.toByteArray(Charsets.UTF_8)
+        val xored = ByteArray(rawBytes.size) { i ->
+            (rawBytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+        }
+        val b64 = android.util.Base64.encodeToString(xored, android.util.Base64.NO_WRAP)
+
+        val ajaxJson = """{"player_enc":"$b64","next_pt":"tok_next_2","next_pk":"nextkey"}"""
+        val decrypted = SextbResolver.extractEncryptedAjaxResponse(ajaxJson, tokens.pk)
+        assertEquals(1, decrypted.iframes.size)
+        assertEquals("https://f4scdn.com/e/g2wkmofk?poster=https%3A%2F%2Fimg.test%2Fp.jpg", decrypted.iframes[0])
+        assertEquals("tok_next_2", decrypted.nextPt)
+        assertEquals("nextkey", decrypted.nextPk)
+    }
+
+    // 16. F4 API JSON Extraction (.txt HLS playlist & dynamic Referer/Origin)
+    @Test
+    fun testF4ApiJsonExtractionAndRuntimeParsing() {
+        val f4Json = """
+            {"url":"/v/abc","type":"hls","expires_in":300,"src":"https://cdn1.f4splay.vip/u/xyz/playlist.txt"}
+        """.trimIndent()
+        val finalEmbed = "https://f4splay.vip/e/g2wkmofk?poster=test.jpg"
+        val sources = SextbResolver.extractF4SourcesFromApiJson(f4Json, finalEmbed)
+        assertEquals(1, sources.size)
+        assertTrue(sources[0].isHls)
+        assertEquals("application/x-mpegURL", sources[0].mimeType)
+        assertEquals("https://cdn1.f4splay.vip/u/xyz/playlist.txt", sources[0].url)
+        assertEquals(finalEmbed, sources[0].headers["Referer"])
+        assertEquals("https://f4splay.vip", sources[0].headers["Origin"])
+
+        val cardHtml = """
+            <div class="tray-item movie-card">
+                <a href="/sdhs-044-rm"><img class="tray-item-thumbnail" src="https://img.test/sdhs.jpg" /></a>
+                <div class="tray-item-title">SDHS-044-RM Sample</div>
+                <span class="tray-item-runtime">85 min</span>
+                <span class="tray-item-code">SDHS-044-RM</span>
+            </div>
+        """.trimIndent()
+        val parsed = SextbParser.parseSearchResults(cardHtml, "https://sextb.net")
+        assertEquals(1, parsed.size)
+        assertEquals(5100L, parsed[0].durationSeconds)
+        assertTrue(parsed[0].tags.contains("SDHS-044-RM"))
     }
 }

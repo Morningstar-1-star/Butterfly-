@@ -313,15 +313,19 @@ object MediaSourceFactoryHelper {
                     lowerTarget.contains("streamwish") || lowerTarget.contains("wishembed") || lowerTarget.contains("awish") ||
                     lowerTarget.contains("dwish") || lowerTarget.contains("strwish") || lowerTarget.contains("cdnwish") ||
                     lowerTarget.contains("embedwish") || lowerTarget.contains("sfastwish") || lowerTarget.contains("filelions") ||
+                    lowerTarget.contains("hglink") || lowerTarget.contains("ryderjet") || lowerTarget.contains("playmogo") ||
                     lowerTarget.contains("voe") || lowerTarget.contains("audaciousdefaulthouse") || lowerTarget.contains("dood") ||
                     lowerTarget.contains("ds2play") || lowerTarget.contains("streamtape") || lowerTarget.contains("tapecontent") ||
+                    lowerTarget.contains("f4splay") || lowerTarget.contains("f4scdn") || lowerTarget.contains("f4stream") ||
                     lowerTarget.contains("stbturbo") || lowerTarget.contains("streamtb") || streamData?.providerId == "supjav" -> {
                         val ref = when {
                             lowerTarget.contains("tvlogy") || lowerTarget.contains("supplayer") -> "https://tvlogy.to/"
+                            lowerTarget.contains("hglink") || lowerTarget.contains("ryderjet") || lowerTarget.contains("playmogo") -> "https://hglink.to/"
                             lowerTarget.contains("streamwish") || lowerTarget.contains("wishembed") || lowerTarget.contains("awish") || lowerTarget.contains("dwish") || lowerTarget.contains("strwish") || lowerTarget.contains("cdnwish") || lowerTarget.contains("embedwish") || lowerTarget.contains("sfastwish") || lowerTarget.contains("filelions") -> "https://streamwish.to/"
                             lowerTarget.contains("voe") || lowerTarget.contains("audaciousdefaulthouse") -> "https://voe.sx/"
                             lowerTarget.contains("dood") || lowerTarget.contains("ds2play") -> "https://dood.to/"
                             lowerTarget.contains("streamtape") || lowerTarget.contains("tapecontent") -> "https://streamtape.com/"
+                            lowerTarget.contains("f4splay") || lowerTarget.contains("f4scdn") || lowerTarget.contains("f4stream") -> "https://f4splay.vip/"
                             lowerTarget.contains("stbturbo") || lowerTarget.contains("streamtb") -> "https://stbturbo.xyz/"
                             else -> "https://supjav.com/"
                         }
@@ -485,7 +489,7 @@ object MediaSourceFactoryHelper {
         val lowerFormat = format?.lowercase()
         val builder = MediaItem.Builder().setUri(uri)
 
-        val isExplicitHls = lowerFormat == "hls" || lowerFormat == "m3u8" || lowerUrl.endsWith(".m3u8") || lowerUrl.contains(".m3u8?") || lowerUrl.contains("/hls/")
+        val isExplicitHls = lowerFormat == "hls" || lowerFormat == "m3u8" || lowerUrl.endsWith(".m3u8") || lowerUrl.contains(".m3u8?") || lowerUrl.contains("/hls/") || lowerUrl.contains("playlist.txt") || lowerUrl.contains("/index.txt")
         val isExplicitMpd = lowerFormat == "mpd" || lowerUrl.endsWith(".mpd") || lowerUrl.contains(".mpd?")
         val isExplicitMkv = lowerFormat == "mkv" || lowerUrl.endsWith(".mkv") || lowerUrl.contains(".mkv?") || lowerUrl.contains(".mkv&") || lowerUrl.contains(".mkv#")
         val isExplicitAudioWebm = lowerFormat == "audio_webm" || lowerUrl.contains("mime=audio%2fwebm") || lowerUrl.contains("mime=audio/webm")

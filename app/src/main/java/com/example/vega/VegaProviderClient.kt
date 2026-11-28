@@ -52,8 +52,8 @@ object VegaProviderClient {
             maxRequestsPerHost = 32
         })
         .dns(com.example.util.SecureDnsManager.appDns)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -392,8 +392,8 @@ object VegaProviderClient {
             if (tmdbId.isNotBlank()) sb.append("&tmdbId=").append(URLEncoder.encode(tmdbId, enc))
             val req = Request.Builder().url(sb.toString()).header("Accept", "application/json").build()
             val slowClient = client.newBuilder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(14, TimeUnit.SECONDS)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(55, TimeUnit.SECONDS)
                 .build()
             slowClient.newCall(req).executeCancellable().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
@@ -433,8 +433,8 @@ object VegaProviderClient {
             }
             val req = Request.Builder().url(sb.toString()).header("Accept", "application/json").build()
             val slowClient = client.newBuilder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(14, TimeUnit.SECONDS)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(55, TimeUnit.SECONDS)
                 .build()
             slowClient.newCall(req).executeCancellable().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()

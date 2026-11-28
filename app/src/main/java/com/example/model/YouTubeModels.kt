@@ -271,10 +271,19 @@ fun parseDurationToSeconds(raw: String?): Long {
         return asFloat.toLong()
     }
     val parts = trimmed.split(":")
-    return when (parts.size) {
+    val colonParsed = when (parts.size) {
         2 -> (parts[0].toLongOrNull() ?: 0L) * 60L + (parts[1].toLongOrNull() ?: 0L)
         3 -> (parts[0].toLongOrNull() ?: 0L) * 3600L + (parts[1].toLongOrNull() ?: 0L) * 60L + (parts[2].toLongOrNull() ?: 0L)
         else -> -1L
     }
+    if (colonParsed >= 0L) return colonParsed
+
+    // Parse human-readable durations such as "85 min", "1h 25m", "90m"
+    val lower = trimmed.lowercase()
+    val hours = Regex("""(\d+)\s*(?:hr|hrs|hour|hours|h)\b""").find(lower)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val mins = Regex("""(\d+)\s*(?:min|mins|minute|minutes|m)\b""").find(lower)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val secs = Regex("""(\d+)\s*(?:sec|secs|second|seconds|s)\b""").find(lower)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val total = hours * 3600L + mins * 60L + secs
+    return if (total > 0L) total else -1L
 }
 

@@ -31,9 +31,9 @@ class SextbException(
  */
 data class VideoSource(
     val url: String,
-    val mimeType: String = if (url.contains(".m3u8")) "application/x-mpegURL" else "video/mp4",
+    val mimeType: String = if (url.contains(".m3u8") || url.contains("playlist.txt", ignoreCase = true) || url.contains("/index.txt", ignoreCase = true)) "application/x-mpegURL" else "video/mp4",
     val quality: String = "1080p",
-    val isHls: Boolean = url.contains(".m3u8") || mimeType.contains("mpegURL", ignoreCase = true),
+    val isHls: Boolean = url.contains(".m3u8") || url.contains("playlist.txt", ignoreCase = true) || url.contains("/index.txt", ignoreCase = true) || mimeType.contains("mpegURL", ignoreCase = true),
     val headers: Map<String, String> = emptyMap(),
     val subtitleUrl: String? = null,
     val subtitles: List<CaptionOption> = emptyList(),

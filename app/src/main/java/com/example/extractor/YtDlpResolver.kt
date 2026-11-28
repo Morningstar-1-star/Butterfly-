@@ -28,6 +28,7 @@ object YtDlpResolver {
                 if (!isInitialized) {
                     try {
                         YtDlp.init(ctx.applicationContext)
+                        YtDlpUpdateManager.injectUpdatedPathIntoPython(ctx.applicationContext)
                         isInitialized = true
                         Log.i(TAG, "yt-dlp-android initialized successfully")
                     } catch (e: Throwable) {
@@ -36,7 +37,6 @@ object YtDlpResolver {
                 }
             }
         }
-        YtDlpUpdateManager.injectUpdatedPathIntoPython(ctx)
     }
 
     fun prewarm(ctx: Context) {

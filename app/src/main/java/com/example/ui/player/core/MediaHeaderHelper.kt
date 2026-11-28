@@ -321,10 +321,29 @@ object MediaHeaderHelper {
                 builder.header("Origin", "https://hianime.to")
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             }
-            urlStr.contains("stbturbo") || urlStr.contains("streamtb") || urlStr.contains("stb") || urlStr.contains("sextb") -> {
-                builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                builder.header("Referer", "https://stbturbo.xyz/")
-                builder.header("Origin", "https://stbturbo.xyz")
+            urlStr.contains("f4splay") || urlStr.contains("f4scdn") || urlStr.contains("f4stream") -> {
+                if (request.header("User-Agent").isNullOrBlank()) {
+                    builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                }
+                val dynOrigin = "${request.url.scheme}://${request.url.host}"
+                if (request.header("Referer").isNullOrBlank()) {
+                    builder.header("Referer", if (urlStr.contains("f4scdn")) "https://f4scdn.com/" else "$dynOrigin/")
+                }
+                if (request.header("Origin").isNullOrBlank()) {
+                    builder.header("Origin", if (urlStr.contains("f4scdn")) "https://f4scdn.com" else dynOrigin)
+                }
+            }
+            urlStr.contains("stbturbo") || urlStr.contains("streamtb") || urlStr.contains("stbcdn") || urlStr.contains("sextb") -> {
+                if (request.header("User-Agent").isNullOrBlank()) {
+                    builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                }
+                val fallbackOrigin = if (urlStr.contains("sextb")) "https://sextb.net" else "https://stbturbo.xyz"
+                if (request.header("Referer").isNullOrBlank()) {
+                    builder.header("Referer", "$fallbackOrigin/")
+                }
+                if (request.header("Origin").isNullOrBlank()) {
+                    builder.header("Origin", fallbackOrigin)
+                }
             }
             urlStr.contains("javplayer") || urlStr.contains("123av") || urlStr.contains("icdn.123av") -> {
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
@@ -366,11 +385,12 @@ object MediaHeaderHelper {
                 builder.header("Origin", "https://thisvid.com")
                 builder.header("Cookie", "age_verified=1; platform=pc; has_consent=1; kt_ips=1; kt_is_visited=1")
             }
-            urlStr.contains("supjav") || urlStr.contains("tvlogy") || urlStr.contains("supplayer") || urlStr.contains("streamwish") || urlStr.contains("wishembed") || urlStr.contains("awish") || urlStr.contains("dwish") || urlStr.contains("strwish") || urlStr.contains("cdnwish") || urlStr.contains("embedwish") || urlStr.contains("sfastwish") || urlStr.contains("filelions") || urlStr.contains("voe") || urlStr.contains("audaciousdefaulthouse") || urlStr.contains("dood") || urlStr.contains("ds2play") || urlStr.contains("streamtape") || urlStr.contains("tapecontent") || urlStr.contains("stbturbo") || urlStr.contains("streamtb") -> {
+            urlStr.contains("supjav") || urlStr.contains("tvlogy") || urlStr.contains("supplayer") || urlStr.contains("streamwish") || urlStr.contains("wishembed") || urlStr.contains("awish") || urlStr.contains("dwish") || urlStr.contains("strwish") || urlStr.contains("cdnwish") || urlStr.contains("embedwish") || urlStr.contains("sfastwish") || urlStr.contains("filelions") || urlStr.contains("hglink") || urlStr.contains("ryderjet") || urlStr.contains("playmogo") || urlStr.contains("voe") || urlStr.contains("audaciousdefaulthouse") || urlStr.contains("dood") || urlStr.contains("ds2play") || urlStr.contains("streamtape") || urlStr.contains("tapecontent") || urlStr.contains("stbturbo") || urlStr.contains("streamtb") -> {
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
                 val dynamicHost = "${request.url.scheme}://${request.url.host}"
                 val (ref, orig) = when {
                     urlStr.contains("tvlogy") || urlStr.contains("supplayer") -> "https://tvlogy.to/" to "https://tvlogy.to"
+                    urlStr.contains("hglink") || urlStr.contains("ryderjet") || urlStr.contains("playmogo") -> "$dynamicHost/" to dynamicHost
                     urlStr.contains("streamwish") || urlStr.contains("wishembed") || urlStr.contains("awish") || urlStr.contains("dwish") || urlStr.contains("strwish") || urlStr.contains("cdnwish") || urlStr.contains("embedwish") || urlStr.contains("sfastwish") || urlStr.contains("filelions") -> "https://streamwish.to/" to "https://streamwish.to"
                     urlStr.contains("voe") || urlStr.contains("audaciousdefaulthouse") -> "https://voe.sx/" to "https://voe.sx"
                     urlStr.contains("dood") || urlStr.contains("ds2play") -> "https://dood.to/" to "https://dood.to"
