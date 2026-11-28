@@ -94,13 +94,21 @@ class DownloaderImpl private constructor(
         }
 
         private fun createDefaultClient(): OkHttpClient {
-            return OkHttpClient.Builder()
-                .dns(com.example.util.SecureDnsManager.appDns)
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
+            return com.example.util.NetworkManager.run {
+                OkHttpClient.Builder()
+                    .dns(com.example.util.SecureDnsManager.appDns)
+                    .connectionPool(okhttp3.ConnectionPool(24, 5, TimeUnit.MINUTES))
+                    .dispatcher(okhttp3.Dispatcher().apply {
+                        maxRequests = 64
+                        maxRequestsPerHost = 12
+                    })
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .writeTimeout(8, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .applySelectiveEpornerBypass()
+                    .build()
+            }
         }
     }
 }

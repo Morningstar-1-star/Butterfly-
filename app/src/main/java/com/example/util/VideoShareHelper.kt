@@ -22,6 +22,40 @@ import java.net.URLEncoder
  */
 object VideoShareHelper {
 
+    @Volatile
+    var sanitizeLinksEnabled: Boolean = true
+
+    private val TRACKING_QUERY_PARAMS = setOf(
+        "si", "is", "pp", "feature", "fbclid", "gclid", "igshid",
+        "ref_src", "ref_url", "spm_id_from", "vd_source", "_hsenc", "_hsmi"
+    )
+
+    fun sanitizeUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (!sanitizeLinksEnabled || !trimmed.startsWith("http", ignoreCase = true)) return trimmed
+        return try {
+            val uri = Uri.parse(trimmed)
+            val paramNames = uri.queryParameterNames
+            if (paramNames.isEmpty()) return trimmed
+            val kept = mutableListOf<Pair<String, String>>()
+            var removedAny = false
+            for (name in paramNames) {
+                val lower = name.lowercase()
+                if (lower in TRACKING_QUERY_PARAMS || lower.startsWith("utm_")) {
+                    removedAny = true
+                } else {
+                    uri.getQueryParameters(name).forEach { v -> kept.add(name to v) }
+                }
+            }
+            if (!removedAny) return trimmed
+            val builder = uri.buildUpon().clearQuery()
+            kept.forEach { (k, v) -> builder.appendQueryParameter(k, v) }
+            builder.build().toString()
+        } catch (_: Throwable) {
+            trimmed
+        }
+    }
+
     data class SourceOriginInfo(
         val platformName: String,
         val domain: String,
@@ -304,11 +338,12 @@ object VideoShareHelper {
      * Shares a video item via Android system share sheet with clean, verified link.
      */
     fun shareVideo(context: Context, video: VideoItem) {
-        val origin = resolveOriginInfo(video)
+        val rawOrigin = resolveOriginInfo(video)
+        val cleanUrl = sanitizeUrl(rawOrigin.webUrl)
         val text = if (video.title.isNotBlank()) {
-            "${video.title}\n${origin.webUrl}"
+            "${video.title}\n$cleanUrl"
         } else {
-            origin.webUrl
+            cleanUrl
         }
         sendShareIntent(context, video.title, text)
     }
@@ -322,12 +357,13 @@ object VideoShareHelper {
         displayTitle: String,
         activeVideoId: String?
     ) {
-        val origin = resolveOriginInfo(streamData, activeVideoId, displayTitle)
+        val rawOrigin = resolveOriginInfo(streamData, activeVideoId, displayTitle)
+        val cleanUrl = sanitizeUrl(rawOrigin.webUrl)
         val title = displayTitle.takeIf { it.isNotBlank() } ?: streamData?.title ?: ""
         val text = if (title.isNotBlank()) {
-            "$title\n${origin.webUrl}"
+            "$title\n$cleanUrl"
         } else {
-            origin.webUrl
+            cleanUrl
         }
         sendShareIntent(context, title, text)
     }

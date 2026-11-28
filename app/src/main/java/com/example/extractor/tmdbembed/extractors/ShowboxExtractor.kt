@@ -17,7 +17,7 @@ object ShowboxExtractor {
     private const val FEBBOX_BASE = "https://www.febbox.com"
     private const val PSTREAM_API = "https://pstream.org/api"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()

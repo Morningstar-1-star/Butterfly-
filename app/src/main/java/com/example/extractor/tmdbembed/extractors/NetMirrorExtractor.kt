@@ -19,7 +19,7 @@ object NetMirrorExtractor {
     private const val REFERER = "https://videodownloader.site/"
     private const val ORIGIN = "https://videodownloader.site"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

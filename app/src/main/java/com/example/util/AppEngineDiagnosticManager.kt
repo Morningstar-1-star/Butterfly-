@@ -72,7 +72,7 @@ object AppEngineDiagnosticManager {
     private var rateLimitResetTime = 0L
     private val releaseCache = ConcurrentHashMap<String, GitHubReleaseInfo>()
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .build()

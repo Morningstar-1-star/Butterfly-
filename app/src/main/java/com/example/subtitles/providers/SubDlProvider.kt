@@ -24,7 +24,7 @@ import java.util.zip.ZipInputStream
  */
 class SubDlProvider(
     private val customApiKey: String? = null,
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    private val okHttpClient: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

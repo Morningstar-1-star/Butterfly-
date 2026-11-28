@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * (Adapted from Tons-7/yt-dlp-aniwatchtv-kaido)
  */
 class AniWatchKaidoExtractor(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

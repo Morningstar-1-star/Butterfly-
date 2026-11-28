@@ -444,7 +444,7 @@ fun SingleCommentCard(
                     modifier = Modifier.size(15.dp)
                 )
 
-                Spacer(modifier = Modifier.width(20.dp))
+                Spacer(modifier = Modifier.weight(1f))
 
                 // Reply Button / Count
                 Row(
@@ -470,6 +470,25 @@ fun SingleCommentCard(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                // One-tap Copy Comment Text
+                val commentClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                val commentContext = androidx.compose.ui.platform.LocalContext.current
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = "Copy comment",
+                    tint = YT_SECONDARY_TEXT,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            commentClipboard.setText(AnnotatedString(cleanCommentText))
+                            android.widget.Toast.makeText(commentContext, "Copied comment", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(4.dp)
+                )
             }
         }
     }
@@ -539,13 +558,20 @@ fun CommentsPanel(
 ) {
     var userCommentInput by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("Top") }
+    var commentSearchQuery by remember { mutableStateOf("") }
+    var isSearchCommentsVisible by remember { mutableStateOf(false) }
     val filterOptions = listOf("Top", "Newest")
     val quickEmojis = listOf("❤️", "🔥", "👏", "😂", "😍", "🎉", "💡", "👍", "🙌")
 
-    val sortedComments = remember(comments, selectedFilter) {
-        when (selectedFilter) {
+    val sortedComments = remember(comments, selectedFilter, commentSearchQuery) {
+        val base = when (selectedFilter) {
             "Newest" -> comments.reversed()
             else -> comments.sortedByDescending { it.likeCount }
+        }
+        val q = commentSearchQuery.trim()
+        if (q.isEmpty()) base
+        else base.filter {
+            it.commentText.contains(q, ignoreCase = true) || it.authorName.contains(q, ignoreCase = true)
         }
     }
 
@@ -619,6 +645,21 @@ fun CommentsPanel(
 
                 Spacer(modifier = Modifier.weight(1f))
 
+                IconButton(
+                    onClick = {
+                        isSearchCommentsVisible = !isSearchCommentsVisible
+                        if (!isSearchCommentsVisible) commentSearchQuery = ""
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSearchCommentsVisible) Icons.Default.SearchOff else Icons.Default.Search,
+                        contentDescription = "Search comments",
+                        tint = if (commentSearchQuery.isNotBlank()) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
                 // Sort Chips
                 filterOptions.forEach { filter ->
                     val isSelected = selectedFilter == filter
@@ -652,6 +693,30 @@ fun CommentsPanel(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
+
+            AnimatedVisibility(visible = isSearchCommentsVisible) {
+                OutlinedTextField(
+                    value = commentSearchQuery,
+                    onValueChange = { commentSearchQuery = it },
+                    placeholder = { Text("Filter comments by word or @author...", fontSize = 12.sp, color = YT_SECONDARY_TEXT) },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = YT_SECONDARY_TEXT, modifier = Modifier.size(16.dp))
+                    },
+                    trailingIcon = {
+                        if (commentSearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { commentSearchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = YT_SECONDARY_TEXT, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, color = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
 
             HorizontalDivider(color = AMOLED_BORDER, thickness = 0.5.dp)

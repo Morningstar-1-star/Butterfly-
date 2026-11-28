@@ -32,7 +32,7 @@ object HstreamResolver {
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .cookieJar(object : CookieJar {
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
                 val list = cookieStore.getOrPut(url.host) { mutableListOf() }

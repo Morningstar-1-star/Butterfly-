@@ -48,9 +48,7 @@ object Hanime1Provider {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     private const val BASE_URL = "https://hanime1.me"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
-        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

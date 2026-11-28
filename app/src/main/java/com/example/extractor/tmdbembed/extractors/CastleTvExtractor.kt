@@ -27,7 +27,7 @@ object CastleTvExtractor {
     private const val LANG = "en-US"
     private const val PKG = "com.external.castle"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

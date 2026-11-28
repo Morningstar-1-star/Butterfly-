@@ -16,7 +16,10 @@ object SearchRelevanceScorer {
         correctedQuery: String? = null,
         userTasteVector: com.example.recommendation.SmartRecommendationEngine.TasteVector? = null
     ): Double {
-        val title = item.title.lowercase(Locale.ROOT)
+        val rawTitle = item.title.lowercase(Locale.ROOT)
+        val enTitle = (item.translatedTitleEN ?: "").lowercase(Locale.ROOT)
+        val origTitle = (item.originalTitle ?: "").lowercase(Locale.ROOT)
+        val title = listOf(rawTitle, enTitle, origTitle).filter { it.isNotBlank() }.distinct().joinToString(" ")
         val channel = (item.uploaderName ?: "").lowercase(Locale.ROOT)
         val desc = (item.description ?: "").lowercase(Locale.ROOT)
         val id = item.id.lowercase(Locale.ROOT)
@@ -76,9 +79,9 @@ object SearchRelevanceScorer {
         }
 
         // 3. Exact & Prefix Phrase Matches
-        if (title == qClean || (cClean != null && title == cClean)) {
+        if (rawTitle == qClean || enTitle == qClean || (cClean != null && (rawTitle == cClean || enTitle == cClean))) {
             score += 5000.0
-        } else if (title.startsWith(qClean) || (cClean != null && title.startsWith(cClean))) {
+        } else if (rawTitle.startsWith(qClean) || enTitle.startsWith(qClean) || (cClean != null && (rawTitle.startsWith(cClean) || enTitle.startsWith(cClean)))) {
             score += 2500.0
         } else if (title.contains(qClean)) {
             score += 1800.0
@@ -86,9 +89,11 @@ object SearchRelevanceScorer {
             score += 1500.0
         }
 
-        // 4. Token-level matching (Supporting Multi-Language / CJK Unicode Characters)
-        val queryTokens = qClean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }
-        val correctedTokens = cClean?.split(Regex("[^\\p{L}\\p{N}]+"))?.filter { it.length >= 2 } ?: emptyList()
+        // 4. Token-level matching (Supporting Multi-Language / CJK Unicode Characters & 1-char tokens if single query)
+        val rawTokens = qClean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val queryTokens = rawTokens.filter { it.length >= 2 }.ifEmpty { rawTokens }
+        val cRaw = cClean?.split(Regex("[^\\p{L}\\p{N}]+"))?.filter { it.isNotEmpty() } ?: emptyList()
+        val correctedTokens = cRaw.filter { it.length >= 2 }.ifEmpty { cRaw }
         val allTokens = (queryTokens + correctedTokens).distinct()
 
         if (allTokens.isNotEmpty()) {
@@ -98,17 +103,17 @@ object SearchRelevanceScorer {
             for (token in allTokens) {
                 if (titleWords.contains(token)) {
                     matchedTokens++
-                    score += 300.0
+                    score += 320.0
                 } else if (title.contains(token)) {
                     matchedTokens++
-                    score += 200.0
+                    score += 220.0
                 } else if (channel.contains(token)) {
                     matchedTokens++
-                    score += 120.0
+                    score += 150.0
                 } else if (desc.contains(token)) {
-                    score += 40.0
+                    matchedTokens++
+                    score += 60.0
                 } else {
-                    // Check fuzzy token match
                     val hasFuzzy = titleWords.any { w ->
                         if (w.length >= 4 && token.length >= 4) {
                             val dist = SmartSearchSanitizer.levenshteinDistance(w, token)
@@ -117,7 +122,7 @@ object SearchRelevanceScorer {
                     }
                     if (hasFuzzy) {
                         matchedTokens++
-                        score += 100.0
+                        score += 110.0
                     }
                 }
             }
@@ -125,10 +130,10 @@ object SearchRelevanceScorer {
             val qTokensCount = queryTokens.size.coerceAtLeast(1)
             val cTokensCount = correctedTokens.size.coerceAtLeast(1)
             if (matchedTokens >= qTokensCount || matchedTokens >= cTokensCount) {
-                score += 800.0
+                score += 900.0
             } else if (matchedTokens == 0 && javCode == null && detectedModel == null) {
-                // Severe penalty if video matches NONE of the search terms!
-                score -= 5000.0
+                // Demote zero-token matches below direct matches without erasing valid synonym/localized provider results
+                score -= 200.0
             }
         }
 
@@ -216,14 +221,16 @@ object SearchRelevanceScorer {
             .sortedByDescending { it.second }
             .map { it.first }
 
-        if (relevant.isNotEmpty()) {
+        if (relevant.size >= 5) {
             return relevant
         }
 
-        // Only allow weak matches, never items that matched zero tokens or failed model/JAV tests
-        return scored
-            .filter { it.second > -500.0 }
+        // Fall back smoothly to remaining non-disliked/non-mismatched results so searches never return blank
+        val secondary = scored
+            .filter { it.second <= 0.0 && it.second > -500.0 }
             .sortedByDescending { it.second }
             .map { it.first }
+
+        return (relevant + secondary).distinctBy { "${it.providerId}_${it.id}" }
     }
 }

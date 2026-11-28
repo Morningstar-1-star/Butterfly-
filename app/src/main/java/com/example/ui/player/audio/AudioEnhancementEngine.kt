@@ -9,6 +9,12 @@ object AudioEnhancementEngine {
     private val _config = MutableStateFlow(AudioEnhancementConfig())
     val config: StateFlow<AudioEnhancementConfig> = _config.asStateFlow()
 
+    @Volatile
+    var bypassDrc: Boolean = false
+
+    @Volatile
+    var audioDelayMs: Int = 0
+
     private val _meterState = MutableStateFlow(AudioMeterState())
     val meterState: StateFlow<AudioMeterState> = _meterState.asStateFlow()
 

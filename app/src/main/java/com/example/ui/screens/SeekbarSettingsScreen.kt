@@ -2,6 +2,11 @@ package com.example.ui.screens
 
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,6 +87,29 @@ fun SeekbarSettingsScreen(
     val hidePlayerSeekbar by seekbarPrefs.hideVideoPlayerSeekbar.collectAsState()
     val hideThumbnailsSeekbar by seekbarPrefs.hideVideoThumbnailsSeekbar.collectAsState()
     val enableTopSpeedGesture by seekbarPrefs.enableTopSpeedGesture.collectAsState()
+    val enableSwipeControls by seekbarPrefs.enableSwipeControls.collectAsState()
+    val enableCustomThumbImage by seekbarPrefs.enableCustomThumbImage.collectAsState()
+    val customThumbImagePath by seekbarPrefs.customThumbImagePath.collectAsState()
+    val customThumbScaleType by seekbarPrefs.customThumbScaleType.collectAsState()
+    val customThumbSizeDp by seekbarPrefs.customThumbSizeDp.collectAsState()
+
+    val coroutineScope = rememberCoroutineScope()
+    val thumbPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                val ok = seekbarPrefs.importCustomThumbUri(context, uri)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        if (ok) "Custom seekbar thumb applied!" else "Could not load selected image/GIF",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     var showPrimaryColorPicker by remember { mutableStateOf(false) }
     var showAccentColorPicker by remember { mutableStateOf(false) }
@@ -419,9 +447,131 @@ fun SeekbarSettingsScreen(
                 )
             }
 
+            // ==================== SECTION: CUSTOM GIF / IMAGE THUMB ====================
+            item {
+                SectionHeader(title = "Custom GIF / Image Seekbar Thumb")
+            }
+
+            item {
+                SeekbarSettingSwitchRow(
+                    title = "Enable custom GIF / image thumb",
+                    subtitle = "Replace the circular scrubber dot with your own animated GIF, WebP, or transparent PNG",
+                    checked = enableCustomThumbImage,
+                    onCheckedChange = { enabled ->
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (enabled && customThumbImagePath.isBlank()) {
+                            thumbPickerLauncher.launch("image/*")
+                        } else {
+                            seekbarPrefs.setEnableCustomThumbImage(enabled)
+                        }
+                    }
+                )
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF141414),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Thumb artwork",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = if (customThumbImagePath.isNotBlank()) "Custom GIF / Image active" else "No image chosen yet",
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.6f)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { thumbPickerLauncher.launch("image/*") },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Pick GIF / Image", fontSize = 12.sp, color = Color.White)
+                                }
+                                if (customThumbImagePath.isNotBlank()) {
+                                    TextButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            seekbarPrefs.clearCustomThumbImage()
+                                        }
+                                    ) {
+                                        Text("Reset", fontSize = 12.sp, color = Color(0xFFFF6B6B))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (enableCustomThumbImage || customThumbImagePath.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Scale:", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
+                                listOf("FIT_SEEKBAR" to "Fit Seekbar", "ORIGINAL" to "Original").forEach { (key, label) ->
+                                    val sel = customThumbScaleType == key
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { seekbarPrefs.setCustomThumbScaleType(key) },
+                                        label = { Text(label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Thumb size", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
+                                    Text("${customThumbSizeDp}dp", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = activePrimaryColor)
+                                }
+                                Slider(
+                                    value = customThumbSizeDp.toFloat(),
+                                    onValueChange = { seekbarPrefs.setCustomThumbSizeDp(it.toInt()) },
+                                    valueRange = 20f..48f
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // ==================== SECTION: GESTURES & CONTROLS ====================
             item {
                 SectionHeader(title = "Gestures & Seeking Controls")
+            }
+
+            // 8. Fullscreen Swipe Volume / Brightness Controls
+            item {
+                SeekbarSettingSwitchRow(
+                    title = "Swipe controls (Brightness & Volume)",
+                    subtitle = "Drag vertically on left half for brightness and right half for volume when player controls are hidden",
+                    checked = enableSwipeControls,
+                    onCheckedChange = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        seekbarPrefs.setEnableSwipeControls(it)
+                    }
+                )
             }
 
             // 8. Top Playback Speed Gesture

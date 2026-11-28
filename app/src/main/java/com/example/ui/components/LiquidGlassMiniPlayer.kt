@@ -50,6 +50,15 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+private val MINI_PLAYER_SHAPE = RoundedCornerShape(14.dp)
+private val MINI_BORDER_BRUSH = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.32f),
+        Color.White.copy(alpha = 0.10f),
+        Color.Black.copy(alpha = 0.50f)
+    )
+)
+
 /**
  * YouTube-Grade Floating Picture-in-Picture Mini Player with:
  * - Free 2D drag anywhere with smooth spring inertia.
@@ -201,22 +210,16 @@ fun LiquidGlassMiniPlayer(
                 )
                 .shadow(
                     elevation = 14.dp,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MINI_PLAYER_SHAPE,
                     spotColor = Color.Black.copy(alpha = 0.75f),
                     ambientColor = Color.Black.copy(alpha = 0.45f)
                 )
                 .border(
                     width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.32f),
-                            Color.White.copy(alpha = 0.10f),
-                            Color.Black.copy(alpha = 0.50f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(14.dp)
+                    brush = MINI_BORDER_BRUSH,
+                    shape = MINI_PLAYER_SHAPE
                 )
-                .clip(RoundedCornerShape(14.dp))
+                .clip(MINI_PLAYER_SHAPE)
                 .pointerInput(streamData.videoId, parentWidthPx, parentHeightPx, activeAspectRatio) {
                     val velocityTracker = VelocityTracker()
                     var lastTapTime = 0L
@@ -399,6 +402,7 @@ fun LiquidGlassMiniPlayer(
                 }
 
                 PersistentPlayerHost(
+                    owner = "MINI",
                     useController = false,
                     modifier = Modifier.fillMaxSize()
                 )

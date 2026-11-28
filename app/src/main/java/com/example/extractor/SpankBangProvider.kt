@@ -66,21 +66,23 @@ object SpankBangProvider {
         }
     }
 
-    private val httpClient = OkHttpClient.Builder()
-        .cookieJar(cookieJar)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .addInterceptor { chain ->
-            val req = chain.request().newBuilder()
-                .header("User-Agent", DEFAULT_UA)
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Cookie", "age_confirmed=1; country=US; platform=pc; ft_mature=1; consent=1; sb_consent=1")
-                .build()
-            chain.proceed(req)
-        }
-        .build()
+    private val httpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .cookieJar(cookieJar)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", DEFAULT_UA)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Cookie", "age_confirmed=1; country=US; platform=pc; ft_mature=1; consent=1; sb_consent=1")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+    }
 
     private val feedCache = ConcurrentHashMap<String, Pair<Long, List<VideoItem>>>()
     private const val CACHE_TTL = 300_000L // 5 minutes

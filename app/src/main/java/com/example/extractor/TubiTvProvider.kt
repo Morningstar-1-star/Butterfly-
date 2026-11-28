@@ -238,10 +238,13 @@ object TubiTvProvider {
     private fun fetchTubiFromWebScraper(): List<VideoItem> {
         val list = mutableListOf<VideoItem>()
         try {
-            val doc = Jsoup.connect("$BASE_URL/home")
-                .header("User-Agent", DEFAULT_UA)
-                .timeout(10000)
-                .get()
+            val html = httpClient.newCall(
+                Request.Builder()
+                    .url("$BASE_URL/home")
+                    .header("User-Agent", DEFAULT_UA)
+                    .build()
+            ).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return list
+            val doc = Jsoup.parse(html)
 
             val scripts = doc.select("script")
             for (script in scripts) {
@@ -651,11 +654,14 @@ object TubiTvProvider {
 
     private fun fetchStreamFromWebPage(pageUrl: String, videoId: String): StreamData? {
         try {
-            val doc = Jsoup.connect(pageUrl)
-                .header("User-Agent", DEFAULT_UA)
-                .header("Referer", "https://tubitv.com/")
-                .timeout(10000)
-                .get()
+            val html = httpClient.newCall(
+                Request.Builder()
+                    .url(pageUrl)
+                    .header("User-Agent", DEFAULT_UA)
+                    .header("Referer", "https://tubitv.com/")
+                    .build()
+            ).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return null
+            val doc = Jsoup.parse(html)
 
             val scripts = doc.select("script")
             for (script in scripts) {

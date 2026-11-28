@@ -16,7 +16,7 @@ object ZXCStreamsExtractor {
     private const val INITIAL_BASE = "https://r1.zxcstream.xyz"
     private const val SALT = "3435443433"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

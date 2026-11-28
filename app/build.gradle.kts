@@ -30,6 +30,10 @@ android {
     buildConfigField("String", "PO_TOKEN_SERVER_URL", "\"$poTokenUrl\"")
   }
 
+  androidResources {
+    localeFilters += listOf("en", "hi", "ru")
+  }
+
   packaging {
     dex {
       useLegacyPackaging = true
@@ -43,6 +47,11 @@ android {
         "/META-INF/DEPENDENCIES",
         "/META-INF/LICENSE*",
         "/META-INF/NOTICE*",
+        "/META-INF/README*",
+        "/META-INF/CHANGES*",
+        "/META-INF/*.txt",
+        "/META-INF/proguard/*",
+        "/META-INF/**/module-info.class",
         "META-INF/*.kotlin_module",
         "META-INF/*.version",
         "DebugProbesKt.bin"

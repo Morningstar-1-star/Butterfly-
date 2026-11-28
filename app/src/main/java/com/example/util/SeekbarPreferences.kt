@@ -36,6 +36,12 @@ class SeekbarPreferences private constructor(context: Context) {
         const val KEY_SHOW_CHAPTER_MARKERS = "show_chapter_markers"
         const val KEY_SEEK_HAPTICS_ENABLED = "seek_haptics_enabled"
         const val KEY_DOUBLE_TAP_SEEK_INTERVAL = "double_tap_seek_interval_secs"
+        const val KEY_ENABLE_SWIPE_CONTROLS = "enable_swipe_controls"
+        const val KEY_ENABLE_CUSTOM_THUMB_IMAGE = "enable_custom_thumb_image"
+        const val KEY_CUSTOM_THUMB_IMAGE_PATH = "custom_thumb_image_path"
+        const val KEY_CUSTOM_THUMB_SCALE_TYPE = "custom_thumb_scale_type"
+        const val KEY_CUSTOM_THUMB_SIZE_DP = "custom_thumb_size_dp"
+        const val KEY_CUSTOM_THUMB_VERSION = "custom_thumb_version"
 
         const val DEFAULT_SEEKBAR_COLOR = "#FFD400"
         const val DEFAULT_SEEKBAR_ACCENT_COLOR = "#FF4081"
@@ -118,6 +124,24 @@ class SeekbarPreferences private constructor(context: Context) {
 
     private val _doubleTapSeekIntervalSecs = MutableStateFlow(prefs.getInt(KEY_DOUBLE_TAP_SEEK_INTERVAL, 10))
     val doubleTapSeekIntervalSecs: StateFlow<Int> = _doubleTapSeekIntervalSecs.asStateFlow()
+
+    private val _enableSwipeControls = MutableStateFlow(prefs.getBoolean(KEY_ENABLE_SWIPE_CONTROLS, true))
+    val enableSwipeControls: StateFlow<Boolean> = _enableSwipeControls.asStateFlow()
+
+    private val _enableCustomThumbImage = MutableStateFlow(prefs.getBoolean(KEY_ENABLE_CUSTOM_THUMB_IMAGE, false))
+    val enableCustomThumbImage: StateFlow<Boolean> = _enableCustomThumbImage.asStateFlow()
+
+    private val _customThumbImagePath = MutableStateFlow(prefs.getString(KEY_CUSTOM_THUMB_IMAGE_PATH, "") ?: "")
+    val customThumbImagePath: StateFlow<String> = _customThumbImagePath.asStateFlow()
+
+    private val _customThumbScaleType = MutableStateFlow(prefs.getString(KEY_CUSTOM_THUMB_SCALE_TYPE, "FIT_SEEKBAR") ?: "FIT_SEEKBAR")
+    val customThumbScaleType: StateFlow<String> = _customThumbScaleType.asStateFlow()
+
+    private val _customThumbSizeDp = MutableStateFlow(prefs.getInt(KEY_CUSTOM_THUMB_SIZE_DP, 28))
+    val customThumbSizeDp: StateFlow<Int> = _customThumbSizeDp.asStateFlow()
+
+    private val _customThumbVersion = MutableStateFlow(prefs.getLong(KEY_CUSTOM_THUMB_VERSION, 0L))
+    val customThumbVersion: StateFlow<Long> = _customThumbVersion.asStateFlow()
 
     fun setDisablePreciseSeekingGesture(disabled: Boolean) {
         _disablePreciseSeekingGesture.value = disabled
@@ -205,6 +229,68 @@ class SeekbarPreferences private constructor(context: Context) {
     fun setEnableTopSpeedGesture(enabled: Boolean) {
         _enableTopSpeedGesture.value = enabled
         prefs.edit().putBoolean(KEY_ENABLE_TOP_SPEED_GESTURE, enabled).apply()
+    }
+
+    fun setEnableSwipeControls(enabled: Boolean) {
+        _enableSwipeControls.value = enabled
+        prefs.edit().putBoolean(KEY_ENABLE_SWIPE_CONTROLS, enabled).apply()
+    }
+
+    fun setEnableCustomThumbImage(enabled: Boolean) {
+        _enableCustomThumbImage.value = enabled
+        prefs.edit().putBoolean(KEY_ENABLE_CUSTOM_THUMB_IMAGE, enabled).apply()
+    }
+
+    fun setCustomThumbScaleType(scaleType: String) {
+        val valid = if (scaleType == "ORIGINAL") "ORIGINAL" else "FIT_SEEKBAR"
+        _customThumbScaleType.value = valid
+        prefs.edit().putString(KEY_CUSTOM_THUMB_SCALE_TYPE, valid).apply()
+    }
+
+    fun setCustomThumbSizeDp(sizeDp: Int) {
+        val clamped = sizeDp.coerceIn(20, 48)
+        _customThumbSizeDp.value = clamped
+        prefs.edit().putInt(KEY_CUSTOM_THUMB_SIZE_DP, clamped).apply()
+    }
+
+    fun importCustomThumbUri(context: Context, uri: android.net.Uri): Boolean {
+        return try {
+            val destFile = java.io.File(context.applicationContext.filesDir, "custom_seekbar_thumb")
+            context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return false
+            if (!destFile.exists() || destFile.length() == 0L) return false
+            val ver = System.currentTimeMillis()
+            _customThumbImagePath.value = destFile.absolutePath
+            _enableCustomThumbImage.value = true
+            _customThumbVersion.value = ver
+            prefs.edit()
+                .putString(KEY_CUSTOM_THUMB_IMAGE_PATH, destFile.absolutePath)
+                .putBoolean(KEY_ENABLE_CUSTOM_THUMB_IMAGE, true)
+                .putLong(KEY_CUSTOM_THUMB_VERSION, ver)
+                .apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun clearCustomThumbImage() {
+        val prevPath = _customThumbImagePath.value
+        if (prevPath.isNotBlank()) {
+            try { java.io.File(prevPath).delete() } catch (_: Throwable) {}
+        }
+        val ver = System.currentTimeMillis()
+        _enableCustomThumbImage.value = false
+        _customThumbImagePath.value = ""
+        _customThumbVersion.value = ver
+        prefs.edit()
+            .putBoolean(KEY_ENABLE_CUSTOM_THUMB_IMAGE, false)
+            .remove(KEY_CUSTOM_THUMB_IMAGE_PATH)
+            .putLong(KEY_CUSTOM_THUMB_VERSION, ver)
+            .apply()
     }
 
     data class ThumbnailSeekbarConfig(

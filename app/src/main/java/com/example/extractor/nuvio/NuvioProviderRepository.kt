@@ -228,7 +228,7 @@ class NuvioProviderRepository(private val context: Context) {
 
     suspend fun syncManifestOnline(): Int = withContext(Dispatchers.IO) {
         try {
-            val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).build()
+            val client = com.example.util.NetworkManager.scraperClient.newBuilder().connectTimeout(10, TimeUnit.SECONDS).build()
             val req = Request.Builder().url(MANIFEST_URL).header("User-Agent", "Butterfly-Nuvio").build()
             val resp = client.newCall(req).execute()
             if (resp.isSuccessful) {

@@ -613,9 +613,10 @@ fun SearchScreen(
                 )
             }
             val context = androidx.compose.ui.platform.LocalContext.current
+            val isAdultSearchContext = adultContentEnabled || viewModel.isAdultSearchQuery(searchQuery)
             val baseResults = searchResults
                 .filter {
-                    if (adultContentEnabled) {
+                    if (isAdultSearchContext) {
                         (viewModel.isAdultVideoItem(it) || viewModel.isAdultProviderId(it.providerId)) && !viewModel.isNormalProvider(it.providerId)
                     } else {
                         !viewModel.isAdultVideoItem(it) && !viewModel.isAdultProviderId(it.providerId)
@@ -690,6 +691,49 @@ fun SearchScreen(
                 LaunchedEffect(shouldLoadMoreSearch.value) {
                     if (shouldLoadMoreSearch.value && !isSearching && !isLoadingMore) {
                         viewModel.loadMoreContent()
+                    }
+                }
+
+                activeSanitized?.didYouMean?.let { corrected ->
+                    val orig = activeSanitized?.originalQuery ?: searchQuery
+                    if (corrected.isNotBlank() && !corrected.equals(orig, ignoreCase = true)) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Showing results for \"$corrected\"",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                TextButton(
+                                    onClick = { viewModel.performSearch(orig, exactLiteral = true) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) {
+                                    Text(
+                                        text = "Search \"$orig\"",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -921,61 +965,68 @@ fun SearchScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (activeSanitized?.originalQuery != activeSanitized?.cleanQuery) {
-                                            TextButton(
-                                                onClick = {
-                                                    val raw = activeSanitized?.originalQuery ?: ""
-                                                    if (raw.isNotBlank()) viewModel.performSearch(raw)
+                                            if (activeSanitized?.originalQuery != activeSanitized?.cleanQuery) {
+                                                TextButton(
+                                                    onClick = {
+                                                        val raw = activeSanitized?.originalQuery ?: ""
+                                                        if (raw.isNotBlank()) viewModel.performSearch(raw, exactLiteral = true)
+                                                    }
+                                                ) {
+                                                    Text("Search Raw", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                                 }
-                                            ) {
-                                                Text("Search Raw", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Results for \"${activeSanitized?.cleanQuery ?: searchQuery}\"",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (searchFilter.isActive) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = "${filteredResults.size} of ${baseResults.size}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = "Results for \"${activeSanitized?.cleanQuery ?: searchQuery}\"",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (searchFilter.isActive) {
+                                        Text(
+                                            text = "${filteredResults.size} of ${baseResults.size}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                    items(
-                        items = filteredResults,
-                        key = { "${it.providerId ?: ""}_${it.id}" },
-                        contentType = { "video_card" }
-                    ) { video ->
-                        VideoCard(
-                            video = video,
-                            showProviderBadge = showThumbnailTags,
-                            onClick = { onSelectVideo(video) },
-                            onNotInterested = { v -> viewModel.markNotInterested(v) },
-                            onPlayNextInQueue = { v -> viewModel.playNextInQueue(v) },
-                            onAddToQueue = { v -> viewModel.addToQueue(v) },
-                            onSaveToWatchLater = { v -> viewModel.addToWatchLater(v) },
-                            onDownload = { v -> viewModel.showDownloadSheet(v) },
-                            onChannelClick = { ch -> viewModel.openChannel(ch) }
-                        )
-                    }
+                        val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
+                        val onPlayNextAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.playNextInQueue(v) } }
+                        val onAddQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToQueue(v) } }
+                        val onWatchLaterAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToWatchLater(v) } }
+                        val onDownloadAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.showDownloadSheet(v) } }
+                        val onChannelAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
+                        items(
+                            items = filteredResults,
+                            key = { "${it.providerId ?: ""}_${it.id}" },
+                            contentType = { "video_card" }
+                        ) { video ->
+                            val cardClick = remember(video.id, video.providerId, onSelectVideo) { { onSelectVideo(video) } }
+                            VideoCard(
+                                video = video,
+                                showProviderBadge = showThumbnailTags,
+                                onClick = cardClick,
+                                onNotInterested = onNotInterestedAction,
+                                onPlayNextInQueue = onPlayNextAction,
+                                onAddToQueue = onAddQueueAction,
+                                onSaveToWatchLater = onWatchLaterAction,
+                                onDownload = onDownloadAction,
+                                onChannelClick = onChannelAction
+                            )
+                        }
                     if (isLoadingMore) {
                         item {
                             Box(

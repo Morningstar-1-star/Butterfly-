@@ -31,10 +31,12 @@ object ExploreMediaHelper {
     private val TMDB_IMAGE_BASE = AppConfig.TMDB_IMAGE_BASE_W185
     private val TMDB_BACKDROP_BASE = AppConfig.TMDB_BACKDROP_BASE
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(3500, TimeUnit.MILLISECONDS)
-        .readTimeout(3500, TimeUnit.MILLISECONDS)
-        .build()
+    private val client by lazy {
+        NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(4500, TimeUnit.MILLISECONDS)
+            .readTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
 
     private val cache = ConcurrentHashMap<String, List<ExploreMediaItem>>()
     private val javinizerProvider = JavinizerGoMetadataProvider()

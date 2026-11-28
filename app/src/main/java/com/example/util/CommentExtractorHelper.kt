@@ -20,7 +20,7 @@ import java.util.regex.Pattern
 object CommentExtractorHelper {
     private const val TAG = "CommentExtractorHelper"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)

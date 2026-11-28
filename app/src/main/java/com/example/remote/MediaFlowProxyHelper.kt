@@ -33,7 +33,7 @@ object MediaFlowProxyHelper {
 
     private const val TAG = "MediaFlowProxyHelper"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

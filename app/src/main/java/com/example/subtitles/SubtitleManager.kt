@@ -38,7 +38,7 @@ object SubtitleManager {
     private const val DEFAULT_PLUGIN_TIMEOUT_MS = 8000L
 
     private val directClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

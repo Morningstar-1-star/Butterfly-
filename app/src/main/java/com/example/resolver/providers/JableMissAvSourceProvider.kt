@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * Extracts fast direct HLS (M3U8) video streams and subtitle tracks from Jable.tv and MissAV.
  */
 class JableMissAvSourceProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

@@ -64,10 +64,12 @@ object TMDBHelper {
         return false
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun formatDateToLong(rawDate: String?): String {
         if (rawDate.isNullOrBlank()) return ""
@@ -1391,10 +1393,33 @@ object TMDBHelper {
         mediaType: String = "movie"
     ): Pair<String?, String?> = withContext(Dispatchers.IO) {
         try {
-            val clean = cleanTitleForSearch(title)
+            val raw = title.trim()
+            if (raw.isBlank()) return@withContext Pair(null, null)
+            val preferTv = mediaType.equals("tv", ignoreCase = true) || mediaType.equals("series", ignoreCase = true)
+            val endpoint = if (preferTv) "tv" else "movie"
+
+            // If caller passes an IMDb ID (e.g. "tt1375666"), TMDB /find must be used instead of /search
+            if (raw.matches(Regex("^tt\\d{6,10}$", RegexOption.IGNORE_CASE))) {
+                val findUrl = "https://api.themoviedb.org/3/find/$raw?api_key=$TMDB_API_KEY&external_source=imdb_id"
+                val findReq = Request.Builder().url(findUrl).header("User-Agent", "Mozilla/5.0").build()
+                client.newCall(findReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = JSONObject(resp.body?.string() ?: "{}")
+                        val primaryArr = json.optJSONArray(if (preferTv) "tv_results" else "movie_results")
+                        val fallbackArr = json.optJSONArray(if (preferTv) "movie_results" else "tv_results")
+                        val foundId = primaryArr?.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 }
+                            ?: fallbackArr?.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 }
+                        if (foundId != null) {
+                            return@withContext Pair(foundId.toString(), raw)
+                        }
+                    }
+                }
+                return@withContext Pair(null, raw)
+            }
+
+            val clean = cleanTitleForSearch(raw)
             if (clean.isBlank()) return@withContext Pair(null, null)
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val endpoint = if (mediaType.equals("tv", ignoreCase = true) || mediaType.equals("series", ignoreCase = true)) "tv" else "movie"
             val searchUrl = "https://api.themoviedb.org/3/search/$endpoint?api_key=$TMDB_API_KEY&query=$encoded&page=1"
             val req = Request.Builder().url(searchUrl).header("User-Agent", "Mozilla/5.0").build()
             val tmdbId = client.newCall(req).execute().use { resp ->

@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * High-speed fallback metadata scraper extracting gallery previews and publisher classifications.
  */
 class FssMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

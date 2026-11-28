@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * SubSource & SubtitleCat provider adapter for comprehensive movie, anime, and TV subtitles.
  */
 class SubSourceProvider(
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    private val okHttpClient: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

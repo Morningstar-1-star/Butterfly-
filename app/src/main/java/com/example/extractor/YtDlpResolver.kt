@@ -82,6 +82,7 @@ object YtDlpResolver {
             u.startsWith("md") ||
             u.contains("b23.tv") ||
             u.startsWith("dailymotion:") ||
+            u.startsWith("rutube:") ||
             u.startsWith("tubitv:") ||
             u.startsWith("tubi:") ||
             u.startsWith("amazonminitv:") ||
@@ -143,6 +144,7 @@ object YtDlpResolver {
             "youtube.com", "youtu.be",
             "vimeo.com",
             "dailymotion.com", "dai.ly",
+            "rutube.ru",
             "bilibili.com", "b23.tv", "biliintl.com",
             "pornhub.com", "phncdn.com",
             "xvideos.com",
@@ -391,6 +393,14 @@ object YtDlpResolver {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else "https://www.dailymotion.com/video/$id"
                 }
+                targetUrl.startsWith("rutube:", ignoreCase = true) -> {
+                    val id = targetUrl.substringAfter(":").trim('/')
+                    if (id.startsWith("http")) id else "https://rutube.ru/video/$id/"
+                }
+                targetUrl.startsWith("eporner:", ignoreCase = true) -> {
+                    val id = targetUrl.substringAfter(":").trim('/')
+                    if (id.startsWith("http")) id else "https://www.eporner.com/video-$id/"
+                }
                 targetUrl.matches(Regex("(?i)^x[a-z0-9]{5,}$")) -> "https://www.dailymotion.com/video/$targetUrl"
                 targetUrl.startsWith("bili:", ignoreCase = true) || targetUrl.startsWith("bilibili:", ignoreCase = true) -> {
                     val id = targetUrl.substringAfter(":").trim('/')
@@ -475,6 +485,12 @@ object YtDlpResolver {
                 lowerUrl.contains("dailymotion.com") || lowerUrl.contains("dai.ly") -> {
                     request.addOption("--add-header", "Referer: https://www.dailymotion.com/")
                     domainHeaders["Referer"] = "https://www.dailymotion.com/"
+                }
+                lowerUrl.contains("rutube.ru") || lowerUrl.startsWith("rutube:") -> {
+                    request.addOption("--add-header", "Referer: https://rutube.ru/")
+                    request.addOption("--add-header", "Origin: https://rutube.ru")
+                    domainHeaders["Referer"] = "https://rutube.ru/"
+                    domainHeaders["Origin"] = "https://rutube.ru"
                 }
                 lowerUrl.contains("archive.org") -> {
                     request.addOption("--add-header", "Referer: https://archive.org/")
@@ -800,18 +816,62 @@ object YtDlpResolver {
                 }
             }
 
-            // Parse all formats returned by yt-dlp
+            // Parse all formats returned by yt-dlp (+ extract storyboard sprite-sheets separately)
             val parsedFormats = mutableListOf<ParsedFormat>()
+            var bestStoryboard: StoryboardSpec? = null
             val formatsArray = json.optJSONArray("formats")
             if (formatsArray != null) {
                 for (i in 0 until formatsArray.length()) {
                     val fmt = formatsArray.optJSONObject(i) ?: continue
+                    val formatId = fmt.optString("format_id", "")
+                    val ext = fmt.optString("ext", "mp4")
+                    val note = fmt.optString("format_note", "")
+
+                    if (ext.equals("mhtml", ignoreCase = true) ||
+                        note.contains("storyboard", ignoreCase = true) ||
+                        formatId.startsWith("sb", ignoreCase = true)
+                    ) {
+                        val fragments = fmt.optJSONArray("fragments")
+                        val cols = fmt.optInt("columns", 0)
+                        val rows = fmt.optInt("rows", 0)
+                        val fw = fmt.optInt("width", 0)
+                        val fh = fmt.optInt("height", 0)
+                        if (fragments != null && fragments.length() > 0 && cols > 0 && rows > 0 && fw > 0 && fh > 0) {
+                            val sheetUrls = mutableListOf<String>()
+                            var totalFragsDurMs = 0.0
+                            for (fi in 0 until fragments.length()) {
+                                val fObj = fragments.optJSONObject(fi) ?: continue
+                                val fUrl = fObj.optString("url", "").trim()
+                                if (fUrl.startsWith("http")) sheetUrls.add(fUrl)
+                                totalFragsDurMs += fObj.optDouble("duration", 0.0) * 1000.0
+                            }
+                            if (sheetUrls.isNotEmpty()) {
+                                val perPage = cols * rows
+                                val estTotal = sheetUrls.size * perPage
+                                val avgPerFrameMs = if (totalFragsDurMs > 0.0 && estTotal > 0) {
+                                    (totalFragsDurMs / estTotal).toInt().coerceAtLeast(500)
+                                } else 2000
+                                val currentBestArea = (bestStoryboard?.frameWidth ?: 0) * (bestStoryboard?.frameHeight ?: 0)
+                                if (fw * fh >= currentBestArea) {
+                                    bestStoryboard = StoryboardSpec(
+                                        sheetUrls = sheetUrls,
+                                        frameWidth = fw,
+                                        frameHeight = fh,
+                                        totalCount = estTotal,
+                                        durationPerFrameMs = avgPerFrameMs,
+                                        framesPerPageX = cols,
+                                        framesPerPageY = rows
+                                    )
+                                }
+                            }
+                        }
+                        continue
+                    }
+
                     val streamUrl = fmt.optString("url", "").trim()
                     if (streamUrl.isBlank() || (!streamUrl.startsWith("http://", ignoreCase = true) && !streamUrl.startsWith("https://", ignoreCase = true))) continue
                     if (streamUrl.endsWith(".html", ignoreCase = true) || streamUrl.endsWith(".htm", ignoreCase = true) || streamUrl.contains("/error_403", ignoreCase = true) || streamUrl.contains("/error_404", ignoreCase = true)) continue
 
-                    val formatId = fmt.optString("format_id", "")
-                    val ext = fmt.optString("ext", "mp4")
                     val res = fmt.optString("resolution", "")
                     val width = fmt.optInt("width", 0)
                     val height = fmt.optInt("height", 0)
@@ -821,7 +881,6 @@ object YtDlpResolver {
                     val abr = fmt.optDouble("abr", 0.0)
                     val vcodec = fmt.optString("vcodec", "none")
                     val acodec = fmt.optString("acodec", "none")
-                    val note = fmt.optString("format_note", "")
                     val protocol = fmt.optString("protocol", "https")
 
                     if (note.contains("drm", ignoreCase = true) || note.contains("encrypted", ignoreCase = true) || vcodec.contains("drm", ignoreCase = true)) {
@@ -1122,6 +1181,7 @@ object YtDlpResolver {
             val providerId = when {
                 isYouTube -> "youtube"
                 isBiliSource -> "bilibili"
+                lowerUrl.contains("rutube") -> "rutube"
                 else -> json.optString("extractor_key", "generic").lowercase()
             }
 
@@ -1206,7 +1266,8 @@ object YtDlpResolver {
                 tags = extractedTags,
                 category = primaryCat,
                 chapters = parsedChapters,
-                heatmap = parsedHeatmap
+                heatmap = parsedHeatmap,
+                storyboard = bestStoryboard
             )
 
             Log.i(TAG, "yt-dlp success: found ${distinctOptions.size} streams, selected '${bestOption.qualityLabel}'")

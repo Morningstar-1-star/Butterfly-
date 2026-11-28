@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,7 +84,6 @@ fun HomeScreen(
     val isPlaying by viewModel.isPlaying.collectAsState()
     val showShortsFeed by viewModel.showShortsFeed.collectAsState()
 
-    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     val recentSearches by viewModel.recentSearches.collectAsState()
     val searchDrivenRecommendations by viewModel.searchDrivenRecommendations.collectAsState()
@@ -97,7 +97,6 @@ fun HomeScreen(
     val enabledProviderIds by viewModel.enabledProviderIds.collectAsState()
 
     val userProfile by viewModel.userProfile.collectAsState()
-    val globalActiveStreamData by com.example.ui.player.GlobalPlayerManager.activeStreamData.collectAsState()
     val isSearchExpandedState by viewModel.isSearchExpanded.collectAsState()
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -279,6 +278,7 @@ fun HomeScreen(
             contentAlignment = Alignment.Center
         ) {
             com.example.ui.player.PersistentPlayerHost(
+                owner = "PIP",
                 useController = false,
                 modifier = Modifier.fillMaxSize()
             )
@@ -344,10 +344,25 @@ fun HomeScreen(
                 AnimatedContent(
                     targetState = currentTabScreen,
                     transitionSpec = {
-                        fadeIn(animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing))
-                            .togetherWith(
-                                fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing))
+                        (fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1.0f)
                             )
+                        ) + slideInVertically(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1.0f)
+                            ),
+                            initialOffsetY = { (it * 0.025f).roundToInt() }
+                        )).togetherWith(
+                            fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 120,
+                                    easing = FastOutSlowInEasing
+                                )
+                            )
+                        )
                     },
                     label = "screen_transition"
                 ) { screen ->
@@ -533,11 +548,21 @@ fun HomeScreen(
                                              key = { "${it.providerId}_${it.id}" },
                                              contentType = { "video_card" }
                                          ) { video ->
+                                             val watchProgress by remember(video.id) {
+                                                 viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                                             }.collectAsState(initial = 0f)
+                                             val cardClick = remember(video.id, video.providerId) {
+                                                 { viewModel.playVideo(video) }
+                                             }
+                                             val cardOriginClick = remember(video.id, video.providerId) {
+                                                 { originY: Float -> viewModel.playVideo(video, originY = originY) }
+                                             }
                                              VideoCard(
                                                  video = video,
-                                                 watchProgressFraction = watchProgressMap[video.id] ?: 0f,
+                                                 watchProgressFraction = watchProgress,
                                                  showProviderBadge = showThumbnailTags,
-                                                 onClick = { viewModel.playVideo(video) },
+                                                 onClick = cardClick,
+                                                 onClickWithOrigin = cardOriginClick,
                                                  onPlayNextInQueue = onPlayNextInQueueAction,
                                                  onAddToQueue = onAddToQueueAction,
                                                  onSaveToWatchLater = onSaveToWatchLaterAction,
@@ -561,6 +586,48 @@ fun HomeScreen(
                                         }
                                     }
                                 }
+
+                                val showScrollToTop by remember {
+                                    derivedStateOf { feedListState.firstVisibleItemIndex >= 6 }
+                                }
+                                AnimatedVisibility(
+                                    visible = showScrollToTop,
+                                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
+                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140)),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = bottomBarPaddingDp + (if (currentStreamData != null) 78.dp else 18.dp))
+                                        .zIndex(8f)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            coroutineScope.launch { feedListState.animateScrollToItem(0) }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
+                                        shadowElevation = 6.dp,
+                                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.KeyboardArrowUp,
+                                                contentDescription = "Back to Top",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Top",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -570,6 +637,7 @@ fun HomeScreen(
 
         // LAYER 2: YOUTUBE-STYLE COLLAPSIBLE TOP BAR OVERLAY (ONLY ON HOME SCREEN)
         if (!isSearchExpanded && currentScreen == AppScreen.HOME) {
+            val globalActiveStreamData by com.example.ui.player.GlobalPlayerManager.activeStreamData.collectAsState()
             // Status bar solid background shield
             Box(
                 modifier = Modifier
@@ -602,6 +670,8 @@ fun HomeScreen(
                     listOf("All", "Female Cams", "Male Cams", "Couple Shows", "Trans Cams", "Featured Live", "Teen (18+)", "Spy Cams", "VR Live")
                 } else if (activeProviderId == "txxx") {
                     listOf("All", "Top Rated", "Latest HD", "Full HD", "Most Popular", "Hardcore", "Amateur", "Verified", "Trending")
+                } else if (activeProviderId == "rutube") {
+                    listOf("All", "Music", "Movies", "Series", "Tech", "Gaming", "News", "Comedy", "Animals", "Travel")
                 } else {
                     buildSmartTags(activeContextTitle, searchQuery, recentSearches, adultContentEnabled)
                 }
@@ -829,13 +899,14 @@ fun HomeScreen(
                                         buildList {
                                             add(Pair("all", "All Sources"))
                                             add(Pair("youtube", "YouTube"))
+                                            add(Pair("rutube", "RuTube"))
                                             add(Pair("bilibili", "Bilibili"))
                                             add(Pair("tencent", "Tencent Video"))
                                             add(Pair("dailymotion", "Dailymotion"))
                                             add(Pair("archive_org", "Archive.org"))
                                             add(Pair("torrent", "Cinema & Anime"))
                                             availableProviders
-                                                .filter { !viewModel.isAdultProviderId(it.id) && it.id !in setOf("all", "youtube", "bilibili", "tencent", "dailymotion", "archive_org", "torrent") }
+                                                .filter { !viewModel.isAdultProviderId(it.id) && it.id !in setOf("all", "youtube", "rutube", "bilibili", "tencent", "dailymotion", "archive_org", "torrent") }
                                                 .forEach { add(Pair(it.id, it.name)) }
                                         }
                                     }
@@ -950,25 +1021,28 @@ fun HomeScreen(
         AnimatedVisibility(
             visible = (playingStreamData != null && currentScreen != AppScreen.PLAYER),
             enter = scaleIn(
-                initialScale = 0.90f,
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                initialScale = 0.92f,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
             ) + fadeIn(
-                animationSpec = tween(180, easing = LinearOutSlowInEasing)
+                animationSpec = tween(160, delayMillis = 30, easing = LinearOutSlowInEasing)
             ),
             exit = scaleOut(
                 targetScale = 0.94f,
-                animationSpec = tween(140, easing = FastOutSlowInEasing)
-            ) + fadeOut(
                 animationSpec = tween(120, easing = FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(100, easing = FastOutSlowInEasing)
             ),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(92f)
         ) {
             if (playingStreamData != null) {
+                val miniWatchProgress by remember(activeVideoId) {
+                    viewModel.watchProgressMap.map { map -> activeVideoId?.let { map[it] } ?: 0f }.distinctUntilChanged()
+                }.collectAsState(initial = 0f)
                 val globalProgress by com.example.ui.player.GlobalPlayerManager.progressFraction.collectAsState()
                 val globalIsPlaying by com.example.ui.player.GlobalPlayerManager.isPlaying.collectAsState()
-                val activeVideoProgress = if (globalProgress > 0f) globalProgress else (activeVideoId?.let { watchProgressMap[it] } ?: 0f)
+                val activeVideoProgress = if (globalProgress > 0f) globalProgress else miniWatchProgress
                 LiquidGlassMiniPlayer(
                     streamData = playingStreamData,
                     progressFraction = activeVideoProgress,
@@ -1076,45 +1150,38 @@ fun HomeScreen(
                     if (origin != null && origin > 0f) {
                         origin.roundToInt().coerceIn(0, (fullHeight * 0.85f).roundToInt())
                     } else {
-                        (fullHeight * 0.35f).roundToInt()
+                        (fullHeight * 0.28f).roundToInt()
                     }
                 },
                 animationSpec = tween(
-                    durationMillis = 280,
-                    easing = CubicBezierEasing(0.08f, 0.82f, 0.17f, 1.0f)
+                    durationMillis = 230,
+                    easing = CubicBezierEasing(0.05f, 0.72f, 0.12f, 1.0f)
                 )
             ) + scaleIn(
-                initialScale = 0.95f,
+                initialScale = 0.965f,
                 transformOrigin = TransformOrigin(0.5f, 0.0f),
                 animationSpec = tween(
-                    durationMillis = 280,
-                    easing = CubicBezierEasing(0.08f, 0.82f, 0.17f, 1.0f)
+                    durationMillis = 230,
+                    easing = CubicBezierEasing(0.05f, 0.72f, 0.12f, 1.0f)
                 )
             ) + fadeIn(
-                animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing)
+                animationSpec = tween(durationMillis = 135, easing = LinearOutSlowInEasing)
             ),
             exit = slideOutVertically(
-                targetOffsetY = { fullHeight ->
-                    val origin = playbackCardOriginY
-                    if (origin != null && origin > 0f) {
-                        origin.roundToInt().coerceIn(0, fullHeight)
-                    } else {
-                        (fullHeight * 0.35f).roundToInt()
-                    }
-                },
+                targetOffsetY = { fullHeight -> (fullHeight * 0.24f).roundToInt() },
                 animationSpec = tween(
-                    durationMillis = 240,
+                    durationMillis = 175,
                     easing = FastOutSlowInEasing
                 )
             ) + scaleOut(
-                targetScale = 0.95f,
-                transformOrigin = TransformOrigin(0.5f, 0.0f),
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.82f, 0.88f),
                 animationSpec = tween(
-                    durationMillis = 240,
+                    durationMillis = 175,
                     easing = FastOutSlowInEasing
                 )
             ) + fadeOut(
-                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 145, easing = FastOutSlowInEasing)
             ),
             modifier = Modifier.fillMaxSize().zIndex(100f)
         ) {
@@ -1147,6 +1214,7 @@ fun ExploreContent(
         "IMDb" to Icons.Default.Movie,
         "Google Drive" to Icons.Default.CloudQueue,
         "Dailymotion" to Icons.Default.OndemandVideo,
+        "RuTube" to Icons.Default.PlayCircleFilled,
         "Music" to Icons.Default.MusicNote,
         "Gaming" to Icons.Default.SportsEsports,
         "Podcasts" to Icons.Default.Podcasts

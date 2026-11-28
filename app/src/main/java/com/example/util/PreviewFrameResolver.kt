@@ -30,8 +30,13 @@ object PreviewFrameResolver {
         val key = "${video.providerId ?: ""}_${video.id}"
         scrubbingSupportCache[key]?.let { return it }
 
+        if (video.previewThumbnails.size > 1) {
+            scrubbingSupportCache[key] = true
+            return true
+        }
+
         val provider = (video.providerId ?: "").lowercase()
-        val nonSupporting = setOf("youtube", "vimeo", "dailymotion", "tencent", "qq", "wetv", "bilibili", "twitch", "torrent", "tmdb", "anilist", "jikan", "vega", "vegacloud", "vidsrc", "vidrock", "archiveorg", "mxplayer", "sonyliv", "hotstar", "disney", "discovery", "amazon", "amazonminitv", "curiositystream", "crunchyroll", "all")
+        val nonSupporting = setOf("vimeo", "dailymotion", "tencent", "qq", "wetv", "bilibili", "twitch", "torrent", "tmdb", "anilist", "jikan", "vega", "vegacloud", "vidsrc", "vidrock", "archiveorg", "mxplayer", "sonyliv", "hotstar", "disney", "discovery", "amazon", "amazonminitv", "curiositystream", "crunchyroll", "all")
         if (provider in nonSupporting) {
             scrubbingSupportCache[key] = false
             return false

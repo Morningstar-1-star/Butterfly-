@@ -27,7 +27,7 @@ data class DanmakuComment(
  * Fetches and parses XML/deflate danmaku streams.
  */
 class DanmakuExtractor(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

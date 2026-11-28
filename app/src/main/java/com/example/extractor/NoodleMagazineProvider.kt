@@ -27,8 +27,7 @@ object NoodleMagazineProvider {
     private const val TAG = "NoodleMagazineProvider"
     const val PROVIDER_ID = "noodlemagazine"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

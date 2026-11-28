@@ -1,9 +1,11 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import org.schabi.newpipe.extractor.stream.VideoStream
 
+@Immutable
 data class VideoItem(
     val id: String,
     val title: String,
@@ -133,6 +135,7 @@ sealed class FeedResult {
     data class Error(val errorDetails: FeedErrorDetails) : FeedResult()
 }
 
+@Immutable
 data class PlayableStreamOption(
     val qualityLabel: String,
     val format: String,
@@ -172,6 +175,7 @@ data class PlayableStreamOption(
         }
 }
 
+@Immutable
 data class CaptionOption(
     val languageName: String,
     val languageCode: String,
@@ -179,6 +183,7 @@ data class CaptionOption(
     val url: String
 )
 
+@Immutable
 data class VideoHeatmap(
     val points: List<Float> = emptyList(),
     val peakPositionMs: Long = 0L,
@@ -188,6 +193,18 @@ data class VideoHeatmap(
     val isNotEmpty: Boolean get() = points.isNotEmpty()
 }
 
+@Immutable
+data class StoryboardSpec(
+    val sheetUrls: List<String>,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val totalCount: Int,
+    val durationPerFrameMs: Int,
+    val framesPerPageX: Int,
+    val framesPerPageY: Int
+)
+
+@Immutable
 data class StreamData(
     val videoId: String,
     val videoUrl: String = "",
@@ -224,7 +241,8 @@ data class StreamData(
     val translatedDescriptionHI: String? = null,
     val chapters: List<com.example.extractor.chapters.VideoChapter> = emptyList(),
     val heatmap: VideoHeatmap? = null,
-    val previewThumbnails: List<String> = emptyList()
+    val previewThumbnails: List<String> = emptyList(),
+    val storyboard: StoryboardSpec? = null
 ) {
     fun getDisplayTitle(showOriginal: Boolean = false, appLanguage: String = "en"): String {
         if (showOriginal) {

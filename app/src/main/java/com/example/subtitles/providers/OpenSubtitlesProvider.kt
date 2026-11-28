@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  */
 class OpenSubtitlesProvider(
     private val customApiKey: String? = null,
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    private val okHttpClient: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

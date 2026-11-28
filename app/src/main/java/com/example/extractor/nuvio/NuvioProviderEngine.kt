@@ -26,7 +26,7 @@ object NuvioProviderEngine {
     private const val TMDB_API_KEY = "1865f43a0549ca50d341dd9ab8b29f49"
     private const val TMDB_BASE_URL = "https://api.themoviedb.org/3"
 
-    private val tmdbHttpClient = OkHttpClient.Builder()
+    private val tmdbHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

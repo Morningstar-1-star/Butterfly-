@@ -1052,6 +1052,30 @@ fun SourceBrandLogo(
                 }
             }
 
+            // RUTUBE (Navy Blue + Red/White Play Shield)
+            cleanId == "rutube" || cleanId == "rt" -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRoundRect(
+                        color = Color(0xFF001C3D),
+                        cornerRadius = CornerRadius(this.size.width * 0.22f, this.size.height * 0.22f)
+                    )
+                    val w = this.size.width
+                    val h = this.size.height
+                    val playPath = Path().apply {
+                        moveTo(w * 0.34f, h * 0.26f)
+                        lineTo(w * 0.72f, h * 0.50f)
+                        lineTo(w * 0.34f, h * 0.74f)
+                        close()
+                    }
+                    drawPath(playPath, color = Color(0xFFE31E24), style = Fill)
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.085f,
+                        center = Offset(w * 0.72f, h * 0.28f)
+                    )
+                }
+            }
+
             // DEFAULT CLEAN BRAND MONOGRAM
             else -> {
                 val monogram = cleanId.take(2).uppercase()

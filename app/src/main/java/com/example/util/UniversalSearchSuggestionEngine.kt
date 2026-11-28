@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 object UniversalSearchSuggestionEngine {
     private const val TAG = "UniversalSearchSuggest"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(3500L, TimeUnit.MILLISECONDS)
         .readTimeout(3500L, TimeUnit.MILLISECONDS)
         .followRedirects(true)

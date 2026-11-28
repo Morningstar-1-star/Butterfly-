@@ -20,13 +20,14 @@ object PornhubProvider {
     private const val TAG = "PornhubProvider"
     const val PROVIDER_ID = "pornhub"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val httpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     private const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private const val BYPASS_IP = "208.80.154.224"

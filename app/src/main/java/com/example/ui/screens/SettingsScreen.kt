@@ -133,6 +133,12 @@ fun SettingsScreen(
     val speedChangeNotifications by playbackPrefs.speedChangeNotifications.collectAsState()
     val ambientModeEnabled by playbackPrefs.ambientModeEnabled.collectAsState()
     val loopVideoEnabled by playbackPrefs.loopVideoEnabled.collectAsState()
+    val autoplayMode by playbackPrefs.autoplayMode.collectAsState()
+    val skipSilenceEnabled by playbackPrefs.skipSilenceEnabled.collectAsState()
+    val audioDelayMs by playbackPrefs.audioDelayMs.collectAsState()
+    val sanitizeShareLinks by playbackPrefs.sanitizeShareLinks.collectAsState()
+    val deArrowEnabled by playbackPrefs.deArrowEnabled.collectAsState()
+    val preferredRefreshRateHz by playbackPrefs.preferredRefreshRateHz.collectAsState()
 
     val appDisplayLanguage by viewModel.appDisplayLanguage.collectAsState()
     val autoTranslateMetadata by viewModel.autoTranslateMetadata.collectAsState()
@@ -875,6 +881,26 @@ fun SettingsScreen(
                                             checked = forceOriginalAudioLanguage,
                                             onCheckedChange = { coroutineScope.launch { playbackPrefs.setForceOriginalAudioLanguage(it) } }
                                         )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        YouTubeSwitchRow(
+                                            title = "Skip Silence",
+                                            subtitle = "Fast-forward over silent pauses in lectures, podcasts, and talking-head videos",
+                                            checked = skipSilenceEnabled,
+                                            onCheckedChange = { coroutineScope.launch { playbackPrefs.setSkipSilenceEnabled(it) } }
+                                        )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        SettingsMiniPopupRow(
+                                            title = "Bluetooth Audio Sync Delay",
+                                            subtitle = if (audioDelayMs == 0) "0 ms (Synced)" else "+$audioDelayMs ms delay",
+                                            options = listOf(0, 50, 100, 150, 200, 300),
+                                            selectedOption = audioDelayMs,
+                                            onOptionSelected = { ms -> coroutineScope.launch { playbackPrefs.setAudioDelayMs(ms) } },
+                                            optionLabel = { ms -> if (ms == 0) "0 ms (Off)" else "+$ms ms" }
+                                        )
                                     }
                                 }
                             }
@@ -1014,6 +1040,61 @@ fun SettingsScreen(
                                             subtitle = "Automatically repeat video when playback reaches end",
                                             checked = loopVideoEnabled,
                                             onCheckedChange = { coroutineScope.launch { playbackPrefs.setLoopVideoEnabled(it) } }
+                                        )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        SettingsMiniPopupRow(
+                                            title = "Smart Autoplay Rule",
+                                            subtitle = when (autoplayMode) {
+                                                "ALL" -> "All Related Videos"
+                                                "OFF" -> "Off (Stop after video)"
+                                                else -> "Smart Queue & Series Episodes"
+                                            },
+                                            options = listOf("SMART_QUEUE", "ALL", "OFF"),
+                                            selectedOption = autoplayMode,
+                                            onOptionSelected = { mode -> coroutineScope.launch { playbackPrefs.setAutoplayMode(mode) } },
+                                            optionLabel = { mode ->
+                                                when (mode) {
+                                                    "ALL" -> "All Related Videos"
+                                                    "OFF" -> "Off (Stop after video)"
+                                                    else -> "Smart Queue & Series Episodes"
+                                                }
+                                            }
+                                        )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        YouTubeSwitchRow(
+                                            title = "Sanitize Share Links",
+                                            subtitle = "Automatically strips tracking parameters (?si=, utm_*, fbclid) before sharing URLs",
+                                            checked = sanitizeShareLinks,
+                                            onCheckedChange = { coroutineScope.launch { playbackPrefs.setSanitizeShareLinks(it) } }
+                                        )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        YouTubeSwitchRow(
+                                            title = "DeArrow Clean Titles",
+                                            subtitle = "Replace sensationalized clickbait YouTube titles with community-curated titles",
+                                            checked = deArrowEnabled,
+                                            onCheckedChange = { coroutineScope.launch { playbackPrefs.setDeArrowEnabled(it) } }
+                                        )
+
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                        SettingsMiniPopupRow(
+                                            title = "Display Refresh Rate",
+                                            subtitle = if (preferredRefreshRateHz == 0) "Auto (Highest supported)" else "$preferredRefreshRateHz Hz",
+                                            options = listOf(0, 120, 90, 60),
+                                            selectedOption = preferredRefreshRateHz,
+                                            onOptionSelected = { hz ->
+                                                coroutineScope.launch { playbackPrefs.setPreferredRefreshRateHz(hz) }
+                                                (context as? android.app.Activity)?.let { act ->
+                                                    com.example.MainActivity.applyRefreshRate(act, hz)
+                                                }
+                                            },
+                                            optionLabel = { hz -> if (hz == 0) "Auto (Highest supported)" else "$hz Hz" }
                                         )
                                     }
                                 }

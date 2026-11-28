@@ -47,7 +47,7 @@ class SubDlPlugin(
 
     // Lazy initialization of HTTP client to preserve startup time and memory
     private val okHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()

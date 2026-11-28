@@ -43,7 +43,7 @@ class JavinizerGoClient(
         val isLocal = baseUrl.contains("localhost") || baseUrl.contains("127.0.0.1") || baseUrl.isBlank()
         val connectTimeoutMs = if (isLocal) 1200L else 2500L
         val readTimeoutMs = if (isLocal) 2000L else timeoutSec.coerceIn(2, 20).toLong() * 1000L
-        return OkHttpClient.Builder()
+        return com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)

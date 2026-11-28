@@ -33,25 +33,26 @@ object StripchatProvider {
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(Dns.SYSTEM)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .retryOnConnectionFailure(true)
-        .addInterceptor { chain ->
-            val req = chain.request().newBuilder()
-                .header("User-Agent", DEFAULT_USER_AGENT)
-                .header("Referer", "$BASE_URL/")
-                .header("Origin", BASE_URL)
-                .header("Accept", "application/json, text/plain, */*")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .build()
-            chain.proceed(req)
-        }
-        .build()
+    private val httpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", DEFAULT_USER_AGENT)
+                    .header("Referer", "$BASE_URL/")
+                    .header("Origin", BASE_URL)
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+    }
 
     private val feedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<VideoItem>>>()
     private const val CACHE_TTL = 30_000L // 30 seconds for live feeds

@@ -63,6 +63,11 @@ class MainApplication : Application() {
                 Log.w("MainApplication", "PlaybackResumeManager warmup note: ${e.message}")
             }
             try {
+                // Pre-warm ExoPlayer media disk cache & yt-dlp off main thread so first tap plays faster
+                com.example.ui.player.cache.MediaCacheManager.getCache(this@MainApplication)
+                YtDlpResolver.prewarm(this@MainApplication)
+            } catch (_: Exception) {}
+            try {
                 // Pre-warm DNS queries in background thread for instant thumbnail & media streaming
                 java.net.InetAddress.getAllByName("i.ytimg.com")
                 java.net.InetAddress.getAllByName("yt3.ggpht.com")
@@ -73,16 +78,23 @@ class MainApplication : Application() {
         // Configure YouTube Proof-of-Origin Token Provider for NewPipe extractor
         com.example.extractor.YouTubeExtractorHelper.setPoTokenProvider(object : com.example.extractor.YouTubeExtractorHelper.CustomPoTokenProvider {
             private val httpClient = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 .build()
+
+            @Volatile
+            private var lastFailureAtMs = 0L
 
             override fun getPoToken(visitorData: String?): String? {
                 // 1. Check user-configured static custom token first
                 val customToken = com.example.util.AppConfig.getCustomPoToken()
                 if (customToken.isNotBlank()) return customToken
 
-                // 2. Fetch from PO token generation server if configured
+                // 2. Skip retrying unreachable local PO token server for 60s to avoid per-video stalls
+                val now = System.currentTimeMillis()
+                if (now - lastFailureAtMs < 60_000L) return null
+
+                // 3. Fetch from PO token generation server if configured
                 val serverUrl = com.example.util.AppConfig.getPoTokenServerUrl().ifBlank { BuildConfig.PO_TOKEN_SERVER_URL }
                 if (serverUrl.isBlank() || serverUrl.contains(".local")) return null
 
@@ -96,9 +108,13 @@ class MainApplication : Application() {
                             val json = org.json.JSONObject(bodyStr)
                             json.optString("po_token", null)?.ifBlank { null }
                                 ?: json.optString("potoken", null)?.ifBlank { null }
-                        } else null
+                        } else {
+                            lastFailureAtMs = System.currentTimeMillis()
+                            null
+                        }
                     }
                 } catch (e: Exception) {
+                    lastFailureAtMs = System.currentTimeMillis()
                     Log.w("MainApplication", "PO token server request note: ${e.message}")
                     null
                 }
@@ -106,15 +122,18 @@ class MainApplication : Application() {
         })
 
         // Configure mobile-optimized Coil ImageLoader with high concurrency & aggressive RAM/disk cache
-        val imageOkHttpClient = okhttp3.OkHttpClient.Builder()
-            .dns(com.example.util.SecureDnsManager.appDns)
-            .dispatcher(okhttp3.Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 16
-            })
-            .connectionPool(okhttp3.ConnectionPool(24, 3, java.util.concurrent.TimeUnit.MINUTES))
-            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        val imageOkHttpClient = com.example.util.NetworkManager.run {
+            okhttp3.OkHttpClient.Builder()
+                .dns(com.example.util.SecureDnsManager.appDns)
+                .dispatcher(okhttp3.Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 16
+                })
+                .connectionPool(okhttp3.ConnectionPool(24, 3, java.util.concurrent.TimeUnit.MINUTES))
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .applySelectiveEpornerBypass()
+        }
             .addInterceptor { chain ->
                 val originalRequest = chain.request()
                 val urlStr = originalRequest.url.toString().lowercase()
@@ -154,6 +173,9 @@ class MainApplication : Application() {
                     }
                     urlStr.contains("eporner.com") || urlStr.contains("static-cluster") || urlStr.contains("static-sg-cdn") || urlStr.contains("static-ca-cdn") -> {
                         requestBuilder.header("Referer", "https://www.eporner.com/")
+                    }
+                    urlStr.contains("rutube.ru") || urlStr.contains("rtbcdn.ru") -> {
+                        requestBuilder.header("Referer", "https://rutube.ru/")
                     }
                     urlStr.contains("txxx") || urlStr.contains("ahcdn") || urlStr.contains("tubecdn") -> {
                         requestBuilder.header("Referer", "https://txxx.com/")

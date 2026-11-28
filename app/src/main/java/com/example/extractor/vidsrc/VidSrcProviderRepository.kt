@@ -46,7 +46,7 @@ class VidSrcProviderRepository(private val context: Context) {
     val healthMap: StateFlow<Map<String, String>> = _healthMap.asStateFlow()
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)

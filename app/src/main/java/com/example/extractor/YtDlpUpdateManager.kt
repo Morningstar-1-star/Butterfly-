@@ -29,7 +29,7 @@ object YtDlpUpdateManager {
         data class Error(val errorMessage: String) : UpdateState()
     }
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()

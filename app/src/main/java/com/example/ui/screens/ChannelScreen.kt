@@ -152,7 +152,8 @@ fun ChannelScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Share, null) },
                                 onClick = {
                                     showOptionsMenu = false
-                                    val chUrl = if (currentDetails.handle.startsWith("http")) currentDetails.handle else "https://www.youtube.com/${currentDetails.handle}"
+                                    val rawUrl = if (currentDetails.handle.startsWith("http")) currentDetails.handle else "https://www.youtube.com/${currentDetails.handle}"
+                                    val chUrl = com.example.util.VideoShareHelper.sanitizeUrl(rawUrl)
                                     val shareIntent = android.content.Intent().apply {
                                         action = android.content.Intent.ACTION_SEND
                                         putExtra(android.content.Intent.EXTRA_TEXT, "Check out ${currentDetails.name}: $chUrl")
@@ -658,7 +659,8 @@ fun ChannelScreen(
                         ChannelAboutSection(
                             details = currentDetails,
                             onShareClick = {
-                                val chUrl = if (currentDetails.handle.startsWith("http")) currentDetails.handle else "https://www.youtube.com/${currentDetails.handle}"
+                                val rawUrl = if (currentDetails.handle.startsWith("http")) currentDetails.handle else "https://www.youtube.com/${currentDetails.handle}"
+                                val chUrl = com.example.util.VideoShareHelper.sanitizeUrl(rawUrl)
                                 val shareIntent = android.content.Intent().apply {
                                     action = android.content.Intent.ACTION_SEND
                                     putExtra(android.content.Intent.EXTRA_TEXT, "Check out ${currentDetails.name}: $chUrl")

@@ -20,6 +20,9 @@ class AudioEnhancementProcessor : BaseAudioProcessor() {
     // Reusable buffers to avoid allocations in queueInput
     private var floatBuffer = FloatArray(4096)
     private var downmixFloatBuffer = FloatArray(4096)
+    private var delayRingBuffer = FloatArray(0)
+    private var delayWritePos = 0
+    private var delayCapacitySamples = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
@@ -49,8 +52,9 @@ class AudioEnhancementProcessor : BaseAudioProcessor() {
         val inFormat = inputAudioFormat
         val outFormat = outputAudioFormat
 
-        // Bypass processing if engine is completely disabled
-        if (!config.isEnabled) {
+        // Bypass processing if engine is disabled and no Bluetooth audio delay is set
+        val targetDelayMs = AudioEnhancementEngine.audioDelayMs
+        if (!config.isEnabled && targetDelayMs <= 0) {
             val outBuffer = replaceOutputBuffer(remaining)
             outBuffer.put(inputBuffer)
             outBuffer.flip()
@@ -137,35 +141,39 @@ class AudioEnhancementProcessor : BaseAudioProcessor() {
         }
 
         // 3. Loudness Normalization & Voice Leveling
-        val levelerGainDb = loudnessNormalizer.processInPlace(
-            samples = currentSamples,
-            sampleCount = currentSampleCount,
-            channelCount = currentChannels,
-            sampleRate = inSampleRate,
-            targetLufs = config.targetLufs,
-            enabled = config.loudnessNormalizationEnabled,
-            voiceStabilizerEnabled = config.voiceStabilizerEnabled,
-            maxBoostDb = config.whisperBoostLimitDb,
-            maxClampDb = config.explosionClampLimitDb
-        )
+        val levelerGainDb = if (config.isEnabled) {
+            loudnessNormalizer.processInPlace(
+                samples = currentSamples,
+                sampleCount = currentSampleCount,
+                channelCount = currentChannels,
+                sampleRate = inSampleRate,
+                targetLufs = config.targetLufs,
+                enabled = config.loudnessNormalizationEnabled,
+                voiceStabilizerEnabled = config.voiceStabilizerEnabled,
+                maxBoostDb = config.whisperBoostLimitDb,
+                maxClampDb = config.explosionClampLimitDb
+            )
+        } else 0f
 
-        // 4. Dynamic Range Compression (DRC)
-        dynamicCompressor.processInPlace(
-            samples = currentSamples,
-            sampleCount = currentSampleCount,
-            channelCount = currentChannels,
-            sampleRate = inSampleRate,
-            mode = config.drcMode,
-            customThresholdDb = config.drcThresholdDb,
-            customRatio = config.drcRatio,
-            attackMs = config.drcAttackMs,
-            releaseMs = config.drcReleaseMs,
-            kneeDb = config.drcKneeDb,
-            makeupGainDb = config.drcMakeupGainDb
-        )
+        // 4. Dynamic Range Compression (DRC) - bypassed when "Disable DRC Audio" is active
+        if (config.isEnabled && !AudioEnhancementEngine.bypassDrc) {
+            dynamicCompressor.processInPlace(
+                samples = currentSamples,
+                sampleCount = currentSampleCount,
+                channelCount = currentChannels,
+                sampleRate = inSampleRate,
+                mode = config.drcMode,
+                customThresholdDb = config.drcThresholdDb,
+                customRatio = config.drcRatio,
+                attackMs = config.drcAttackMs,
+                releaseMs = config.drcReleaseMs,
+                kneeDb = config.drcKneeDb,
+                makeupGainDb = config.drcMakeupGainDb
+            )
+        }
 
         // 5. Dialogue Boost & Speech Clarity
-        if (inChannels < 6) {
+        if (config.isEnabled && inChannels < 6) {
             dialogueEnhancer.processInPlace(
                 samples = currentSamples,
                 sampleCount = currentSampleCount,
@@ -177,26 +185,50 @@ class AudioEnhancementProcessor : BaseAudioProcessor() {
         }
 
         // 6. Tone, Bass Boost & 10-Band Graphic Equalizer + 3D Virtualizer
-        audioEqualizer.processInPlace(
-            samples = currentSamples,
-            sampleCount = currentSampleCount,
-            channelCount = currentChannels,
-            sampleRate = inSampleRate,
-            bassGainDb = config.bassGainDb + config.bassBoostDb,
-            trebleGainDb = config.trebleGainDb + config.trebleBoostDb,
-            eq10BandsDb = config.eq10BandsDb,
-            virtualizerPercent = config.virtualizerPercent
-        )
+        if (config.isEnabled) {
+            audioEqualizer.processInPlace(
+                samples = currentSamples,
+                sampleCount = currentSampleCount,
+                channelCount = currentChannels,
+                sampleRate = inSampleRate,
+                bassGainDb = config.bassGainDb + config.bassBoostDb,
+                trebleGainDb = config.trebleGainDb + config.trebleBoostDb,
+                eq10BandsDb = config.eq10BandsDb,
+                virtualizerPercent = config.virtualizerPercent
+            )
+        }
 
         // 7. Peak Limiter
-        peakLimiter.processInPlace(
-            samples = currentSamples,
-            sampleCount = currentSampleCount,
-            channelCount = currentChannels,
-            sampleRate = inSampleRate,
-            ceilingDb = config.limiterCeilingDb,
-            enabled = config.limiterEnabled
-        )
+        if (config.isEnabled) {
+            peakLimiter.processInPlace(
+                samples = currentSamples,
+                sampleCount = currentSampleCount,
+                channelCount = currentChannels,
+                sampleRate = inSampleRate,
+                ceilingDb = config.limiterCeilingDb,
+                enabled = config.limiterEnabled
+            )
+        }
+
+        // 7.5 Optional Bluetooth Audio Sync Delay Ring Buffer
+        if (targetDelayMs > 0) {
+            val reqSamples = (((targetDelayMs.coerceIn(0, 500) * inSampleRate) / 1000) * currentChannels)
+                .coerceAtLeast(currentChannels)
+            if (delayRingBuffer.size != reqSamples) {
+                delayRingBuffer = FloatArray(reqSamples)
+                delayCapacitySamples = reqSamples
+                delayWritePos = 0
+            }
+            if (delayCapacitySamples > 0) {
+                for (i in 0 until currentSampleCount) {
+                    val delayed = delayRingBuffer[delayWritePos]
+                    delayRingBuffer[delayWritePos] = currentSamples[i]
+                    currentSamples[i] = delayed
+                    delayWritePos++
+                    if (delayWritePos >= delayCapacitySamples) delayWritePos = 0
+                }
+            }
+        }
 
         // Calculate output peak meter dB
         var maxOutMag = 1e-6f
@@ -243,5 +275,7 @@ class AudioEnhancementProcessor : BaseAudioProcessor() {
         dialogueEnhancer.reset()
         audioEqualizer.reset()
         peakLimiter.reset()
+        delayWritePos = 0
+        if (delayRingBuffer.isNotEmpty()) delayRingBuffer.fill(0f)
     }
 }

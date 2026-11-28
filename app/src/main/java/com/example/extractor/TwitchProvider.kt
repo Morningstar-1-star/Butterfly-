@@ -28,8 +28,7 @@ object TwitchProvider {
     private const val GQL_ENDPOINT = "https://gql.twitch.tv/gql"
     private const val CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

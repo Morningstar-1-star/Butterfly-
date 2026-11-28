@@ -1,6 +1,7 @@
 package com.example.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,8 +12,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -27,19 +28,30 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.widget.ImageView
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.model.StoryboardSpec
 import com.example.model.VideoHeatmap
+import com.example.util.SeekbarPreferences
+import com.example.util.StoryboardPreviewHelper
+import com.example.util.StoryboardPreviewImage
+import java.io.File
 import kotlin.math.roundToInt
 
 fun formatVideoTimestamp(millis: Long): String {
@@ -90,13 +102,55 @@ fun YouTubePreciseSeekBar(
     isLargeSeekbar: Boolean = false,
     enableTapToSeek: Boolean = true,
     hapticsEnabled: Boolean = true,
-    isLandscape: Boolean = false
+    isLandscape: Boolean = false,
+    storyboard: StoryboardSpec? = null,
+    mediaUrl: String? = null,
+    mediaHeaders: Map<String, String> = emptyMap(),
+    loopStartMs: Long? = null,
+    loopEndMs: Long? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val slideUpThresholdPx = remember(density) { with(density) { 42.dp.toPx() } }
+    val bubbleLiftPx = remember(density) { with(density) { 30.dp.roundToPx() } }
+
+    val seekbarPrefs = remember(context) { SeekbarPreferences.getInstance(context) }
+    val enableCustomThumb by seekbarPrefs.enableCustomThumbImage.collectAsState()
+    val customThumbPath by seekbarPrefs.customThumbImagePath.collectAsState()
+    val customThumbScaleType by seekbarPrefs.customThumbScaleType.collectAsState()
+    val customThumbSizeDp by seekbarPrefs.customThumbSizeDp.collectAsState()
+    val customThumbVersion by seekbarPrefs.customThumbVersion.collectAsState()
+
+    var customThumbDrawable by remember { mutableStateOf<Drawable?>(null) }
+    LaunchedEffect(enableCustomThumb, customThumbPath, customThumbVersion) {
+        if (!enableCustomThumb || customThumbPath.isBlank()) {
+            customThumbDrawable = null
+        } else {
+            customThumbDrawable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val file = File(customThumbPath)
+                    if (file.exists() && file.length() > 0L) {
+                        val source = ImageDecoder.createSource(file)
+                        ImageDecoder.decodeDrawable(source)
+                    } else null
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+    }
+
     var isDragging by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var bubbleWidthPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(storyboard, isControlsVisible, isDragging) {
+        if (storyboard != null && (isControlsVisible || isDragging)) {
+            StoryboardPreviewHelper.prefetchStoryboardSheets(context, storyboard)
+        }
+    }
 
     val hasValidDuration = durationMs > 0L
     val safeDuration = if (hasValidDuration) durationMs else 1L
@@ -150,17 +204,11 @@ fun YouTubePreciseSeekBar(
         label = "thumbAlpha"
     )
 
-    // Floating preview frame image corresponding to current scrub position
-    val activePreviewUrl = remember(scrubPositionMs, previewFrames, fallbackThumbnailUrl) {
-        if (previewFrames.size > 1) {
-            val idx = ((scrubPositionMs.toDouble() / safeDuration) * (previewFrames.size - 1))
-                .roundToInt()
-                .coerceIn(0, previewFrames.size - 1)
-            previewFrames[idx]
-        } else {
-            fallbackThumbnailUrl ?: previewFrames.firstOrNull()
-        }
-    }
+    // Prefetched storyboard sprite sheets handle crisp frame previews cleanly without crossfade lag
+    val hasScenePreview = storyboard != null ||
+        previewFrames.size > 1 ||
+        !fallbackThumbnailUrl.isNullOrBlank() ||
+        !mediaUrl.isNullOrBlank()
 
     // Fixed height touch wrapper anchored to bottom
     Box(
@@ -171,11 +219,17 @@ fun YouTubePreciseSeekBar(
             .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) },
         contentAlignment = Alignment.BottomCenter
     ) {
-        // Floating YouTube Scrubbing Window with Thumbnail & Time (Floats smoothly above thumb)
+        // Floating YouTube Scrubbing Window with Live Scene Frame & Time (Floats smoothly above thumb)
         AnimatedVisibility(
             visible = isDragging,
-            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f, animationSpec = tween(120)),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f, animationSpec = tween(120)),
+            enter = fadeIn(tween(110)) + scaleIn(
+                initialScale = 0.88f,
+                animationSpec = tween(140, easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1.0f))
+            ),
+            exit = fadeOut(tween(110)) + scaleOut(
+                targetScale = 0.88f,
+                animationSpec = tween(110)
+            ),
             modifier = Modifier.align(Alignment.BottomStart)
         ) {
             val thumbXPx = progressFraction * trackWidthPx
@@ -184,12 +238,12 @@ fun YouTubePreciseSeekBar(
 
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(bubbleLeft.roundToInt(), -80) }
+                    .offset { IntOffset(bubbleLeft.roundToInt(), -bubbleLiftPx) }
                     .onSizeChanged { bubbleWidthPx = it.width }
-                    .shadow(12.dp, RoundedCornerShape(10.dp))
-                    .background(Color(0xFA151515), RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                    .padding(4.dp)
+                    .shadow(14.dp, RoundedCornerShape(12.dp))
+                    .background(Color(0xFA141414), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(5.dp)
             ) {
                 val currentChapter = remember(scrubPositionMs, chapters) {
                     chapters.lastOrNull { scrubPositionMs >= it.startTimeMs }
@@ -201,26 +255,28 @@ fun YouTubePreciseSeekBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(IntrinsicSize.Min)
                 ) {
-                    // Preview Thumbnail Image (if available)
-                    if (!activePreviewUrl.isNullOrBlank()) {
+                    if (hasScenePreview) {
+                        val cardWidth = if (isLandscape) 168.dp else 148.dp
+                        val cardHeight = if (isLandscape) 94.dp else 83.dp
                         Box(
                             modifier = Modifier
-                                .width(110.dp)
-                                .height(62.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .width(cardWidth)
+                                .height(cardHeight)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(Color.Black)
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(activePreviewUrl)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Scrub Preview",
-                                contentScale = ContentScale.Crop,
+                            StoryboardPreviewImage(
+                                positionMs = scrubPositionMs,
+                                durationMs = safeDuration,
+                                storyboard = storyboard,
+                                fallbackFrames = previewFrames,
+                                fallbackThumbnailUrl = fallbackThumbnailUrl,
+                                mediaUrl = mediaUrl,
+                                mediaHeaders = mediaHeaders,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
 
                     if (isNearPeak) {
@@ -254,59 +310,101 @@ fun YouTubePreciseSeekBar(
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace
                     )
+
+                    if (onSlideUpForFineScrubbing != null) {
+                        Text(
+                            text = "Slide up for fine scrub",
+                            color = Color.White.copy(alpha = 0.62f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
 
-        // The Seekbar Canvas Track & Thumb with Touch & Drag Gestures
+        // The Seekbar Canvas Track & Thumb with Unified Tap, Drag & Slide-Up Gestures
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .pointerInput(hasValidDuration, safeDuration, enableTapToSeek, hapticsEnabled) {
+                .pointerInput(hasValidDuration, safeDuration, enableTapToSeek, hapticsEnabled, onSlideUpForFineScrubbing) {
                     if (!hasValidDuration) return@pointerInput
-                    detectTapGestures(
-                        onPress = { offset ->
-                            if (enableTapToSeek) {
-                                isDragging = true
-                                onSeekStarted()
-                                val frac = (offset.x / size.width).coerceIn(0f, 1f)
-                                scrubPositionMs = (frac * safeDuration).toLong()
-                                onSeekScrubbing(scrubPositionMs)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        val startY = down.position.y
+                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        var startedDrag = false
+                        var triggeredFineScrub = false
 
-                                val released = tryAwaitRelease()
-                                if (released) {
-                                    onSeekFinished(scrubPositionMs)
-                                }
-                                isDragging = false
+                        fun updateScrub(x: Float) {
+                            val frac = (x / widthPx).coerceIn(0f, 1f)
+                            val newPos = (frac * safeDuration).toLong()
+                            val prevChapter = if (chapters.isNotEmpty()) chapters.lastOrNull { scrubPositionMs >= it.startTimeMs } else null
+                            val nextChapter = if (chapters.isNotEmpty()) chapters.lastOrNull { newPos >= it.startTimeMs } else null
+                            if (hapticsEnabled && startedDrag && prevChapter != nextChapter && nextChapter != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (newPos != scrubPositionMs) {
+                                scrubPositionMs = newPos
+                                onSeekScrubbing(newPos)
                             }
                         }
-                    )
-                }
-                .pointerInput(hasValidDuration, safeDuration, hapticsEnabled) {
-                    if (!hasValidDuration) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { offset ->
+
+                        if (enableTapToSeek) {
                             isDragging = true
                             onSeekStarted()
-                            val frac = (offset.x / size.width).coerceIn(0f, 1f)
-                            scrubPositionMs = (frac * safeDuration).toLong()
-                            onSeekScrubbing(scrubPositionMs)
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            val frac = (change.position.x / size.width).coerceIn(0f, 1f)
-                            scrubPositionMs = (frac * safeDuration).toLong()
-                            onSeekScrubbing(scrubPositionMs)
-                        },
-                        onDragEnd = {
+                            updateScrub(down.position.x)
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            startedDrag = true
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                break
+                            }
+                            val dx = kotlin.math.abs(change.position.x - down.position.x)
+                            val dyUp = startY - change.position.y
+
+                            if (dyUp > slideUpThresholdPx && onSlideUpForFineScrubbing != null) {
+                                change.consume()
+                                isDragging = false
+                                triggeredFineScrub = true
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onSeekFinished(scrubPositionMs)
+                                onSlideUpForFineScrubbing.invoke()
+                                break
+                            }
+
+                            if (!startedDrag && dx > viewConfiguration.touchSlop) {
+                                isDragging = true
+                                onSeekStarted()
+                                startedDrag = true
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+
+                            if (startedDrag && change.positionChanged()) {
+                                change.consume()
+                                updateScrub(change.position.x)
+                            }
+                        }
+
+                        if (!triggeredFineScrub && startedDrag) {
                             isDragging = false
                             onSeekFinished(scrubPositionMs)
-                        },
-                        onDragCancel = {
+                        } else {
                             isDragging = false
                         }
-                    )
+                    }
                 },
             contentAlignment = Alignment.BottomCenter
         ) {
@@ -475,8 +573,37 @@ fun YouTubePreciseSeekBar(
                     }
                 }
 
-                // 4. Scrubber Thumb Circle - smooth alpha and radius transition
-                if (thumbRadiusPx > 0.5f && animatedThumbAlpha > 0.05f) {
+                // 3.75 A-B Loop Range Highlight & Pins
+                if (hasValidDuration && (loopStartMs != null || loopEndMs != null)) {
+                    val loopPinColor = Color(0xFF00E5FF)
+                    val startFrac = loopStartMs?.let { (it.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) }
+                    val endFrac = loopEndMs?.let { (it.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) }
+                    if (startFrac != null && endFrac != null && endFrac > startFrac) {
+                        val ax = startFrac * canvasWidth
+                        val bx = endFrac * canvasWidth
+                        drawRoundRect(
+                            color = loopPinColor.copy(alpha = 0.72f),
+                            topLeft = Offset(ax, centerY - (barHeightPx / 2f)),
+                            size = Size((bx - ax).coerceAtLeast(3.dp.toPx()), barHeightPx),
+                            cornerRadius = cornerRadius
+                        )
+                    }
+                    val pinW = 2.5.dp.toPx()
+                    val pinH = barHeightPx + 8.dp.toPx()
+                    listOfNotNull(startFrac, endFrac).forEach { frac ->
+                        val px = (frac * canvasWidth).coerceIn(pinW, canvasWidth - pinW)
+                        drawRoundRect(
+                            color = loopPinColor,
+                            topLeft = Offset(px - pinW / 2f, centerY - pinH / 2f),
+                            size = Size(pinW, pinH),
+                            cornerRadius = CornerRadius(pinW / 2f, pinW / 2f)
+                        )
+                    }
+                }
+
+                // 4. Scrubber Thumb Circle - smooth alpha and radius transition (hidden when custom GIF/image thumb active)
+                val hasActiveCustomThumb = enableCustomThumb && customThumbDrawable != null
+                if (!hasActiveCustomThumb && thumbRadiusPx > 0.5f && animatedThumbAlpha > 0.05f) {
                     val thumbX = activeWidth.coerceIn(thumbRadiusPx, canvasWidth - thumbRadiusPx)
 
                     // Outer accent glow when dragging or active
@@ -500,6 +627,61 @@ fun YouTubePreciseSeekBar(
                         color = Color.White.copy(alpha = animatedThumbAlpha),
                         radius = if (isDragging) 2.4.dp.toPx() else 1.4.dp.toPx(),
                         center = Offset(thumbX, centerY)
+                    )
+                }
+            }
+
+            // 5. Custom Animated GIF / Image Thumb Overlay (ImageDecoder + RenderThread AnimatedImageDrawable)
+            val activeDrawable = customThumbDrawable
+            if (enableCustomThumb && activeDrawable != null && animatedThumbAlpha > 0.05f && hasValidDuration) {
+                val effSizeDp = if (isDragging) (customThumbSizeDp + 6) else customThumbSizeDp
+                val isGifPlaying = isControlsVisible || isDragging
+                DisposableEffect(activeDrawable, isGifPlaying) {
+                    if (activeDrawable is AnimatedImageDrawable) {
+                        if (isGifPlaying) activeDrawable.start() else activeDrawable.stop()
+                    }
+                    onDispose {
+                        if (activeDrawable is AnimatedImageDrawable) {
+                            activeDrawable.stop()
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .align(Alignment.BottomStart),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            ImageView(ctx).apply {
+                                scaleType = if (customThumbScaleType == "ORIGINAL") {
+                                    ImageView.ScaleType.CENTER_INSIDE
+                                } else {
+                                    ImageView.ScaleType.FIT_CENTER
+                                }
+                                setImageDrawable(activeDrawable)
+                            }
+                        },
+                        update = { iv ->
+                            val targetScale = if (customThumbScaleType == "ORIGINAL") {
+                                ImageView.ScaleType.CENTER_INSIDE
+                            } else {
+                                ImageView.ScaleType.FIT_CENTER
+                            }
+                            if (iv.scaleType != targetScale) iv.scaleType = targetScale
+                            if (iv.drawable !== activeDrawable) iv.setImageDrawable(activeDrawable)
+                            iv.alpha = animatedThumbAlpha
+                        },
+                        modifier = Modifier
+                            .size(effSizeDp.dp)
+                            .offset {
+                                val sizePx = with(density) { effSizeDp.dp.roundToPx() }
+                                val activeX = (trackWidthPx * progressFraction).roundToInt()
+                                    .coerceIn(sizePx / 2, (trackWidthPx.roundToInt() - sizePx / 2).coerceAtLeast(sizePx / 2))
+                                IntOffset(x = activeX - sizePx / 2, y = 0)
+                            }
                     )
                 }
             }

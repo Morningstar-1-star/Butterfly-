@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * (Adapted from schmoaaaaah/yt-dlp-coomer)
  */
 class CoomerExtractor(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
@@ -82,7 +82,7 @@ class CoomerExtractor(
  * (Adapted from Earthworm-Banana/yt-dlp-PMVHaven_com-plugin)
  */
 class PMVHavenExtractor(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

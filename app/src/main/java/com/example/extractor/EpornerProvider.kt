@@ -26,24 +26,25 @@ object EpornerProvider {
         "DDF Network", "MetArt", "Private", "21Sextury", "Elegant Angel", "PervCity"
     )
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            val builder = request.newBuilder()
-            if (request.header("User-Agent") == null) {
-                builder.header("User-Agent", DEFAULT_USER_AGENT)
+    private val httpClient: OkHttpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val builder = request.newBuilder()
+                if (request.header("User-Agent") == null) {
+                    builder.header("User-Agent", DEFAULT_USER_AGENT)
+                }
+                if (request.header("Referer") == null) {
+                    builder.header("Referer", "https://www.eporner.com/")
+                }
+                chain.proceed(builder.build())
             }
-            if (request.header("Referer") == null) {
-                builder.header("Referer", "https://www.eporner.com/")
-            }
-            chain.proceed(builder.build())
-        }
-        .build()
+            .build()
+    }
 
     fun extractVideoId(raw: String): String {
         val trimmed = raw.trim().removeSuffix("/")
@@ -272,7 +273,7 @@ object EpornerProvider {
                 val calcHash = calculateEpornerHash(rawHash)
                 Log.i(TAG, "Calculated Eporner hash for $videoId: $calcHash (raw: $rawHash)")
 
-                val xhrUrl = "https://www.eporner.com/xhr/video/$videoId?hash=$calcHash"
+                val xhrUrl = "https://www.eporner.com/xhr/video/$videoId?hash=$calcHash&domain=www.eporner.com&fallback=false&embed=true&supportedFormats=dash,mp4"
                 val xhrReq = Request.Builder()
                     .url(xhrUrl)
                     .header("User-Agent", DEFAULT_USER_AGENT)
@@ -336,12 +337,17 @@ object EpornerProvider {
                             val encName = try { java.net.URLEncoder.encode(uploader.take(30), "UTF-8") } catch (_: Exception) { uploader.take(30) }
                             val avatarUrl = brand.logoUrls.firstOrNull()
                                 ?: "https://ui-avatars.com/api/?name=$encName&background=00897B&color=fff&size=256&bold=true"
-
-                            val related = try {
-                                search(uploader, limit = 12).filter { !it.id.contains(videoId) }
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
+                            val previewFrames = if (posterUrl.isNotBlank()) {
+                                com.example.util.PreviewFrameResolver.resolvePreviewFrames(
+                                    VideoItem(
+                                        id = videoId,
+                                        title = title,
+                                        uploaderName = uploader,
+                                        thumbnailUrl = posterUrl,
+                                        providerId = PROVIDER_ID
+                                    )
+                                )
+                            } else emptyList()
 
                             return@withContext StreamData(
                                 videoId = videoId,
@@ -353,7 +359,8 @@ object EpornerProvider {
                                 description = "Studio: $uploader\nQuality: 4K Ultra HD / 1080p Full HD\nOfficial Eporner Verified Release",
                                 availableStreamOptions = sortedOptions,
                                 selectedStreamOption = bestOption,
-                                relatedVideos = related,
+                                relatedVideos = emptyList(),
+                                previewThumbnails = previewFrames,
                                 providerId = PROVIDER_ID,
                                 providerType = ProviderType.DIRECT,
                                 thumbnailUrl = if (posterUrl.isNotBlank()) posterUrl else "https://static-sg-cdn.eporner.com/thumbs/static4/1/17/178/17873827/14_360.jpg",
@@ -364,8 +371,11 @@ object EpornerProvider {
                 }
             }
 
+            // Extra HTML5 <source src="...mp4"> fallback before dropping to yt-dlp
+            val html5Src = Regex("""<source[^>]+src\s*=\s*['"](https?://[^'"]+\.mp4[^'"]*)['"]""", RegexOption.IGNORE_CASE)
+                .find(pageHtml)?.groupValues?.get(1)
             val gvideoMatch = Regex("""["']contentUrl["']\s*:\s*["']([^"']+\.mp4[^"']*)["']""", RegexOption.IGNORE_CASE).find(pageHtml)
-            val gvideoUrl = gvideoMatch?.groupValues?.get(1)
+            val gvideoUrl = html5Src ?: gvideoMatch?.groupValues?.get(1)
             if (!gvideoUrl.isNullOrBlank()) {
                 val directOption = PlayableStreamOption(
                     qualityLabel = "720p HD (Direct)",

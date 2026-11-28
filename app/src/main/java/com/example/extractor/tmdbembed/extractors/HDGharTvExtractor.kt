@@ -18,7 +18,7 @@ object HDGharTvExtractor {
     private const val BASE_URL = "https://hdghartv.cc/api"
     private const val REFERER = "https://hdghartv.cc/"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

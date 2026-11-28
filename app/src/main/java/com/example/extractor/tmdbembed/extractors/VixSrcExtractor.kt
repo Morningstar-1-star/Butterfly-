@@ -18,7 +18,7 @@ object VixSrcExtractor {
     private const val TAG = "VixSrcExtractor"
     private const val BASE_URL = "https://vixsrc.to"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

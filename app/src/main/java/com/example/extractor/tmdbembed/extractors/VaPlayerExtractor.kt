@@ -19,7 +19,7 @@ object VaPlayerExtractor {
     private const val EMBED_BASE = "https://nextgencloudfabric.com"
     private const val TMDB_API_KEY = "844781e64eb5904944883492e8038b34"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

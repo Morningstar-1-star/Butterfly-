@@ -39,10 +39,10 @@ object SmartAdaptiveLoadControl {
         return DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ 2_500,                       // 2.5s minimum buffer window to prevent stutter at >1.0x speed
+                /* minBufferMs = */ 2_000,                       // 2.0s minimum buffer window to prevent stutter at >1.0x speed
                 /* maxBufferMs = */ maxBufferMs,                  // 15s cellular / 25s wifi cap
-                /* bufferForPlaybackMs = */ 800,                  // 800ms snappy initial startup
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500    // 1.5s smooth recovery after rebuffer
+                /* bufferForPlaybackMs = */ 450,                  // 450ms ultra-snappy first-frame startup (YouTube-like)
+                /* bufferForPlaybackAfterRebufferMs = */ 1_400    // 1.4s smooth recovery after rebuffer
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(12_000, true) // 12s back buffer for instant rewind

@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * Integrates Assrt (Shooter API) and Subscene multi-language subtitle search pipelines.
  */
 class BazarrSubtitleProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

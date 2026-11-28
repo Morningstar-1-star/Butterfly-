@@ -18,7 +18,7 @@ object MoviesModNuvioExtractor {
     private const val TAG = "MoviesModNuvio"
     private const val PROVIDER_ID = "moviesmod"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

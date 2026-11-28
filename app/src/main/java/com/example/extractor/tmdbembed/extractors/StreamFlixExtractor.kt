@@ -16,7 +16,7 @@ object StreamFlixExtractor {
     private const val TAG = "StreamFlixExtractor"
     private const val API_BASE = "https://api.streamflix.app"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

@@ -19,7 +19,7 @@ import java.util.regex.Pattern
  * (Adapted from pratikpatel8982/yt-dlp-hianime)
  */
 class HiAnimeExtractor(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

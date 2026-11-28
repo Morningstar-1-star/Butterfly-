@@ -52,8 +52,7 @@ object SupJavNetwork {
     }
 
     val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(SecureDnsManager.appDns)
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .cookieJar(cookieJar)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)

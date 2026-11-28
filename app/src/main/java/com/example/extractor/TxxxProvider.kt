@@ -36,8 +36,7 @@ object TxxxProvider {
     private const val BASE164_ALPHABET =
         "\u0410\u0412\u0421D\u0415FGHIJKL\u041cNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,~"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -62,25 +61,25 @@ object TxxxProvider {
         val safePage = if (page < 1) 1 else page
         val safeLimit = if (limit in 1..100) limit else 24
 
-        // 1. Fetch real listings from official JSON API with primary + mirror fallback
-        val liveVideos = withTimeoutOrNull(12000L) {
+        // 1. Fetch real listings from official JSON API with txxx.tube primary + txxx.com fallback
+        val liveVideos = withTimeoutOrNull(10000L) {
             coroutineScope {
-                val primaryDef = async {
-                    fetchVideosFromApi("$BASE_URL/api/json/videos2/14400/str/latest-updates/$safeLimit/..$safePage.all...json")
-                }
                 val mirrorDef = async {
                     fetchVideosFromApi("$MIRROR_URL/api/json/videos2/14400/str/latest-updates/$safeLimit/..$safePage.all...json")
                 }
-
-                val primaryRes = primaryDef.await()
-                if (primaryRes.isNotEmpty()) return@coroutineScope primaryRes
+                val primaryDef = async {
+                    fetchVideosFromApi("$BASE_URL/api/json/videos2/14400/str/latest-updates/$safeLimit/..$safePage.all...json")
+                }
 
                 val mirrorRes = mirrorDef.await()
                 if (mirrorRes.isNotEmpty()) return@coroutineScope mirrorRes
 
+                val primaryRes = primaryDef.await()
+                if (primaryRes.isNotEmpty()) return@coroutineScope primaryRes
+
                 // Fallback to most popular if latest updates is temporarily empty
                 val popularDef = async {
-                    fetchVideosFromApi("$BASE_URL/api/json/videos2/14400/str/most-popular/$safeLimit/..$safePage.all...json")
+                    fetchVideosFromApi("$MIRROR_URL/api/json/videos2/14400/str/most-popular/$safeLimit/..$safePage.all...json")
                 }
                 popularDef.await()
             }

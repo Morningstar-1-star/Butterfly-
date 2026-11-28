@@ -21,8 +21,7 @@ object CamModelsProvider {
     private const val TAG = "CamModelsProvider"
     const val PROVIDER_ID = "cammodels"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

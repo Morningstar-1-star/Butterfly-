@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +44,16 @@ private val STANDARD_VIDEO_TUBES = setOf(
     "thisvid", "tnaflix", "noodlemagazine", "rule34video", "dailymotion", "vimeo", "bilibili", "twitch", "beeg", "4tube"
 )
 private val POSTER_PROVIDERS = setOf("tmdb", "anilist", "jikan", "torrent", "vidsrc", "vega", "tubitv", "tubi")
+private val THUMB_SCRIM_BRUSH = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
+    startY = 120f
+)
+private val DURATION_BADGE_SHAPE = RoundedCornerShape(4.dp)
+private val PILL_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val DURATION_BADGE_BG = Color.Black.copy(alpha = 0.85f)
+private val PILL_BADGE_BG = Color.Black.copy(alpha = 0.88f)
+private val PROVIDER_BADGE_BG = Color.Black.copy(alpha = 0.82f)
+private val PROVIDER_BADGE_BORDER = Color.White.copy(alpha = 0.22f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -186,7 +197,7 @@ fun VideoCard(
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var currentFrameIndex by remember { mutableIntStateOf(0) }
 
-    val hasScrubbingTeaser = remember(video.providerId, video.thumbnailUrl) {
+    val hasScrubbingTeaser = remember(video.providerId, video.thumbnailUrl, video.previewThumbnails) {
         PreviewFrameResolver.supportsScrubbing(video)
     }
 
@@ -281,12 +292,7 @@ fun VideoCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
-                                startY = 120f
-                            )
-                        )
+                        .background(THUMB_SCRIM_BRUSH)
                 )
             } else {
                 Box(
@@ -313,8 +319,8 @@ fun VideoCard(
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
                         .background(
-                            color = Color.Black.copy(alpha = 0.85f),
-                            shape = RoundedCornerShape(4.dp)
+                            color = DURATION_BADGE_BG,
+                            shape = DURATION_BADGE_SHAPE
                         )
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
@@ -331,8 +337,8 @@ fun VideoCard(
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
                         .background(
-                            color = Color.Black.copy(alpha = 0.88f),
-                            shape = RoundedCornerShape(6.dp)
+                            color = PILL_BADGE_BG,
+                            shape = PILL_BADGE_SHAPE
                         )
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 )
@@ -340,31 +346,27 @@ fun VideoCard(
 
             if (showProviderBadge && sourceBadge.name.isNotBlank() && !isPreviewActive) {
                 val isAdult = com.example.util.SourceTagHelper.isAdultSource(sourceBadge.providerIdKey)
-                Surface(
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.Black.copy(alpha = 0.82f),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f))
+                        .padding(8.dp)
+                        .background(PROVIDER_BADGE_BG, PILL_BADGE_SHAPE)
+                        .border(0.5.dp, PROVIDER_BADGE_BORDER, PILL_BADGE_SHAPE)
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        SourceBrandLogo(
-                            providerId = sourceBadge.providerIdKey,
-                            size = 13.dp,
-                            isAdultMode = isAdult
-                        )
-                        Text(
-                            text = sourceBadge.name,
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    SourceBrandLogo(
+                        providerId = sourceBadge.providerIdKey,
+                        size = 13.dp,
+                        isAdultMode = isAdult
+                    )
+                    Text(
+                        text = sourceBadge.name,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 

@@ -27,7 +27,7 @@ object UniversalTranslator {
     private const val TAG = "UniversalTranslator"
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)

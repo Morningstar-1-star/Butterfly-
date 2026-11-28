@@ -50,7 +50,7 @@ data class HlsDownloadProgress(
  * - Generates clean local index.m3u8 for seamless offline ExoPlayer playback.
  */
 class HlsSegmentDownloader(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = com.example.util.NetworkManager.mediaClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),

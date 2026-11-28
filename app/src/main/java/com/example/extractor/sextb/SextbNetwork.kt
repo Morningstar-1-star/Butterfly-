@@ -86,9 +86,8 @@ object SextbNetwork {
         }
     }
 
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
+    val httpClient: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .cookieJar(cookieJar)
-        .dns(SecureDnsManager.appDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

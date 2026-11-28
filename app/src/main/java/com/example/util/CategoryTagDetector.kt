@@ -153,20 +153,8 @@ object CategoryTagDetector {
             }
         }
 
-        // Clean query: strip explicit category keywords if they leave subject matter intact
-        var clean = trimmed
-        if (tags.isNotEmpty() && clean.split(" ").size > 2) {
-            ADULT_KEYWORDS.forEach { kw ->
-                clean = clean.replace(Regex("(?i)\\b$kw\\b"), "").trim()
-            }
-            GENRE_MAP.keys.forEach { kw ->
-                if (clean.split(" ").size > 2) {
-                    clean = clean.replace(Regex("(?i)\\b$kw\\b"), "").trim()
-                }
-            }
-        }
-        clean = clean.replace(Regex("\\s+"), " ").trim()
-        if (clean.isBlank()) clean = trimmed
+        // Preserve all meaningful user search words (episode/movie/horror/music/etc.)
+        val clean = trimmed.replace(Regex("\\s+"), " ").trim()
 
         return TagAnalysisResult(
             isUrl = false,

@@ -40,11 +40,16 @@ object SecureDnsManager {
 
     private val bootstrapClient = OkHttpClient.Builder()
         .dns(Dns.SYSTEM)
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .writeTimeout(4, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    // Known ISP sinkhole / block-page public IPs (e.g., Jio block page)
+    private val KNOWN_SINKHOLE_IPS = setOf(
+        "49.44.79.236"
+    )
 
     private val defaultDohDns: Dns by lazy {
         try {
@@ -69,6 +74,10 @@ object SecureDnsManager {
         if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress ||
             addr.isSiteLocalAddress || addr.isMulticastAddress
         ) {
+            return false
+        }
+        val hostIp = addr.hostAddress
+        if (hostIp != null && hostIp in KNOWN_SINKHOLE_IPS) {
             return false
         }
         val bytes = addr.address
@@ -96,10 +105,44 @@ object SecureDnsManager {
         return if (v4.isNotEmpty()) v4 + v6 else pool
     }
 
+    private fun requiresStrictDoh(lowerHost: String): Boolean {
+        return lowerHost.contains("eporner") || lowerHost.contains("sextb") ||
+            lowerHost.contains("themoviedb") || lowerHost.contains("tmdb.org") ||
+            lowerHost.contains("xvideos") || lowerHost.contains("xnxx") ||
+            lowerHost.contains("pornhub") || lowerHost.contains("phncdn") ||
+            lowerHost.contains("spankbang") || lowerHost.contains("xhamster") ||
+            lowerHost.contains("xhcdn") || lowerHost.contains("redtube") ||
+            lowerHost.contains("rdtcdn") || lowerHost.contains("youporn") ||
+            lowerHost.contains("ypncdn") || lowerHost.contains("4tube") ||
+            lowerHost.contains("beeg") || lowerHost.contains("externulls") ||
+            lowerHost.contains("bigo") || lowerHost.contains("chaturbate") ||
+            lowerHost.contains("stripchat") || lowerHost.contains("v.qq.com") ||
+            lowerHost.contains("hanime") || lowerHost.contains("thisvid") ||
+            lowerHost.contains("tnaflix") || lowerHost.contains("txxx") ||
+            lowerHost.contains("playvid") || lowerHost.contains("noodlemag") ||
+            lowerHost.contains("rule34") || lowerHost.contains("supjav") ||
+            lowerHost.contains("123av") || lowerHost.contains("javtiful") ||
+            lowerHost.contains("olamovies") || lowerHost.contains("vidsrc") ||
+            lowerHost.contains("vsembed") || lowerHost.contains("autoembed") ||
+            lowerHost.contains("2embed") || lowerHost.contains("allmovieland") ||
+            lowerHost.contains("animepahe") || lowerHost.contains("stbturbo")
+    }
+
+    private fun isFastUnblockedMediaHost(lowerHost: String): Boolean {
+        return lowerHost.contains("youtube.com") || lowerHost.contains("youtu.be") ||
+            lowerHost.contains("googlevideo.com") || lowerHost.contains("ytimg.com") ||
+            lowerHost.contains("ggpht.com") || lowerHost.contains("googleapis.com") ||
+            lowerHost.contains("rutube.ru") || lowerHost.contains("rtbcdn.ru") ||
+            lowerHost.contains("dailymotion.com") || lowerHost.contains("dmcdn.net") ||
+            lowerHost.contains("archive.org")
+    }
+
     private fun resolveViaDohJson(hostname: String): List<InetAddress> {
         val endpoints = listOf(
+            "https://dns.google/resolve?name=$hostname&type=A",
+            "https://8.8.8.8/resolve?name=$hostname&type=A",
             "https://1.1.1.1/dns-query?name=$hostname&type=A",
-            "https://8.8.8.8/resolve?name=$hostname&type=A"
+            "https://cloudflare-dns.com/dns-query?name=$hostname&type=A"
         )
         for (url in endpoints) {
             try {
@@ -216,12 +259,35 @@ object SecureDnsManager {
                 }
             }
 
+            // Fast path for mainstream unblocked CDNs (YouTube/GoogleVideo/RuTube/Archive):
+            // Only bypass System DNS if the user explicitly enabled DoH or System DNS fails/returns sinkholed IPs.
+            if (isFastUnblockedMediaHost(lowerHost) && delegateDns == Dns.SYSTEM) {
+                val sysFast = try {
+                    prioritizeIpv4(Dns.SYSTEM.lookup(hostname).filter { isValidPublicIp(it) })
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (sysFast.isNotEmpty()) {
+                    dnsCache[hostname] = Pair(now, sysFast)
+                    return sysFast
+                }
+            }
+
+            // Censored/ISP-filtered hosts (e.g. eporner.com): DoH JSON/DoH FIRST, never trust sinkholed System DNS!
+            if (requiresStrictDoh(lowerHost)) {
+                val dohJson = prioritizeIpv4(resolveViaDohJson(hostname).filter { isValidPublicIp(it) })
+                if (dohJson.isNotEmpty()) {
+                    dnsCache[hostname] = Pair(now, dohJson)
+                    return dohJson
+                }
+            }
+
             val primaryDns = if (delegateDns != Dns.SYSTEM) delegateDns else defaultDohDns
             val resolved = try {
-                val results = prioritizeIpv4(primaryDns.lookup(hostname))
+                val results = prioritizeIpv4(primaryDns.lookup(hostname).filter { isValidPublicIp(it) })
                 if (results.isNotEmpty()) results else fallbackLookup(hostname)
             } catch (e: Exception) {
-                Log.w(TAG, "Primary DoH lookup failed for $hostname (${e.message}), falling back to system DNS")
+                Log.w(TAG, "Primary DoH lookup failed for $hostname (${e.message}), falling back")
                 fallbackLookup(hostname)
             }
 

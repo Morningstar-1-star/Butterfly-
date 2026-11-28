@@ -141,6 +141,9 @@ class PlayerCore(
             .build()
 
         exo.playWhenReady = true
+        try {
+            exo.skipSilenceEnabled = com.example.util.PlaybackPreferences.getInstance(appContext).skipSilenceEnabled.value
+        } catch (_: Throwable) {}
         exo.addListener(listener)
         player = exo
     }
@@ -195,6 +198,12 @@ class PlayerCore(
     fun setRepeatMode(repeatMode: Int) {
         runOnMain {
             player?.repeatMode = repeatMode
+        }
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        runOnMain {
+            player?.skipSilenceEnabled = enabled
         }
     }
 
@@ -284,6 +293,16 @@ class PlayerCore(
                 .buildUpon()
                 .setPreferredAudioLanguage(languageCode)
                 .build()
+        }
+    }
+
+    fun findOriginalAudioTrack(options: List<AudioTrackOption>): AudioTrackOption? {
+        if (options.size <= 1) return null
+        return options.firstOrNull { opt ->
+            val fmt = opt.trackGroup?.getTrackFormat(opt.trackIndex)
+            val isDubRole = fmt != null && (fmt.roleFlags and C.ROLE_FLAG_DUB) != 0
+            val lbl = opt.label.lowercase()
+            !isDubRole && !lbl.contains("dubbed") && !lbl.contains("auto-dub")
         }
     }
 

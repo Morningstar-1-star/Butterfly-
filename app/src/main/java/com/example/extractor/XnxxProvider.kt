@@ -29,22 +29,24 @@ object XnxxProvider {
     private const val BASE_URL = "https://www.xnxx.com"
 
     private val MIRRORS = listOf(
-        "https://www.xnxx.com",
         "https://www.xnxx.gold",
-        "https://www.xnxx.tv",
         "https://www.xnxx2.com",
-        "https://www.xnxx.health"
+        "https://www.xnxx.tv",
+        "https://www.xnxx.health",
+        "https://www.xnxx.com"
     )
 
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val httpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     private val defaultHeaders = mapOf(
         "User-Agent" to DEFAULT_USER_AGENT,

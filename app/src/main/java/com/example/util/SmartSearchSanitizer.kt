@@ -77,15 +77,12 @@ object SmartSearchSanitizer {
         "TED", "National Geographic", "Discovery Channel", "BBC Earth"
     )
 
-    // Patterns for release noise tags
+    // Patterns only for heavy torrent/release file noise (preserve user intent words like episode/season/4k/hindi/movie)
     private val NOISE_PATTERNS = listOf(
-        Regex("(?i)\\b(download|watch online|free download|torrent|direct link|gdrive|mega link|magnet)\\b"),
-        Regex("(?i)\\b(web-dl|webrip|hdrip|bluray|brrip|camrip|hdcam|dvdrip|hdtv|bdrip|remux|v2)\\b"),
-        Regex("(?i)\\b(dual audio|multi audio|hindi dubbed|english dubbed|hindi-english|english-hindi|esub|softsub|hardsub|subbed|dubbed)\\b"),
-        Regex("(?i)\\b(x264|x265|hevc|10bit|8bit|aac|ac3|5\\.1|7\\.1|dts|flac|mkv|mp4|avi)\\b"),
-        Regex("(?i)\\b(480p|720p|1080p|1080i|2160p|4k|uhd|hdr|fhd|hd)\\b"),
+        Regex("(?i)\\b(free download|magnet|direct link|gdrive|mega link)\\b"),
+        Regex("(?i)\\b(web-dl|webrip|hdrip|brrip|camrip|hdcam|dvdrip|bdrip|remux)\\b"),
+        Regex("(?i)\\b(x264|x265|hevc|10bit|8bit|aac|ac3|flac|mkv)\\b"),
         Regex("(?i)\\b(\\d+(?:\\.\\d+)?\\s*(?:mb|gb))\\b"),
-        Regex("(?i)\\b(season\\s*\\d+(?:-\\d+)?|seasons?\\s*\\d+|s\\d+e\\d+|s\\d+|e\\d+|ep\\d+|episode\\s*\\d+)\\b"),
         Regex("[\\[\\{].*?[\\]\\}]"),
         Regex("\\|\\|")
     )
@@ -167,22 +164,37 @@ object SmartSearchSanitizer {
         val target = syncResult.cleanQuery
         if (target.length < 3) return@withContext syncResult
 
-        // Quick check: if target looks like a possible typo, query fast suggest API with 350ms timeout
+        // Quick check: ONLY apply online typo correction if suggestion is a genuine close spelling fix (never random autocomplete suffixes!)
         val onlineSuggestion = withTimeoutOrNull(400L) {
             fetchOnlineTypoCorrection(target)
         }
 
-        if (onlineSuggestion != null && !onlineSuggestion.equals(target, ignoreCase = true)) {
+        if (onlineSuggestion != null && isGenuineTypoCorrection(target, onlineSuggestion)) {
             return@withContext CleanQueryResult(
                 originalQuery = rawQuery.trim(),
                 cleanQuery = onlineSuggestion,
                 wasCleaned = true,
                 didYouMean = onlineSuggestion,
-                noiseDescription = "Smart search match"
+                noiseDescription = "Smart spell-check"
             )
         }
 
         syncResult
+    }
+
+    private fun isGenuineTypoCorrection(query: String, candidate: String): Boolean {
+        val q = query.lowercase(Locale.ROOT).trim()
+        val c = candidate.lowercase(Locale.ROOT).trim()
+        if (q == c || c.length < 3 || q.length < 3) return false
+        // Never hijack a valid query by appending extra autocomplete words ("cats" -> "cats musical")
+        if (c.startsWith("$q ") || c.endsWith(" $q")) return false
+        val qWords = q.split(Regex("\\s+"))
+        val cWords = c.split(Regex("\\s+"))
+        if (kotlin.math.abs(qWords.size - cWords.size) > 1) return false
+        val maxLen = maxOf(q.length, c.length).coerceAtLeast(1)
+        val dist = levenshteinDistance(q, c)
+        val similarity = 1.0 - (dist.toDouble() / maxLen.toDouble())
+        return similarity >= 0.72 && dist in 1..4
     }
 
     /**
@@ -263,50 +275,40 @@ object SmartSearchSanitizer {
         val q = query.lowercase(Locale.ROOT).trim()
         if (q.length < 3) return null
 
-        // 1. Direct case-insensitive match
+        // 1. Direct case-insensitive match (no rewrite needed)
         for (title in POPULAR_TITLES) {
             if (title.equals(q, ignoreCase = true)) return title
         }
 
-        // 2. Space-removed / collapsed match (e.g. "inter stell" -> "interstell" vs "interstellar")
+        // Only run typo matching on longer queries without spaces-broken hits; never hijack unrelated short words!
+        if (q.length < 5) return null
+
+        // 2. Space-removed / collapsed exact match (e.g. "inter stell" -> "Interstellar")
         val qNoSpace = q.replace(" ", "")
         for (title in POPULAR_TITLES) {
             val tNoSpace = title.lowercase(Locale.ROOT).replace(" ", "").replace("-", "")
             if (tNoSpace == qNoSpace) return title
-
-            // Check if collapsed query is prefix of title (e.g. "interstell" -> "Interstellar")
-            if (tNoSpace.startsWith(qNoSpace) && qNoSpace.length >= 6) {
-                return title
-            }
         }
 
-        // 3. Substring full match
-        for (title in POPULAR_TITLES) {
-            val tLower = title.lowercase(Locale.ROOT)
-            if (tLower.contains(q) || (q.length >= 6 && q.contains(tLower))) {
-                return title
-            }
-        }
-
-        // 4. Word-level & Levenshtein fuzzy check (e.g. "intersteelarg" -> "Interstellar")
+        // 3. Tight Levenshtein typo check (only when user clearly mistyped a known title, >=78% similarity)
         var bestMatch: String? = null
         var minDistance = Int.MAX_VALUE
 
         for (title in POPULAR_TITLES) {
             val tLower = title.lowercase(Locale.ROOT)
             val tNoSpace = tLower.replace(" ", "").replace("-", "")
+            val maxLen = maxOf(qNoSpace.length, tNoSpace.length).coerceAtLeast(1)
+            if (kotlin.math.abs(qNoSpace.length - tNoSpace.length) > 3) continue
 
             val distance = levenshteinDistance(qNoSpace, tNoSpace)
-
-            // Dynamic allowed distance based on query length
             val maxAllowedDistance = when {
-                qNoSpace.length <= 4 -> 1
-                qNoSpace.length <= 8 -> 2
-                qNoSpace.length <= 13 -> 3
-                else -> 4
+                qNoSpace.length <= 6 -> 1
+                qNoSpace.length <= 10 -> 2
+                else -> 3
             }
 
-            if (distance <= maxAllowedDistance && distance < minDistance) {
+            val sim = 1.0 - (distance.toDouble() / maxLen.toDouble())
+            if (distance in 1..maxAllowedDistance && sim >= 0.76 && distance < minDistance) {
                 minDistance = distance
                 bestMatch = title
             }

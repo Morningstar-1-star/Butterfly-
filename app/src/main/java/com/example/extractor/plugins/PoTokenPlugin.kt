@@ -23,7 +23,7 @@ object PoTokenPlugin : YouTubeExtractorHelper.CustomPoTokenProvider {
 
     private const val TAG = "PoTokenPlugin"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
@@ -98,7 +98,7 @@ object RemoteCipherPlugin {
 
     private const val TAG = "RemoteCipherPlugin"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()

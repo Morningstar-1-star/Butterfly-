@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * Multi-source scraper referencing JavLibrary and Airav for title translations and uncensored designations.
  */
 class OpenAverMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

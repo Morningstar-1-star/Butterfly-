@@ -46,12 +46,11 @@ object VegaProviderClient {
     @Volatile
     var isVegaGloballyEnabled: Boolean = true
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .dispatcher(Dispatcher().apply {
             maxRequests = 64
             maxRequestsPerHost = 32
         })
-        .dns(com.example.util.SecureDnsManager.appDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .followRedirects(true)

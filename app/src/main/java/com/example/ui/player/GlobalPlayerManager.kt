@@ -107,6 +107,18 @@ object GlobalPlayerManager {
     val isLoopEnabled: StateFlow<Boolean>
         get() = getOrCreateSession().isLoopEnabled
 
+    val loopStartMs: StateFlow<Long?>
+        get() = getOrCreateSession().loopStartMs
+
+    val loopEndMs: StateFlow<Long?>
+        get() = getOrCreateSession().loopEndMs
+
+    val loopCountTarget: StateFlow<Int>
+        get() = getOrCreateSession().loopCountTarget
+
+    val loopCountRemaining: StateFlow<Int>
+        get() = getOrCreateSession().loopCountRemaining
+
     val videoAspectRatio: StateFlow<Float>
         get() = getOrCreateSession().videoAspectRatio
 
@@ -230,6 +242,26 @@ object GlobalPlayerManager {
         sessionInstance?.setLoopVideo(enabled, context)
     }
 
+    fun setLoopCountTarget(count: Int) {
+        getOrCreateSession().setLoopCountTarget(count)
+    }
+
+    fun setAbLoopStart(posMs: Long = currentPositionMs.value) {
+        getOrCreateSession().setAbLoopStart(posMs)
+    }
+
+    fun setAbLoopEnd(posMs: Long = currentPositionMs.value) {
+        getOrCreateSession().setAbLoopEnd(posMs)
+    }
+
+    fun clearAbLoop() {
+        sessionInstance?.clearAbLoop()
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        sessionInstance?.setSkipSilenceEnabled(enabled)
+    }
+
     fun setSubtitleMode(mode: SubtitleMode, context: Context? = null) {
         sessionInstance?.setSubtitleMode(mode)
     }
@@ -324,5 +356,41 @@ object GlobalPlayerManager {
 
     fun setBackgroundAudioOnly(enabled: Boolean) {
         _isBackgroundAudioOnly.value = enabled
+    }
+
+    @Volatile
+    private var activeSurfaceOwner: String = "PLAYER"
+    private var activeHostViewRef: java.lang.ref.WeakReference<androidx.media3.ui.PlayerView>? = null
+
+    fun acquireSurfaceOwner(owner: String) {
+        activeSurfaceOwner = owner
+    }
+
+    fun isSurfaceOwner(owner: String): Boolean = activeSurfaceOwner == owner
+
+    fun attachHostView(
+        owner: String,
+        playerView: androidx.media3.ui.PlayerView,
+        exoPlayer: ExoPlayer
+    ) {
+        if (activeSurfaceOwner != owner) return
+        val prevView = activeHostViewRef?.get()
+        if (prevView != null && prevView !== playerView && prevView.player === exoPlayer) {
+            prevView.player = null
+        }
+        activeHostViewRef = java.lang.ref.WeakReference(playerView)
+        if (playerView.player !== exoPlayer) {
+            playerView.player = exoPlayer
+        }
+    }
+
+    fun detachHostView(owner: String, playerView: androidx.media3.ui.PlayerView) {
+        val current = activeHostViewRef?.get()
+        if (current === playerView) {
+            activeHostViewRef = null
+        }
+        if (playerView.player != null && activeSurfaceOwner == owner) {
+            playerView.player = null
+        }
     }
 }

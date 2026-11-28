@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * Uses robust regex scraping across multi-regional mirrors with fallback genre localization.
  */
 class MdcxMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

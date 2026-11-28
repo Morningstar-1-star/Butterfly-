@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * Accesses Jimaku / Kitsunekko public anime subtitle feeds.
  */
 class JimakuProvider(
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    private val okHttpClient: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

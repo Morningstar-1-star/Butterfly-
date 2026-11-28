@@ -1,0 +1,327 @@
+package com.example.extractor
+
+import android.content.Context
+import android.util.Log
+import com.example.model.*
+import com.example.util.NetworkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+
+/**
+ * Native + yt-dlp powered RuTube provider.
+ * Uses RuTube public JSON APIs for fast feed/search discovery and yt-dlp
+ * (with native play/options HLS fallback) for reliable HD playback.
+ */
+object RutubeProvider {
+    private const val TAG = "RutubeProvider"
+    const val PROVIDER_ID = "rutube"
+
+    private const val DEFAULT_USER_AGENT = NetworkManager.DEFAULT_USER_AGENT
+
+    // Populated mainstream RuTube category IDs verified live
+    private val FEED_CATEGORY_IDS = listOf(6, 4, 5, 13, 7, 8, 15, 11, 2, 10)
+
+    private val RUTUBE_HEX_ID_REGEX = Regex("""([a-f0-9]{32})""", RegexOption.IGNORE_CASE)
+
+    fun extractVideoId(raw: String): String {
+        val trimmed = raw.trim().removeSuffix("/")
+        val withoutPrefix = trimmed
+            .removePrefix("rutube:video:")
+            .removePrefix("rutube:")
+            .trim()
+        val match = RUTUBE_HEX_ID_REGEX.find(withoutPrefix)
+        return match?.groupValues?.get(1)?.lowercase() ?: withoutPrefix.substringAfterLast("/")
+    }
+
+    fun isRutubeIdentifier(raw: String): Boolean {
+        val lower = raw.trim().lowercase()
+        return lower.contains("rutube.ru") || lower.startsWith("rutube:")
+    }
+
+    private fun parseVideoItemFromJson(obj: JSONObject): VideoItem? {
+        val rawId = obj.optString("id", "").trim()
+        val videoUrl = obj.optString("video_url", "").trim()
+        val vid = if (rawId.length == 32) rawId else extractVideoId(videoUrl)
+        if (vid.isBlank()) return null
+
+        val title = obj.optString("title", "RuTube Video").trim().ifBlank { "RuTube Video" }
+        val thumb = obj.optString("thumbnail_url", "").trim().takeIf { it.isNotBlank() }
+        val duration = obj.optLong("duration", -1L)
+        val views = obj.optLong("hits", -1L)
+        val uploadDate = obj.optString("created_ts", "").takeIf { it.isNotBlank() }
+
+        val authorObj = obj.optJSONObject("author")
+        val uploaderName = authorObj?.optString("name", "")?.trim()?.ifBlank { "RuTube" } ?: "RuTube"
+        val avatarUrl = authorObj?.optString("avatar_url", "")?.trim()?.ifBlank { null }
+        val uploaderUrl = authorObj?.optString("site_url", "")?.trim()?.ifBlank { null }
+        val description = obj.optString("description", "").trim().ifBlank { null }
+
+        val categoryName = obj.optJSONObject("category")?.optString("name", "")?.trim()
+        val tags = buildList {
+            if (!categoryName.isNullOrBlank()) add(categoryName)
+            add("RuTube")
+        }
+
+        val watchUrl = if (videoUrl.startsWith("http")) videoUrl else "https://rutube.ru/video/$vid/"
+
+        return VideoItem(
+            id = watchUrl,
+            title = title,
+            uploaderName = uploaderName,
+            uploaderUrl = uploaderUrl,
+            uploaderAvatarUrl = avatarUrl,
+            viewCount = views,
+            durationSeconds = duration,
+            uploadDate = uploadDate,
+            thumbnailUrl = thumb,
+            providerId = PROVIDER_ID,
+            tags = tags,
+            description = description
+        )
+    }
+
+    suspend fun getHome(limit: Int = 25, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        val items = mutableListOf<VideoItem>()
+        val safePage = page.coerceAtLeast(1)
+        val catId = FEED_CATEGORY_IDS[(safePage - 1) % FEED_CATEGORY_IDS.size]
+        val catPage = ((safePage - 1) / FEED_CATEGORY_IDS.size) + 1
+
+        try {
+            val url = "https://rutube.ru/api/video/category/$catId/?page=$catPage"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DEFAULT_USER_AGENT)
+                .header("Referer", "https://rutube.ru/")
+                .build()
+
+            NetworkManager.scraperClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string()
+                    if (!body.isNullOrBlank()) {
+                        val json = JSONObject(body)
+                        val arr = json.optJSONArray("results")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val item = parseVideoItemFromJson(obj) ?: continue
+                                items.add(item)
+                                if (items.size >= limit) break
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "RuTube getHome category failed: ${e.message}")
+        }
+
+        if (items.isEmpty()) {
+            return@withContext search("trending", limit, safePage)
+        }
+        items.distinctBy { extractVideoId(it.id) }
+    }
+
+    suspend fun search(query: String, limit: Int = 25, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext getHome(limit, page)
+
+        // Direct RuTube URL pasted into search
+        if (trimmed.contains("rutube.ru/video/", ignoreCase = true) || trimmed.contains("rutube.ru/play/embed/", ignoreCase = true)) {
+            val vid = extractVideoId(trimmed)
+            if (vid.length == 32) {
+                try {
+                    val metaReq = Request.Builder()
+                        .url("https://rutube.ru/api/video/$vid/")
+                        .header("User-Agent", DEFAULT_USER_AGENT)
+                        .header("Referer", "https://rutube.ru/")
+                        .build()
+                    NetworkManager.scraperClient.newCall(metaReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string()
+                            if (!body.isNullOrBlank()) {
+                                parseVideoItemFromJson(JSONObject(body))?.let { return@withContext listOf(it) }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        val items = mutableListOf<VideoItem>()
+        try {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val url = "https://rutube.ru/api/search/video/?query=$encoded&page=${page.coerceAtLeast(1)}"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DEFAULT_USER_AGENT)
+                .header("Referer", "https://rutube.ru/")
+                .build()
+
+            NetworkManager.scraperClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string()
+                    if (!body.isNullOrBlank()) {
+                        val json = JSONObject(body)
+                        val arr = json.optJSONArray("results")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val item = parseVideoItemFromJson(obj) ?: continue
+                                items.add(item)
+                                if (items.size >= limit) break
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "RuTube search failed for '$trimmed': ${e.message}")
+        }
+        items.distinctBy { extractVideoId(it.id) }
+    }
+
+    suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
+        val videoId = extractVideoId(urlOrId)
+        val canonicalUrl = if (urlOrId.startsWith("http", ignoreCase = true) && urlOrId.contains("rutube.ru", ignoreCase = true)) {
+            urlOrId.trim()
+        } else {
+            "https://rutube.ru/video/$videoId/"
+        }
+        val rutubeHeaders = mapOf(
+            "User-Agent" to DEFAULT_USER_AGENT,
+            "Referer" to "https://rutube.ru/"
+        )
+
+        coroutineScope {
+            // Fetch native play/options API concurrently with yt-dlp so fallback is instantaneous if needed
+            val nativeDeferred = async {
+                withTimeoutOrNull(4500L) { fetchNativePlayOptions(videoId, canonicalUrl, rutubeHeaders) }
+            }
+
+            if (context != null) {
+                try {
+                    Log.i(TAG, "Resolving RuTube via yt-dlp: $canonicalUrl")
+                    val ytDlpRes = withTimeoutOrNull(8500L) {
+                        YtDlpResolver.extractStreamInfo(context, canonicalUrl)
+                    }
+                    if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
+                        ytDlpRes.streamData.availableStreamOptions.isNotEmpty()
+                    ) {
+                        val nativeData = nativeDeferred.await()
+                        val data = ytDlpRes.streamData
+                        val mergedOptions = (data.availableStreamOptions + (nativeData?.availableStreamOptions ?: emptyList()))
+                            .distinctBy { it.videoUrl ?: it.qualityLabel }
+                        val primary = data.selectedStreamOption ?: mergedOptions.first()
+                        return@coroutineScope data.copy(
+                            videoId = canonicalUrl,
+                            videoUrl = primary.videoUrl ?: data.videoUrl,
+                            title = data.title.takeIf { it.isNotBlank() && it != "Video" } ?: nativeData?.title ?: "RuTube Video",
+                            channelName = data.channelName.takeIf { it.isNotBlank() } ?: nativeData?.channelName ?: "RuTube",
+                            channelAvatarUrl = data.channelAvatarUrl ?: nativeData?.channelAvatarUrl,
+                            thumbnailUrl = data.thumbnailUrl?.takeIf { it.isNotBlank() } ?: nativeData?.thumbnailUrl,
+                            availableStreamOptions = mergedOptions,
+                            selectedStreamOption = primary,
+                            hlsUrl = data.hlsUrl ?: nativeData?.hlsUrl,
+                            providerId = PROVIDER_ID,
+                            headers = if (primary.headers.isNotEmpty()) primary.headers else rutubeHeaders
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "yt-dlp RuTube extraction fallback triggered: ${e.message}")
+                }
+            }
+
+            return@coroutineScope nativeDeferred.await()
+        }
+    }
+
+    private fun fetchNativePlayOptions(
+        videoId: String,
+        canonicalUrl: String,
+        headers: Map<String, String>
+    ): StreamData? {
+        if (videoId.isBlank()) return null
+        return try {
+            val apiUrl = "https://rutube.ru/api/play/options/$videoId/?no_404=true&referer=https://rutube.ru"
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", DEFAULT_USER_AGENT)
+                .header("Referer", "https://rutube.ru/")
+                .build()
+
+            NetworkManager.scraperClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                val json = JSONObject(body)
+
+                val balancer = json.optJSONObject("video_balancer")
+                val m3u8Url = balancer?.optString("m3u8", "")?.trim()?.takeIf { it.startsWith("http") }
+                    ?: balancer?.optString("default", "")?.trim()?.takeIf { it.startsWith("http") }
+                    ?: json.optJSONObject("live_streams")?.let { ls ->
+                        ls.optJSONArray("hls")?.optJSONObject(0)?.optString("url", "")?.trim()?.takeIf { it.startsWith("http") }
+                    }
+                    ?: return null
+
+                val title = json.optString("title", "RuTube Video").trim().ifBlank { "RuTube Video" }
+                val desc = json.optString("description", "").trim().ifBlank { null }
+                val thumb = json.optString("thumbnail_url", "").trim().ifBlank { null }
+                val authorObj = json.optJSONObject("author")
+                val channel = authorObj?.optString("name", "")?.trim()?.ifBlank { "RuTube" } ?: "RuTube"
+                val avatar = authorObj?.optString("avatar_url", "")?.trim()?.ifBlank { null }
+
+                val hlsOption = PlayableStreamOption(
+                    qualityLabel = "Auto Adaptive HLS (m3u8)",
+                    format = "hls",
+                    isMuxed = true,
+                    videoUrl = m3u8Url,
+                    providerType = ProviderType.DIRECT,
+                    headers = headers,
+                    sourceName = "RuTube"
+                )
+
+                val captions = mutableListOf<CaptionOption>()
+                val capArr = json.optJSONArray("captions")
+                if (capArr != null) {
+                    for (i in 0 until capArr.length()) {
+                        val c = capArr.optJSONObject(i) ?: continue
+                        val cUrl = c.optString("file", "").trim().takeIf { it.startsWith("http") } ?: continue
+                        captions.add(
+                            CaptionOption(
+                                languageName = c.optString("label", c.optString("code", "Captions")),
+                                languageCode = c.optString("code", "ru"),
+                                format = "vtt",
+                                url = cUrl
+                            )
+                        )
+                    }
+                }
+
+                StreamData(
+                    videoId = canonicalUrl,
+                    videoUrl = m3u8Url,
+                    title = title,
+                    channelName = channel,
+                    channelAvatarUrl = avatar,
+                    description = desc,
+                    availableStreamOptions = listOf(hlsOption),
+                    selectedStreamOption = hlsOption,
+                    captionOptions = captions,
+                    hlsUrl = m3u8Url,
+                    providerId = PROVIDER_ID,
+                    thumbnailUrl = thumb,
+                    providerType = ProviderType.DIRECT,
+                    headers = headers
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Native RuTube play/options failed: ${e.message}")
+            null
+        }
+    }
+}

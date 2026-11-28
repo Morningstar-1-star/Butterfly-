@@ -42,7 +42,7 @@ class PodnapisiPlugin(
     }
 
     private val okHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)

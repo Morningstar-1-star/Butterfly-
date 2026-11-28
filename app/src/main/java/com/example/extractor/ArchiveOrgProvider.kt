@@ -22,7 +22,7 @@ object ArchiveOrgProvider {
     private const val TAG = "ArchiveOrgProvider"
     const val PROVIDER_ID = "archive_org"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * Discovers and streams direct MP4 fast-stream media from Javtiful.
  */
 class JavtifulSourceProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  * Normalizes movie codes, multi-language titles, actresses, high-res jackets, and sample previews.
  */
 class JavapiMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)

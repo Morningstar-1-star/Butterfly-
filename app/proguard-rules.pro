@@ -8,11 +8,24 @@
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
 
-# NewPipeExtractor & Rhino JS Engine
+# NewPipeExtractor & Rhino JS Engine (exclude desktop Swing debugger tools.** for smaller APK)
 -keep class org.schabi.newpipe.extractor.** { *; }
 -dontwarn org.schabi.newpipe.extractor.**
--keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.javascript.* { *; }
+-keep class org.mozilla.javascript.optimizer.** { *; }
+-keep class org.mozilla.javascript.regexp.** { *; }
+-keep class org.mozilla.javascript.ast.** { *; }
+-keep class org.mozilla.javascript.typedarrays.** { *; }
+-keep class org.mozilla.javascript.v8dtoa.** { *; }
+-keep class org.mozilla.classfile.** { *; }
 -dontwarn org.mozilla.javascript.**
+
+# Strip verbose debug logs in release builds for lighter & faster execution
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}
 
 # Media3 ExoPlayer (keep JNI / reflection entry points only)
 -keepclasseswithmembers class androidx.media3.** {

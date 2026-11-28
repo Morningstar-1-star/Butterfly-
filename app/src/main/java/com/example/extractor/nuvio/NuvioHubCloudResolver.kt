@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 object NuvioHubCloudResolver {
     private const val TAG = "NuvioHubCloudResolver"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

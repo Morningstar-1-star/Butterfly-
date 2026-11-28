@@ -15,7 +15,7 @@ object DooFlixNuvioExtractor {
     private const val TAG = "DooFlixNuvio"
     private const val PROVIDER_ID = "dooflix"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

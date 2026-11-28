@@ -23,8 +23,7 @@ object ThisVidProvider {
     private const val TAG = "ThisVidProvider"
     const val PROVIDER_ID = "thisvid"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

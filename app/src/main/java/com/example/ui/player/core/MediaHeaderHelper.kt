@@ -145,6 +145,11 @@ object MediaHeaderHelper {
                     return@Interceptor newResp.build()
                 }
             }
+            urlStr.contains("rutube") || urlStr.contains("rtbcdn") -> {
+                builder.header("Referer", "https://rutube.ru/")
+                builder.removeHeader("Origin")
+                builder.removeHeader("origin")
+            }
             urlStr.contains("archive.org") || urlStr.contains("us.archive.org") || urlStr.contains("ia60") || urlStr.contains("ia80") || urlStr.contains("ia90") -> {
                 if (request.header("Referer") == null) {
                     builder.header("Referer", "https://archive.org/")

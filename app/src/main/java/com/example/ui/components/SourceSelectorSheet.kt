@@ -285,6 +285,7 @@ private fun getProviderBrandColor(id: String, isAdult: Boolean): Color {
         "tencent" -> Color(0xFF2979FF)
         "bilibili" -> Color(0xFF00B8D4)
         "dailymotion" -> Color(0xFF448AFF)
+        "rutube" -> Color(0xFFE31E24)
         "archive_org", "archive" -> Color(0xFF8D6E63)
         "torrent" -> Color(0xFF00E676)
         "supjav", "supajav" -> Color(0xFFFF4081)

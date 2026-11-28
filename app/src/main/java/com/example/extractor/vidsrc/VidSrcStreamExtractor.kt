@@ -44,7 +44,7 @@ object VidSrcStreamExtractor {
     private const val CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes cache for resolved streams
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)

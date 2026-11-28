@@ -20,7 +20,7 @@ object NuvioProvider {
     const val DISPLAY_NAME = "Nuvio"
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

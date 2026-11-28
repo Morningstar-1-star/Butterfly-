@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * Provides high quality Chinese and multilingual subtitles.
  */
 class AssrtProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

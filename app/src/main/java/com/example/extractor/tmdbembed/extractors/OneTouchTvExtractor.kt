@@ -25,7 +25,7 @@ object OneTouchTvExtractor {
     private val AES_KEY = "im72charPasswordofdInitVectorStm".toByteArray(Charsets.UTF_8)
     private val AES_IV = "im72charPassword".toByteArray(Charsets.UTF_8)
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

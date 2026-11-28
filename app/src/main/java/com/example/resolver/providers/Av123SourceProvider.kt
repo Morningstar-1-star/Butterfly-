@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * Extracts high-speed m3u8 HLS streams from 123AV via javplayer.cc stream resolution.
  */
 class Av123SourceProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

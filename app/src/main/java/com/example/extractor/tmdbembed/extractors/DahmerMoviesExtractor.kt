@@ -17,7 +17,7 @@ object DahmerMoviesExtractor {
     private const val BASE_URL = "https://a.111477.xyz"
     private const val REFERER = "https://a.111477.xyz/"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

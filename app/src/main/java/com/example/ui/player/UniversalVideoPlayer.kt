@@ -160,6 +160,11 @@ fun UniversalVideoPlayer(
 
     val isAmbientModeEnabled by playbackPrefs.ambientModeEnabled.collectAsState()
     val isLoopVideoEnabled by GlobalPlayerManager.isLoopEnabled.collectAsState()
+    val loopStartMs by GlobalPlayerManager.loopStartMs.collectAsState()
+    val loopEndMs by GlobalPlayerManager.loopEndMs.collectAsState()
+    val loopCountTarget by GlobalPlayerManager.loopCountTarget.collectAsState()
+    val loopCountRemaining by GlobalPlayerManager.loopCountRemaining.collectAsState()
+    val skipSilenceEnabled by playbackPrefs.skipSilenceEnabled.collectAsState()
 
     val smartSkipSegments by com.example.smartskip.SmartSkipPlayerEngine.activeSegments.collectAsState()
     val currentPromptSegment by com.example.smartskip.SmartSkipPlayerEngine.currentPromptSegment.collectAsState()
@@ -236,6 +241,10 @@ fun UniversalVideoPlayer(
     val showChapterMarkers by seekbarPrefs.showChapterMarkers.collectAsState()
     val seekHapticsEnabled by seekbarPrefs.seekHapticsEnabled.collectAsState()
     val doubleTapSeekIntervalSecs by seekbarPrefs.doubleTapSeekIntervalSecs.collectAsState()
+    val enableSwipeControls by seekbarPrefs.enableSwipeControls.collectAsState()
+
+    var slideSeekTargetMs by remember { mutableStateOf<Long?>(null) }
+    var slideSeekDeltaSecs by remember { mutableLongStateOf(0L) }
 
     var showSeekbarSettingsSheet by remember { mutableStateOf(false) }
 
@@ -607,18 +616,22 @@ fun UniversalVideoPlayer(
                                 if (enableSlideToSeek) {
                                     val totalWidth = size.width.toFloat().coerceAtLeast(100f)
                                     val durationMs = GlobalPlayerManager.durationMs.value.coerceAtLeast(1L)
-                                    val maxSweepSecs = (durationMs / 1000L * 0.20f).coerceIn(30f, 180f)
+                                    val maxSweepSecs = (durationMs / 1000L * 0.25f).coerceIn(30f, 240f)
                                     val deltaSecs = ((accumulatedDx / totalWidth) * maxSweepSecs).toLong()
                                     val targetPos = (dragStartPosMs + (deltaSecs * 1000L)).coerceIn(0L, durationMs)
 
-                                    GlobalPlayerManager.seekTo(targetPos)
+                                    if (seekHapticsEnabled && kotlin.math.abs(deltaSecs - slideSeekDeltaSecs) >= 5L) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    slideSeekTargetMs = targetPos
+                                    slideSeekDeltaSecs = deltaSecs
                                     val sign = if (deltaSecs >= 0) "+" else ""
                                     gestureNoticeText = "$sign${deltaSecs}s (${formatVideoTimestamp(targetPos)} / ${formatVideoTimestamp(durationMs)})"
                                     gestureNoticeIcon = if (deltaSecs >= 0) Icons.Default.FastForward else Icons.Default.FastRewind
                                 }
                             } else if (isDraggingVertically && !isSwipingUpForLandscapeRelated) {
-                                // Volume and Brightness gestures only active when player controls are faded away
-                                if (!areControlsVisible) {
+                                // Volume and Brightness gestures (guarded by Swipe Controls setting)
+                                if (enableSwipeControls && !areControlsVisible) {
                                     val totalHeight = size.height.toFloat().coerceAtLeast(100f)
                                     val isLeftZone = startPos.x < size.width * 0.35f
                                     val isRightZone = startPos.x > size.width * 0.65f
@@ -726,6 +739,13 @@ fun UniversalVideoPlayer(
                                 onBackClick?.invoke()
                             }
                             isSwipingDownToMinimize = false
+                        }
+                        if (isDraggingHorizontally && slideSeekTargetMs != null) {
+                            val targetMs = slideSeekTargetMs!!
+                            val sign = if (slideSeekDeltaSecs >= 0) "+" else ""
+                            GlobalPlayerManager.seekTo(targetMs)
+                            seekNoticeText = "$sign${slideSeekDeltaSecs}s (${formatVideoTimestamp(targetMs)})"
+                            slideSeekTargetMs = null
                         }
                         isDraggingSpeed = false
                         isDraggingHorizontally = false
@@ -880,6 +900,7 @@ fun UniversalVideoPlayer(
                 )
             } else {
                 PersistentPlayerHost(
+                    owner = "PLAYER",
                     useController = false,
                     resizeMode = if (customAspectRatio != null) AspectRatioFrameLayout.RESIZE_MODE_FILL else resizeModeState,
                     onFullscreenClick = {
@@ -1523,6 +1544,9 @@ fun UniversalVideoPlayer(
                             isLandscape = isLandscape,
                             previewFrames = candidateFrames,
                             fallbackThumbnailUrl = currentStream?.thumbnailUrl ?: previewItem?.thumbnailUrl,
+                            storyboard = currentStream?.storyboard,
+                            mediaUrl = streamOption?.videoUrl ?: streamOption?.videoStream?.url ?: currentStream?.selectedStreamOption?.videoUrl ?: currentStream?.videoUrl ?: hlsUrl,
+                            mediaHeaders = streamOption?.headers ?: currentStream?.selectedStreamOption?.headers ?: emptyMap(),
                             activeColor = activeSeekbarColor,
                             accentColor = accentSeekbarColor,
                             thumbColor = activeSeekbarColor,
@@ -1532,12 +1556,15 @@ fun UniversalVideoPlayer(
                             isLargeSeekbar = enableFullscreenLargeSeekbar && (isLandscape || isPortraitExpanded),
                             enableTapToSeek = enableTapToSeek,
                             hapticsEnabled = seekHapticsEnabled,
+                            loopStartMs = loopStartMs,
+                            loopEndMs = loopEndMs,
                             onSlideUpForFineScrubbing = {
                                 showFineScrubbing = true
                             },
                             onSeekStarted = { GlobalPlayerManager.showControls() },
-                            onSeekScrubbing = { scrubMs ->
-                                GlobalPlayerManager.seekTo(scrubMs)
+                            onSeekScrubbing = {
+                                // Smooth preview scrubbing without decoder/network seek thrash until finger release
+                                GlobalPlayerManager.showControls()
                             },
                             onSeekFinished = { targetMs ->
                                 GlobalPlayerManager.seekTo(targetMs)
@@ -2056,6 +2083,165 @@ fun UniversalVideoPlayer(
                                         uncheckedThumbColor = Color.LightGray,
                                         uncheckedTrackColor = Color.DarkGray
                                     )
+                                )
+                            }
+
+                            // 2b. Repeat Count Chips (Off / 1x / 2x / 3x / Infinite)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Repeat Count",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    val countBadge = when {
+                                        loopCountTarget < 0 -> "Infinite"
+                                        loopCountTarget > 0 -> "$loopCountRemaining/${loopCountTarget} left"
+                                        else -> "Off"
+                                    }
+                                    Text(
+                                        text = countBadge,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF64B5F6)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(0 to "Off", 1 to "1x", 2 to "2x", 3 to "3x", -1 to "∞").forEach { (cnt, label) ->
+                                        val selected = loopCountTarget == cnt
+                                        Surface(
+                                            onClick = { GlobalPlayerManager.setLoopCountTarget(cnt) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (selected) Color(0xFF2196F3) else Color.White.copy(alpha = 0.08f),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2c. A-B Scene Loop Bar
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val abStatus = when {
+                                    loopStartMs != null && loopEndMs != null -> "${formatVideoTimestamp(loopStartMs!!)} ↔ ${formatVideoTimestamp(loopEndMs!!)}"
+                                    loopStartMs != null -> "A: ${formatVideoTimestamp(loopStartMs!!)} (Set B)"
+                                    else -> "Loop favorite scene"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "A-B Scene Loop",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = abStatus,
+                                        fontSize = 11.sp,
+                                        color = if (loopStartMs != null) Color(0xFF00E5FF) else Color.LightGray.copy(alpha = 0.7f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { GlobalPlayerManager.setAbLoopStart() },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (loopStartMs != null) Color(0xFF00E5FF).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                            Text("Set A", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { GlobalPlayerManager.setAbLoopEnd() },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (loopEndMs != null) Color(0xFF00E5FF).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                            Text("Set B", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { GlobalPlayerManager.clearAbLoop() },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                            Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.LightGray)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2d. Skip Silence Quick Toggle
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .clickable {
+                                        playbackPrefs.setSkipSilenceEnabled(!skipSilenceEnabled)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Skip Silence",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Automatically jump over quiet pauses cleanly",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.LightGray.copy(alpha = 0.8f)
+                                    )
+                                }
+                                Switch(
+                                    checked = skipSilenceEnabled,
+                                    onCheckedChange = { playbackPrefs.setSkipSilenceEnabled(it) }
                                 )
                             }
 
@@ -2768,7 +2954,7 @@ fun UniversalVideoPlayer(
             isVisible = showFineScrubbing,
             currentPositionMs = GlobalPlayerManager.currentPositionMs.collectAsState().value,
             durationMs = GlobalPlayerManager.durationMs.collectAsState().value,
-            streamData = activeStreamData,
+            streamData = streamData ?: activeStreamData,
             previewItem = previewItem,
             onScrubPositionChange = { /* realtime scrubbing feedback */ },
             onConfirmSeek = { targetMs ->
@@ -3131,6 +3317,74 @@ fun UniversalVideoPlayer(
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
+                }
+            }
+        }
+
+        // Live Slide-to-Seek HUD with Storyboard / Thumbnail Scene Frame Preview
+        val activeSlideTargetMs = slideSeekTargetMs
+        val slideHudStream = streamData ?: GlobalPlayerManager.activeStreamData.value
+        val slideDurationMs = GlobalPlayerManager.durationMs.value.coerceAtLeast(1L)
+        AnimatedVisibility(
+            visible = activeSlideTargetMs != null,
+            enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            if (activeSlideTargetMs != null) {
+                val slideSign = if (slideSeekDeltaSecs >= 0) "+" else ""
+                val slideFrames = remember(slideHudStream, previewItem) {
+                    slideHudStream?.previewThumbnails?.takeIf { it.isNotEmpty() }
+                        ?: previewItem?.previewThumbnails?.takeIf { it.isNotEmpty() }
+                        ?: listOfNotNull(slideHudStream?.thumbnailUrl ?: previewItem?.thumbnailUrl)
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xF0121212),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    shadowElevation = 12.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(150.dp)
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black)
+                        ) {
+                            com.example.util.StoryboardPreviewImage(
+                                positionMs = activeSlideTargetMs,
+                                durationMs = slideDurationMs,
+                                storyboard = slideHudStream?.storyboard,
+                                fallbackFrames = slideFrames,
+                                fallbackThumbnailUrl = slideHudStream?.thumbnailUrl ?: previewItem?.thumbnailUrl,
+                                mediaUrl = streamOption?.videoUrl ?: slideHudStream?.videoUrl ?: hlsUrl,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (slideSeekDeltaSecs >= 0) Icons.Default.FastForward else Icons.Default.FastRewind,
+                                contentDescription = null,
+                                tint = Color(0xFFFFD400),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${slideSign}${slideSeekDeltaSecs}s · ${formatVideoTimestamp(activeSlideTargetMs)} / ${formatVideoTimestamp(slideDurationMs)}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
                 }
             }
         }

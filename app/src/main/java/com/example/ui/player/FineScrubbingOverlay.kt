@@ -1,6 +1,8 @@
 package com.example.ui.player
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,20 +23,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.model.StreamData
 import com.example.model.VideoItem
 import com.example.util.PreviewFrameResolver
+import com.example.util.StoryboardPreviewHelper
+import com.example.util.StoryboardPreviewImage
 import kotlinx.coroutines.launch
 
 /**
@@ -56,14 +56,34 @@ fun FineScrubbingOverlay(
 ) {
     AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+        enter = fadeIn(tween(170)) + slideInVertically(
+            animationSpec = tween(220, easing = CubicBezierEasing(0.08f, 0.82f, 0.17f, 1.0f)),
+            initialOffsetY = { it / 2 }
+        ),
+        exit = fadeOut(tween(150)) + slideOutVertically(
+            animationSpec = tween(180),
+            targetOffsetY = { it / 2 }
+        ),
         modifier = modifier.fillMaxSize()
     ) {
         val context = LocalContext.current
-        val coroutineScope = rememberCoroutineScope()
+        val storyboard = streamData?.storyboard
+        val mediaUrl = remember(streamData) {
+            streamData?.selectedStreamOption?.videoUrl
+                ?: streamData?.selectedStreamOption?.videoStream?.url
+                ?: streamData?.videoUrl
+        }
+        val mediaHeaders = remember(streamData) {
+            streamData?.selectedStreamOption?.headers ?: emptyMap()
+        }
         var tempPositionMs by remember(currentPositionMs, isVisible) { mutableLongStateOf(currentPositionMs) }
         val safeDuration = durationMs.coerceAtLeast(10_000L)
+
+        LaunchedEffect(isVisible, storyboard) {
+            if (isVisible && storyboard != null) {
+                StoryboardPreviewHelper.prefetchStoryboardSheets(context, storyboard, maxSheetsToWarm = 6)
+            }
+        }
 
         // Resolve frame thumbnails
         val rawFrames = remember(streamData, previewItem) {
@@ -86,8 +106,12 @@ fun FineScrubbingOverlay(
             } else emptyList()
         }
 
-        val filmstripItems = remember(rawFrames, safeDuration) {
-            val count = if (rawFrames.size > 1) rawFrames.size else 16
+        val filmstripItems = remember(rawFrames, storyboard, safeDuration) {
+            val count = when {
+                rawFrames.size > 1 -> rawFrames.size
+                storyboard != null && storyboard.totalCount > 1 -> storyboard.totalCount.coerceIn(12, 36)
+                else -> 16
+            }
             (0 until count).map { i ->
                 val time = ((i.toDouble() / (count - 1).coerceAtLeast(1)) * safeDuration).toLong()
                 val img = if (rawFrames.isNotEmpty()) rawFrames[i % rawFrames.size] else streamData?.thumbnailUrl ?: ""
@@ -183,20 +207,21 @@ fun FineScrubbingOverlay(
                 // Center Magnified Live Preview Card
                 Box(
                     modifier = Modifier
-                        .width(200.dp)
-                        .height(115.dp)
+                        .width(210.dp)
+                        .height(118.dp)
                         .shadow(12.dp, RoundedCornerShape(12.dp))
                         .background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp))
                         .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(currentFrameImage)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Fine scrub frame",
-                        contentScale = ContentScale.Crop,
+                    StoryboardPreviewImage(
+                        positionMs = tempPositionMs,
+                        durationMs = safeDuration,
+                        storyboard = storyboard,
+                        fallbackFrames = rawFrames,
+                        fallbackThumbnailUrl = currentFrameImage.ifBlank { streamData?.thumbnailUrl ?: previewItem?.thumbnailUrl },
+                        mediaUrl = mediaUrl,
+                        mediaHeaders = mediaHeaders,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -221,7 +246,6 @@ fun FineScrubbingOverlay(
 
                 // Horizontal Filmstrip Scrubber Track
                 val listState = rememberLazyListState()
-                val currentFraction = (tempPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
                 LazyRow(
                     state = listState,
@@ -236,7 +260,7 @@ fun FineScrubbingOverlay(
                         val isNear = kotlin.math.abs(item.timeMs - tempPositionMs) < (safeDuration / filmstripItems.size)
                         Box(
                             modifier = Modifier
-                                .width(54.dp)
+                                .width(64.dp)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(6.dp))
                                 .border(
@@ -249,13 +273,12 @@ fun FineScrubbingOverlay(
                                     onScrubPositionChange(tempPositionMs)
                                 }
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(item.imageUrl)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                            StoryboardPreviewImage(
+                                positionMs = item.timeMs,
+                                durationMs = safeDuration,
+                                storyboard = storyboard,
+                                fallbackFrames = rawFrames,
+                                fallbackThumbnailUrl = item.imageUrl.ifBlank { streamData?.thumbnailUrl },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

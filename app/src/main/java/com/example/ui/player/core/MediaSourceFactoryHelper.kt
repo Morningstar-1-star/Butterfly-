@@ -246,6 +246,10 @@ object MediaSourceFactoryHelper {
                         reqHeaders["Referer"] = "https://www.eporner.com/"
                         if (!reqHeaders.keys.any { it.equals("Origin", ignoreCase = true) }) reqHeaders["Origin"] = "https://www.eporner.com"
                     }
+                    lowerTarget.contains("rutube") || lowerTarget.contains("rtbcdn") || streamData?.providerId == "rutube" -> {
+                        reqHeaders["Referer"] = "https://rutube.ru/"
+                        if (!reqHeaders.keys.any { it.equals("Origin", ignoreCase = true) }) reqHeaders["Origin"] = "https://rutube.ru"
+                    }
                     lowerTarget.contains("hanime") || lowerTarget.contains("hanime1") || lowerTarget.contains("hanime.tv") || streamData?.providerId == "hanime1" || streamData?.providerId == "hanime" -> {
                         val ref = if (lowerTarget.contains("hanime1")) "https://hanime1.me/" else "https://hanime.tv/"
                         reqHeaders["Referer"] = ref

@@ -21,7 +21,7 @@ import java.util.zip.ZipInputStream
  * Parses community-uploaded subtitles across 50+ languages with hearing-impaired badges.
  */
 class SubsceneProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

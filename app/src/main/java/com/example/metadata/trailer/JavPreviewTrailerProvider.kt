@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * Resolves DMM/Fanza Lite HLS / MP4 sample trailers, MGS sample previews, and high-res screenshot photo galleries.
  */
 class JavPreviewTrailerProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

@@ -57,7 +57,7 @@ object DecryptorProviderClient {
     private const val CACHE_TTL_MS = 5 * 60 * 1000L // 5 minutes brief metadata cache
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

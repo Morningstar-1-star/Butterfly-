@@ -19,7 +19,7 @@ object VidlinkExtractor {
     private const val BASE_URL = "https://vidlink.pro"
     private const val ENC_API = "https://enc-dec.app/api/enc-vidlink"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

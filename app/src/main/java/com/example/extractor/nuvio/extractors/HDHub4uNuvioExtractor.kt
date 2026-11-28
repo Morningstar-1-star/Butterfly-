@@ -18,7 +18,7 @@ object HDHub4uNuvioExtractor {
     private const val TAG = "HDHub4uNuvio"
     private const val PROVIDER_ID = "hdhub4u"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)

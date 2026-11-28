@@ -40,7 +40,7 @@ object SourceTagHelper {
 
         // 2. Strict non-YouTube platform exclusions (protect native providers from false YouTube tags)
         if (pid == "tencent" || pid == "vqq" || pid == "qq" ||
-            pid == "bilibili" || pid == "dailymotion" || pid == "vimeo" ||
+            pid == "bilibili" || pid == "dailymotion" || pid == "rutube" || pid == "vimeo" ||
             pid == "twitch" || pid == "bigo" || pid == "bigolive" ||
             pid == "olamovies" || pid == "ola" ||
             pid == "bunkr" || pid == "mega" || pid == "telegram" ||
@@ -91,6 +91,7 @@ object SourceTagHelper {
 
         if (vidLower.contains("bilibili.com") ||
             vidLower.contains("dailymotion.com") ||
+            vidLower.contains("rutube.ru") ||
             vidLower.contains("vimeo.com") ||
             vidLower.contains("twitch.tv") ||
             vidLower.contains("archive.org") ||
@@ -209,6 +210,17 @@ object SourceTagHelper {
                 backgroundColor = bgColor,
                 contentColor = contentColor,
                 providerIdKey = "bilibili"
+            )
+        }
+
+        // RuTube
+        if (pid == "rutube" || vid.contains("rutube.ru") || vid.startsWith("rutube:") || thumb.contains("rtbcdn.ru")) {
+            val (bgColor, contentColor) = getBrandColors("RuTube")
+            return SourceBadge(
+                name = "RuTube",
+                backgroundColor = bgColor,
+                contentColor = contentColor,
+                providerIdKey = "rutube"
             )
         }
 
@@ -470,6 +482,7 @@ object SourceTagHelper {
             s.contains("sonyliv") -> "sonyliv"
             s.contains("hotstar") -> "hotstar"
             s.contains("dailymotion") -> "dailymotion"
+            s.contains("rutube") -> "rutube"
             s.contains("twitch") -> "twitch"
             s.contains("bilibili") -> "bilibili"
             s.contains("tencent") -> "tencent"
@@ -528,6 +541,7 @@ object SourceTagHelper {
             s.contains("crunchyroll") -> Pair(Color(0xFFF47521), Color.White) // Crunchyroll Brand Orange
             s.contains("sonyliv") -> Pair(Color(0xFF4A148C), Color.White)     // SonyLIV Brand Royal Purple
             s.contains("dailymotion") -> Pair(Color(0xFF0066DC), Color.White)
+            s.contains("rutube") -> Pair(Color(0xFF001C3D), Color(0xFFFF3B30))
             s.contains("twitch") -> Pair(Color(0xFF9146FF), Color.White)
             s.contains("bigo") -> Pair(Color(0xFF00B0FF), Color.White)
             s.contains("bilibili") -> Pair(Color(0xFF00AEEC), Color.White)
@@ -635,6 +649,10 @@ object SourceTagHelper {
         }
         if ((target == "dailymotion" || target == "dm") &&
             (pId == "dailymotion" || pId == "dm")) {
+            return true
+        }
+        if ((target == "rutube" || target == "rt") &&
+            (pId == "rutube" || pId == "rt")) {
             return true
         }
         if ((target == "hotstar" || target == "jiohotstar" || target == "hotstarseries") &&

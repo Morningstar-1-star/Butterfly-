@@ -48,7 +48,7 @@ class DownloadWorker(
         private const val NOTIFICATION_ID_BASE = 100000
     }
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.mediaClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)

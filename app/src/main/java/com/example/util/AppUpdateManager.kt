@@ -63,14 +63,14 @@ object AppUpdateManager {
     private val _isSyncingScripts = MutableStateFlow(false)
     val isSyncingScripts: StateFlow<Boolean> = _isSyncingScripts.asStateFlow()
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
-    private val noRedirectHttpClient = OkHttpClient.Builder()
+    private val noRedirectHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)

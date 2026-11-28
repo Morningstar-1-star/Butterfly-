@@ -23,8 +23,7 @@ object GoogleDriveProvider {
     private const val TAG = "GoogleDriveProvider"
     const val PROVIDER_ID = "googledrive"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)

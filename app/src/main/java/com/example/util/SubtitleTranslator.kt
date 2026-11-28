@@ -24,7 +24,7 @@ data class SubtitleCue(
 object SubtitleTranslator {
     private const val TAG = "SubtitleTranslator"
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

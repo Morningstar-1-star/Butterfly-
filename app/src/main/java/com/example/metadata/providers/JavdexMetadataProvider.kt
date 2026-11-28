@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * Scrapes metadata and actor index from Jav321 and Airav mirror APIs.
  */
 class JavdexMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

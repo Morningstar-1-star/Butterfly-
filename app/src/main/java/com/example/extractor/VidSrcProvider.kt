@@ -28,7 +28,7 @@ object VidSrcProvider {
     const val PROVIDER_ID = "vidsrc"
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

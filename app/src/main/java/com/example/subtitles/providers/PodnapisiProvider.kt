@@ -22,7 +22,7 @@ import java.util.zip.ZipInputStream
  * Parses multilingual community subtitles, hearing impaired badges, and season/episode matches.
  */
 class PodnapisiProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

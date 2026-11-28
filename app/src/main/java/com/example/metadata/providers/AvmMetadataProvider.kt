@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * Specializes in DMM / Fanza scraping with direct contentId parsing, official sample trailers, and FC2/MGS scraping.
  */
 class AvmMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

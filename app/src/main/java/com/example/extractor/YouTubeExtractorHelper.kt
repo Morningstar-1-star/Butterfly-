@@ -64,6 +64,8 @@ object YouTubeExtractorHelper {
     }
 
     private val streamResolutionCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, StreamData>>()
+    private val inFlightResolutions = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<ExtractionResult>>()
+    private val extractionScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private const val RESOLUTION_CACHE_TTL_MS = 600_000L // 10 minutes
 
     fun getCachedStream(providerId: String?, urlOrId: String): StreamData? {
@@ -241,6 +243,19 @@ object YouTubeExtractorHelper {
             Log.w(TAG, "NewPipe search failed for '$cleanQuery': ${e.message}")
         }
 
+        // Step 2: yt-dlp YouTube search fallback if NewPipe fails or returns empty
+        if (context != null) {
+            try {
+                val ytDlpResults = YtDlpResolver.search(context, cleanQuery, limit = 20, providerId = "youtube")
+                if (ytDlpResults.isNotEmpty()) {
+                    Log.i(TAG, "Fetched ${ytDlpResults.size} search results for '$cleanQuery' via yt-dlp fallback")
+                    return@withContext ytDlpResults
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "yt-dlp search fallback note for '$cleanQuery': ${e.message}")
+            }
+        }
+
         emptyList()
     }
 
@@ -319,14 +334,32 @@ object YouTubeExtractorHelper {
         )
     }
 
-    suspend fun resolveStream(urlOrId: String, context: Context? = null, providerId: String? = null): ExtractionResult = withContext(Dispatchers.IO) {
+    suspend fun resolveStream(urlOrId: String, context: Context? = null, providerId: String? = null): ExtractionResult {
         val cached = getCachedStream(providerId, urlOrId)
         if (cached != null) {
             Log.i(TAG, "Returning cached stream for $urlOrId (provider: $providerId)")
-            return@withContext ExtractionResult.Success(cached)
+            return ExtractionResult.Success(cached)
         }
 
-        val result = resolveStreamInternal(urlOrId, context, providerId)
+        val cacheKey = "${providerId ?: ""}_$urlOrId"
+        val existingDeferred = inFlightResolutions[cacheKey]
+        if (existingDeferred != null && existingDeferred.isActive) {
+            return existingDeferred.await()
+        }
+
+        val newDeferred = extractionScope.async(kotlinx.coroutines.CoroutineStart.LAZY) {
+            resolveStreamInternal(urlOrId, context, providerId)
+        }
+        val activeDeferred = inFlightResolutions.putIfAbsent(cacheKey, newDeferred)
+            ?.takeIf { it.isActive }
+            ?: newDeferred
+
+        val result = try {
+            activeDeferred.await()
+        } finally {
+            inFlightResolutions.remove(cacheKey, activeDeferred)
+        }
+
         if (result is ExtractionResult.Success) {
             val data = result.streamData
             cacheStream(providerId, urlOrId, data)
@@ -337,7 +370,7 @@ object YouTubeExtractorHelper {
                 }
             }
         }
-        result
+        return result
     }
 
     private suspend fun resolveStreamInternal(urlOrId: String, context: Context? = null, providerId: String? = null): ExtractionResult = withContext(Dispatchers.IO) {
@@ -465,15 +498,42 @@ object YouTubeExtractorHelper {
             )
         }
 
-        val isEporner = providerId == "eporner" || urlOrId.contains("eporner.com")
+        val isEporner = providerId == "eporner" || urlOrId.contains("eporner.com", ignoreCase = true) || urlOrId.startsWith("eporner:", ignoreCase = true)
         if (isEporner) {
             val epornerData = EpornerProvider.getStreamData(urlOrId, context)
             if (epornerData != null) {
-                Log.i(TAG, "Resolved via EpornerProvider (yt-dlp) for $urlOrId")
+                Log.i(TAG, "Resolved via EpornerProvider for $urlOrId")
                 return@withContext ExtractionResult.Success(epornerData)
             } else if (context != null) {
-                Log.i(TAG, "Routing Eporner to YtDlpResolver for $urlOrId")
-                return@withContext YtDlpResolver.extractStreamInfo(context, urlOrId)
+                val epVid = EpornerProvider.extractVideoId(urlOrId)
+                val fullEpUrl = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else "https://www.eporner.com/video-$epVid/"
+                Log.i(TAG, "Routing Eporner to YtDlpResolver for $fullEpUrl")
+                val ytRes = YtDlpResolver.extractStreamInfo(context, fullEpUrl)
+                if (ytRes is ExtractionResult.Success) {
+                    return@withContext ExtractionResult.Success(
+                        ytRes.streamData.copy(providerId = EpornerProvider.PROVIDER_ID)
+                    )
+                }
+                return@withContext ytRes
+            }
+        }
+
+        val isRutube = providerId == "rutube" || RutubeProvider.isRutubeIdentifier(urlOrId)
+        if (isRutube) {
+            val rtData = RutubeProvider.getStreamData(urlOrId, context)
+            if (rtData != null && rtData.availableStreamOptions.isNotEmpty()) {
+                Log.i(TAG, "Resolved via RutubeProvider for $urlOrId")
+                return@withContext ExtractionResult.Success(rtData)
+            } else if (context != null) {
+                val rtId = RutubeProvider.extractVideoId(urlOrId)
+                val fullRtUrl = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else "https://rutube.ru/video/$rtId/"
+                val rtYtdl = YtDlpResolver.extractStreamInfo(context, fullRtUrl)
+                if (rtYtdl is ExtractionResult.Success) {
+                    return@withContext ExtractionResult.Success(
+                        rtYtdl.streamData.copy(providerId = RutubeProvider.PROVIDER_ID)
+                    )
+                }
+                return@withContext rtYtdl
             }
         }
 
@@ -1188,7 +1248,9 @@ object YouTubeExtractorHelper {
                     NewPipe.init(DownloaderImpl.getInstance())
                 } catch (ignored: Exception) {}
 
-                val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
+                val streamInfo = kotlinx.coroutines.withTimeoutOrNull(9500L) {
+                    StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
+                } ?: throw java.util.concurrent.TimeoutException("NewPipe StreamInfo timeout after 9.5s")
                 val title = streamInfo.name ?: "YouTube Video"
                 val uploader = streamInfo.uploaderName ?: "YouTube"
                 val desc = streamInfo.description?.getContent() ?: ""
@@ -1368,10 +1430,35 @@ object YouTubeExtractorHelper {
                         )
                     }
 
+                    val bestStoryboardSpec = try {
+                        val fs = streamInfo.previewFrames
+                            ?.filter { !it.urls.isNullOrEmpty() && it.frameWidth > 0 && it.frameHeight > 0 && it.durationPerFrame > 0 }
+                            ?.maxByOrNull { it.frameWidth * it.frameHeight }
+                        if (fs != null) {
+                            StoryboardSpec(
+                                sheetUrls = fs.urls,
+                                frameWidth = fs.frameWidth,
+                                frameHeight = fs.frameHeight,
+                                totalCount = fs.totalCount,
+                                durationPerFrameMs = fs.durationPerFrame,
+                                framesPerPageX = fs.framesPerPageX.coerceAtLeast(1),
+                                framesPerPageY = fs.framesPerPageY.coerceAtLeast(1)
+                            )
+                        } else null
+                    } catch (_: Exception) {
+                        null
+                    }
+
+                    val deArrowTitle = if (context != null && com.example.util.PlaybackPreferences.getInstance(context).deArrowEnabled.value) {
+                        kotlinx.coroutines.withTimeoutOrNull(850L) {
+                            com.example.util.DeArrowHelper.fetchBranding(videoId)?.cleanTitle
+                        }?.takeIf { it.isNotBlank() }
+                    } else null
+
                     val streamData = StreamData(
                         videoId = videoId,
                         videoUrl = bestOption.videoUrl ?: "",
-                        title = title,
+                        title = deArrowTitle ?: title,
                         channelName = uploader,
                         channelAvatarUrl = uploaderAvatar,
                         subscriberCountText = subCountText,
@@ -1393,7 +1480,8 @@ object YouTubeExtractorHelper {
                         chapters = com.example.extractor.chapters.YTCustomChapters.extractChapters(
                             description = desc,
                             durationMs = (streamInfo.duration ?: 0L) * 1000L
-                        )
+                        ),
+                        storyboard = bestStoryboardSpec
                     )
                     Log.i(TAG, "NewPipe extraction success: ${sortedOptions.size} formats available. Selected: ${bestOption.qualityLabel}")
                     cacheStream("youtube", videoId, streamData)
@@ -1537,7 +1625,7 @@ object YouTubeExtractorHelper {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            val client = okhttp3.OkHttpClient.Builder()
+            val client = com.example.util.NetworkManager.scraperClient.newBuilder()
                 .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
@@ -1574,7 +1662,7 @@ object YouTubeExtractorHelper {
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                     .build()
 
-                val client = okhttp3.OkHttpClient.Builder()
+                val client = com.example.util.NetworkManager.scraperClient.newBuilder()
                     .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
                     .build()

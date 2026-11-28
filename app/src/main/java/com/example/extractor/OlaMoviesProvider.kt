@@ -189,6 +189,13 @@ object OlaMoviesProvider {
         }
     }
 
+    private fun isUpstreamOriginDown(status: Int, html: String): Boolean {
+        return status in 520..530 ||
+            html.contains("Connection timed out", ignoreCase = true) ||
+            html.contains("error code: 522", ignoreCase = true) ||
+            html.contains("error code: 1016", ignoreCase = true)
+    }
+
     private fun isCloudflareChallenge(status: Int, html: String): Boolean {
         if (status == 403 || status == 503) return true
         if (html.isBlank()) return false
@@ -900,9 +907,14 @@ object OlaMoviesProvider {
         if (isWorkerAllowedHost(url)) {
             try {
                 val (status, html) = workerGet(url, mapOf("Referer" to "$baseUrl/"))
+                if (isUpstreamOriginDown(status, html)) {
+                    throw OlaMoviesException("OlaMovies link shortener server is offline (HTTP $status).")
+                }
                 if (status in 200..399 && !isCloudflareChallenge(status, html) && html.isNotBlank()) {
                     return Triple(status, url, html)
                 }
+            } catch (e: OlaMoviesException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Worker fetchShortenerPage note for $url: ${e.message}")
             }
@@ -1512,7 +1524,7 @@ object OlaMoviesProvider {
                             if (cleanTitle.isNotBlank()) {
                                 jobs += launch {
                                     try {
-                                        val unified = withTimeoutOrNull(9000L) {
+                                        val unified = withTimeoutOrNull(22000L) {
                                             com.example.vega.VegaProviderClient.resolveUnified(
                                                 title = cleanTitle,
                                                 tmdbId = tmdbId,
@@ -1633,10 +1645,13 @@ object OlaMoviesProvider {
         var lastResolveError: String? = null
         val cinemaOptions = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
 
-        val cleanSearchTitle = meta.title
-            .replace(Regex("""\s*\(\d{4}\).*"""), "")
-            .replace(Regex("""\s*Download.*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+        val cleanSearchTitle = com.example.util.TMDBHelper.cleanTitleForSearch(meta.title)
+            .ifBlank {
+                meta.title
+                    .replace(Regex("""\s*\(\d{4}\).*"""), "")
+                    .replace(Regex("""\s*Download.*$""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+            }
         val year = Regex("""\b(19\d{2}|20\d{2})\b""").find(meta.title)?.value?.toIntOrNull()
 
         coroutineScope {
@@ -1655,7 +1670,8 @@ object OlaMoviesProvider {
                             lastResolveError = e.message
                             Log.w(TAG, "Candidate link note (${candidate.title} - ${candidate.link}): ${e.message}")
                             if (e.message?.contains("shortener", ignoreCase = true) == true ||
-                                e.message?.contains("Cloudflare", ignoreCase = true) == true
+                                e.message?.contains("Cloudflare", ignoreCase = true) == true ||
+                                e.message?.contains("offline", ignoreCase = true) == true
                             ) break
                         }
                     }
@@ -1735,10 +1751,10 @@ object OlaMoviesProvider {
                             }
                         }
 
-                        if (cleanSearchTitle.isNotBlank()) {
+                        if (cleanSearchTitle.isNotBlank() || tmdbId.isNotBlank()) {
                             launch {
                                 try {
-                                    val serverStreams = withTimeoutOrNull(9000L) {
+                                    val serverStreams = withTimeoutOrNull(22000L) {
                                         com.example.vega.VegaProviderClient.resolveUnified(
                                             title = cleanSearchTitle,
                                             tmdbId = tmdbId,

@@ -17,8 +17,7 @@ import java.util.regex.Pattern
 object MultiSourceProvider {
     private const val TAG = "MultiSourceProvider"
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.example.util.SecureDnsManager.appDns)
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -69,6 +68,7 @@ object MultiSourceProvider {
             "cammodels" -> CamModelsProvider.getHome(limit, page)
             "chaturbate" -> ChaturbateProvider.getHome(limit, page)
             "dailymotion" -> DailymotionProvider.getHome(limit, page)
+            "rutube" -> RutubeProvider.getHome(limit, page)
             "vimeo" -> getVimeoHome(limit, page)
             "bilibili" -> getBilibiliHome(page, limit)
             "pornhub" -> PornhubProvider.getHome(limit, page)
@@ -142,6 +142,7 @@ object MultiSourceProvider {
             "cammodels" -> CamModelsProvider.search(query, limit, page)
             "chaturbate" -> ChaturbateProvider.search(query, limit, page)
             "dailymotion" -> DailymotionProvider.search(query, limit, page)
+            "rutube" -> RutubeProvider.search(query, limit, page)
             "vimeo" -> searchVimeo(query, limit)
             "bilibili" -> searchBilibili(query, page, limit)
             "pornhub" -> PornhubProvider.search(query, limit, page)

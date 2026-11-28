@@ -20,7 +20,7 @@ object VideasyExtractor {
     private const val PLAYER_URL = "https://player.videasy.net"
     private val MAGIC = byteArrayOf(109, 118, 109, 49) // "mvm1"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.util.NetworkManager.scraperClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * Scrapes metadata, covers, sample preview images, and cast info from JavBus.
  */
 class JavBusMetadataProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = com.example.util.NetworkManager.apiClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)

@@ -373,24 +373,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun setupHighRefreshRate() {
-        try {
-            val currentWindow = window
-            val params = currentWindow.attributes
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                display?.supportedModes?.maxByOrNull { it.refreshRate }?.let { maxMode ->
-                    params.preferredDisplayModeId = maxMode.modeId
+    companion object {
+        fun applyRefreshRate(activity: android.app.Activity, preferredHz: Int) {
+            try {
+                val currentWindow = activity.window
+                val params = currentWindow.attributes
+                val modes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    activity.display?.supportedModes
+                } else {
+                    @Suppress("DEPRECATION")
+                    currentWindow.windowManager.defaultDisplay?.supportedModes
                 }
-            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                @Suppress("DEPRECATION")
-                currentWindow.windowManager.defaultDisplay?.supportedModes?.maxByOrNull { it.refreshRate }?.let { maxMode ->
-                    params.preferredDisplayModeId = maxMode.modeId
+                val chosenMode = if (modes != null && modes.isNotEmpty()) {
+                    if (preferredHz <= 0) {
+                        modes.maxByOrNull { it.refreshRate }
+                    } else {
+                        modes.minByOrNull { kotlin.math.abs(it.refreshRate - preferredHz.toFloat()) }
+                    }
+                } else null
+                if (chosenMode != null) {
+                    params.preferredDisplayModeId = chosenMode.modeId
+                    currentWindow.attributes = params
                 }
+            } catch (_: Exception) {
+                // High refresh rate optional
             }
-            currentWindow.attributes = params
-        } catch (e: Exception) {
-            // High refresh rate optional
         }
+    }
+
+    private fun setupHighRefreshRate() {
+        val hz = try {
+            com.example.util.PlaybackPreferences.getInstance(this).preferredRefreshRateHz.value
+        } catch (_: Throwable) { 0 }
+        applyRefreshRate(this, hz)
     }
 }
 

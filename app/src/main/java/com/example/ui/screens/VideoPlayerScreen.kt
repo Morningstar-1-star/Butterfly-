@@ -252,7 +252,7 @@ fun VideoPlayerScreen(
                 (currentVideoItem != null && (viewModel.isAdultVideoItem(currentVideoItem) || viewModel.isAdultProviderId(currentVideoItem.providerId))) ||
                 (currentStreamData != null && (viewModel.isAdultSearchQuery(currentStreamData.title) || viewModel.isAdultProviderId(currentStreamData.providerId)))
 
-        if (hasFinalizedRelatedForVideo && relatedContent.isNotEmpty() && streamRelated.isEmpty()) {
+        if (hasFinalizedRelatedForVideo && relatedContent.size >= (streamRelated.size + playerRecommendations.size) && playerRecommendations.isNotEmpty()) {
             return@LaunchedEffect
         }
 
@@ -358,13 +358,9 @@ fun VideoPlayerScreen(
     val playerScale = 1.0f - (dragFraction * 0.45f)
     val playerTranslationX = dragFraction * (with(density) { 65.dp.toPx() })
     val playerTranslationY = currentDragY
-    val playerCornerDp = (dragFraction * 14).dp
     val bgOverlayAlpha = (1.0f - dragFraction * 1.3f).coerceIn(0f, 1f)
 
     val minimizePlayerAction: () -> Unit = {
-        coroutineScope.launch {
-            dragOffsetY.snapTo(0f)
-        }
         onBackClick()
     }
 
@@ -613,7 +609,7 @@ fun VideoPlayerScreen(
         }
     }
 
-    val isAutoplayActive by playbackPrefs.autoplayNextVideo.collectAsState()
+    val autoplayMode by playbackPrefs.autoplayMode.collectAsState()
 
     fun navigateToNextVideo() {
         if (nextEpisodeData != null) {
@@ -657,54 +653,69 @@ fun VideoPlayerScreen(
 
     LaunchedEffect(playbackEnded) {
         if (playbackEnded) {
-            if (isAutoplayActive) {
-                navigateToNextVideo()
-            } else if (nextEpisodeData != null) {
-                playNextEpisodeAction()
+            when (autoplayMode) {
+                "OFF" -> { /* Stop cleanly after video finishes */ }
+                "SMART_QUEUE" -> {
+                    if (nextEpisodeData != null) {
+                        playNextEpisodeAction()
+                    } else if (viewModel.playbackQueue.value.isNotEmpty()) {
+                        viewModel.playNextInQueue()
+                    }
+                }
+                else -> {
+                    if (nextEpisodeData != null) {
+                        playNextEpisodeAction()
+                    } else {
+                        navigateToNextVideo()
+                    }
+                }
             }
         }
     }
 
-    val playerMovableContent = remember(
-        selectedOption,
-        currentStreamData,
-        selectedCaption,
-        currentVideoItem,
-        providerId,
-        isPlaying,
-        activeVideoId,
-        initialPositionMs,
-        failedSourceLogs,
-        isPortraitExpanded,
-        expandProgress,
-        nextEpisodeData
-    ) {
+    val latestSelectedOption by rememberUpdatedState(selectedOption)
+    val latestStreamData by rememberUpdatedState(currentStreamData)
+    val latestExtractionResult by rememberUpdatedState(extractionResult)
+    val latestSelectedCaption by rememberUpdatedState(selectedCaption)
+    val latestCurrentVideoItem by rememberUpdatedState(currentVideoItem)
+    val latestProviderId by rememberUpdatedState(providerId)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestActiveVideoId by rememberUpdatedState(activeVideoId)
+    val latestInitialPositionMs by rememberUpdatedState(initialPositionMs)
+    val latestFailedSourceLogs by rememberUpdatedState(failedSourceLogs)
+    val latestIsPortraitExpanded by rememberUpdatedState(isPortraitExpanded)
+    val latestExpandProgress by rememberUpdatedState(expandProgress)
+    val latestNextEpisodeData by rememberUpdatedState(nextEpisodeData)
+    val latestOnBackClick by rememberUpdatedState(onBackClick)
+
+    val playerMovableContent = remember {
         movableContentOf { modifier: Modifier, isLandscapeMode: Boolean ->
+            val resolvedExtractionSuccess = (latestExtractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData
             UniversalVideoPlayer(
-                streamOption = selectedOption,
-                hlsUrl = currentStreamData?.hlsUrl ?: (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData?.hlsUrl,
-                captionOption = selectedCaption,
-                streamData = currentStreamData ?: (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData,
-                previewItem = currentVideoItem,
-                chapters = currentStreamData?.chapters ?: (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData?.chapters ?: emptyList(),
-                providerId = providerId,
-                isPlaying = isPlaying,
-                videoId = activeVideoId,
-                initialPositionMs = initialPositionMs,
-                availableStreamOptions = currentStreamData?.availableStreamOptions ?: (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData?.availableStreamOptions ?: emptyList(),
+                streamOption = latestSelectedOption,
+                hlsUrl = latestStreamData?.hlsUrl ?: resolvedExtractionSuccess?.hlsUrl,
+                captionOption = latestSelectedCaption,
+                streamData = latestStreamData ?: resolvedExtractionSuccess,
+                previewItem = latestCurrentVideoItem,
+                chapters = latestStreamData?.chapters ?: resolvedExtractionSuccess?.chapters ?: emptyList(),
+                providerId = latestProviderId,
+                isPlaying = latestIsPlaying,
+                videoId = latestActiveVideoId,
+                initialPositionMs = latestInitialPositionMs,
+                availableStreamOptions = latestStreamData?.availableStreamOptions ?: resolvedExtractionSuccess?.availableStreamOptions ?: emptyList(),
                 onSelectStreamOption = { option -> viewModel.selectStreamOption(option) },
-                failedSourceLogs = failedSourceLogs,
+                failedSourceLogs = latestFailedSourceLogs,
                 onProgressUpdate = { pos, dur ->
-                    activeVideoId?.let { id -> viewModel.recordWatchProgress(id, pos, dur) }
+                    latestActiveVideoId?.let { id -> viewModel.recordWatchProgress(id, pos, dur) }
                 },
                 onBackClick = {
-                    if (!isLandscapeMode && (isPortraitExpanded || expandProgress > 0.05f)) {
+                    if (!isLandscapeMode && (latestIsPortraitExpanded || latestExpandProgress > 0.05f)) {
                         collapsePortraitAction()
                     } else {
-                        minimizePlayerAction()
+                        latestOnBackClick()
                     }
                 },
-                nextEpisodeData = nextEpisodeData,
+                nextEpisodeData = latestNextEpisodeData,
                 onPlayNextEpisode = playNextEpisodeAction,
                 onNextClick = {
                     navigateToNextVideo()
@@ -715,10 +726,10 @@ fun VideoPlayerScreen(
                 onOpenRelatedVideos = {
                     showLandscapeRelatedDrawer = true
                 },
-                isPortraitExpanded = if (!isLandscapeMode) (isPortraitExpanded || expandProgress > 0.05f) else false,
+                isPortraitExpanded = if (!isLandscapeMode) (latestIsPortraitExpanded || latestExpandProgress > 0.05f) else false,
                 onTogglePortraitExpanded = {
                     coroutineScope.launch {
-                        if (isPortraitExpanded || expandProgress > 0.5f) {
+                        if (latestIsPortraitExpanded || portraitExpandProgress.value > 0.5f) {
                             isPortraitExpanded = false
                             portraitExpandProgress.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
                         } else {
@@ -754,17 +765,17 @@ fun VideoPlayerScreen(
                     }
                 },
                 onSwipeDownDrag = { deltaY ->
-                    if (!isLandscapeMode && !isPortraitExpanded && expandProgress < 0.05f) {
+                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f) {
                         coroutineScope.launch {
                             dragOffsetY.snapTo((dragOffsetY.value + deltaY).coerceAtLeast(0f))
                         }
                     }
                 },
                 onSwipeDownEnd = { accumulatedDy ->
-                    if (!isLandscapeMode && !isPortraitExpanded && expandProgress < 0.05f) {
+                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f) {
                         coroutineScope.launch {
                             if (dragOffsetY.value > minimizeThresholdPx || accumulatedDy > 40f) {
-                                minimizePlayerAction()
+                                latestOnBackClick()
                             } else {
                                 dragOffsetY.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow))
                             }
@@ -850,6 +861,7 @@ fun VideoPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         // PORTRAIT VIDEO PLAYER VIEW (Expands from 16:9 to Fullscreen Portrait)
+                        val miniDragCornerShape = remember { RoundedCornerShape(14.dp) }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -861,8 +873,12 @@ fun VideoPlayerScreen(
                                         scaleX = playerScale
                                         scaleY = playerScale
                                         transformOrigin = TransformOrigin(0.5f, 0.0f)
-                                        shape = RoundedCornerShape(playerCornerDp)
-                                        clip = true
+                                        if (dragFraction > 0.02f) {
+                                            shape = miniDragCornerShape
+                                            clip = true
+                                        } else {
+                                            clip = false
+                                        }
                                         alpha = if (dragFraction > 0.95f) 1.0f - ((dragFraction - 0.95f) * 20f).coerceIn(0f, 1f) else 1.0f
                                     }
                                 }
@@ -1495,6 +1511,9 @@ fun VideoPlayerScreen(
                                             onClick = {
                                                 viewModel.playVideo(video)
                                             },
+                                            onClickWithOrigin = { originY ->
+                                                viewModel.playVideo(video, originY = originY)
+                                            },
                                             onChannelClick = { channelName -> viewModel.openChannel(channelName) },
                                             onNotInterested = { v -> viewModel.markNotInterested(v) },
                                             onPlayNextInQueue = { v -> viewModel.playNextInQueue(v) },
@@ -1503,6 +1522,15 @@ fun VideoPlayerScreen(
                                             onDownload = { v -> viewModel.showDownloadSheet(v) }
                                         )
                                     }
+                                }
+                            } else if (isLoadingPlayerRecs || isExtracting) {
+                                items(3, key = { "rel_skel_$it" }) {
+                                    com.example.ui.components.VideoCardSkeleton(
+                                        shimmerBrush = com.example.ui.components.rememberShimmerBrush(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 10.dp)
+                                    )
                                 }
                             }
 

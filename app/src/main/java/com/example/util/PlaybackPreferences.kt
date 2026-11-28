@@ -45,7 +45,46 @@ class PlaybackPreferences private constructor(context: Context) {
     fun setAutoplayNextVideo(enabled: Boolean) {
         _autoplayNextVideo.value = enabled
         prefs.edit().putBoolean("autoplay_next_video", enabled).apply()
+        val mode = if (enabled) "SMART_QUEUE" else "OFF"
+        _autoplayMode.value = mode
+        prefs.edit().putString(KEY_AUTOPLAY_MODE, mode).apply()
     }
+
+    private val _autoplayMode = MutableStateFlow(
+        prefs.getString(
+            KEY_AUTOPLAY_MODE,
+            if (prefs.getBoolean("autoplay_next_video", true)) "SMART_QUEUE" else "OFF"
+        ) ?: "SMART_QUEUE"
+    )
+    val autoplayMode: StateFlow<String> = _autoplayMode.asStateFlow()
+
+    private val _skipSilenceEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_SKIP_SILENCE_ENABLED, false)
+    )
+    val skipSilenceEnabled: StateFlow<Boolean> = _skipSilenceEnabled.asStateFlow()
+
+    private val _audioDelayMs = MutableStateFlow(
+        prefs.getInt(KEY_AUDIO_DELAY_MS, 0)
+    )
+    val audioDelayMs: StateFlow<Int> = _audioDelayMs.asStateFlow()
+
+    private val _sanitizeShareLinks = MutableStateFlow(
+        prefs.getBoolean(KEY_SANITIZE_SHARE_LINKS, true)
+    )
+    val sanitizeShareLinks: StateFlow<Boolean> = _sanitizeShareLinks.asStateFlow()
+
+    private val _deArrowEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_DEARROW_ENABLED, false)
+    )
+    val deArrowEnabled: StateFlow<Boolean> = _deArrowEnabled.asStateFlow()
+
+    private val _preferredRefreshRateHz = MutableStateFlow(
+        prefs.getInt(KEY_PREFERRED_REFRESH_RATE_HZ, 0)
+    )
+    val preferredRefreshRateHz: StateFlow<Int> = _preferredRefreshRateHz.asStateFlow()
+
+    private val _loopCountTarget = MutableStateFlow(0)
+    val loopCountTarget: StateFlow<Int> = _loopCountTarget.asStateFlow()
 
     // Quality, Codec & Decoder Settings (From User Prompt & Screenshot 2)
     private val _prioritizeVideoQuality = MutableStateFlow(
@@ -82,6 +121,12 @@ class PlaybackPreferences private constructor(context: Context) {
         prefs.getBoolean(KEY_FORCE_ORIGINAL_AUDIO_LANGUAGE, false)
     )
     val forceOriginalAudioLanguage: StateFlow<Boolean> = _forceOriginalAudioLanguage.asStateFlow()
+
+    init {
+        com.example.ui.player.audio.AudioEnhancementEngine.bypassDrc = _disableDrcAudio.value
+        com.example.ui.player.audio.AudioEnhancementEngine.audioDelayMs = _audioDelayMs.value
+        VideoShareHelper.sanitizeLinksEnabled = _sanitizeShareLinks.value
+    }
 
     private val _customPlaybackSpeedMenu = MutableStateFlow(
         prefs.getBoolean(KEY_CUSTOM_PLAYBACK_SPEED_MENU, true)
@@ -156,6 +201,7 @@ class PlaybackPreferences private constructor(context: Context) {
 
     fun setDisableDrcAudio(disabled: Boolean) {
         _disableDrcAudio.value = disabled
+        com.example.ui.player.audio.AudioEnhancementEngine.bypassDrc = disabled
         prefs.edit().putBoolean(KEY_DISABLE_DRC_AUDIO, disabled).apply()
     }
 
@@ -231,6 +277,56 @@ class PlaybackPreferences private constructor(context: Context) {
         prefs.edit().putInt(KEY_DOUBLE_TAP_SEEK_SECONDS, seconds).apply()
     }
 
+    fun setAutoplayMode(mode: String) {
+        val valid = when (mode) {
+            "ALL", "OFF", "SMART_QUEUE" -> mode
+            else -> "SMART_QUEUE"
+        }
+        _autoplayMode.value = valid
+        _autoplayNextVideo.value = (valid != "OFF")
+        prefs.edit()
+            .putString(KEY_AUTOPLAY_MODE, valid)
+            .putBoolean("autoplay_next_video", valid != "OFF")
+            .apply()
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        _skipSilenceEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_SKIP_SILENCE_ENABLED, enabled).apply()
+        com.example.ui.player.GlobalPlayerManager.setSkipSilenceEnabled(enabled)
+    }
+
+    fun setAudioDelayMs(delayMs: Int) {
+        val clamped = delayMs.coerceIn(0, 500)
+        _audioDelayMs.value = clamped
+        com.example.ui.player.audio.AudioEnhancementEngine.audioDelayMs = clamped
+        prefs.edit().putInt(KEY_AUDIO_DELAY_MS, clamped).apply()
+    }
+
+    fun setSanitizeShareLinks(enabled: Boolean) {
+        _sanitizeShareLinks.value = enabled
+        VideoShareHelper.sanitizeLinksEnabled = enabled
+        prefs.edit().putBoolean(KEY_SANITIZE_SHARE_LINKS, enabled).apply()
+    }
+
+    fun setDeArrowEnabled(enabled: Boolean) {
+        _deArrowEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DEARROW_ENABLED, enabled).apply()
+    }
+
+    fun setPreferredRefreshRateHz(hz: Int) {
+        val valid = when (hz) {
+            60, 90, 120 -> hz
+            else -> 0
+        }
+        _preferredRefreshRateHz.value = valid
+        prefs.edit().putInt(KEY_PREFERRED_REFRESH_RATE_HZ, valid).apply()
+    }
+
+    fun setLoopCountTarget(count: Int) {
+        _loopCountTarget.value = count
+    }
+
     fun getEffectiveSpeed(isMusic: Boolean): Float {
         if (isMusic && _disableSpeedForMusic.value) {
             return 1.0f
@@ -264,6 +360,12 @@ class PlaybackPreferences private constructor(context: Context) {
         private const val KEY_SPEED_CHANGE_NOTIFICATIONS = "speed_change_notifications"
         private const val KEY_DEFAULT_RESOLUTION = "default_resolution"
         private const val KEY_DOUBLE_TAP_SEEK_SECONDS = "double_tap_seek_seconds"
+        private const val KEY_AUTOPLAY_MODE = "autoplay_mode"
+        private const val KEY_SKIP_SILENCE_ENABLED = "skip_silence_enabled"
+        private const val KEY_AUDIO_DELAY_MS = "audio_delay_ms"
+        private const val KEY_SANITIZE_SHARE_LINKS = "sanitize_share_links"
+        private const val KEY_DEARROW_ENABLED = "dearrow_enabled"
+        private const val KEY_PREFERRED_REFRESH_RATE_HZ = "preferred_refresh_rate_hz"
 
         @Volatile
         private var INSTANCE: PlaybackPreferences? = null

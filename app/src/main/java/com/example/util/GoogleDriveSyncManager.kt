@@ -55,7 +55,7 @@ object GoogleDriveSyncManager {
     private const val GOOGLE_DRIVE_APPDATA_FILENAME = "butterfly_appdata_backup.json"
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
+        com.example.util.NetworkManager.apiClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
