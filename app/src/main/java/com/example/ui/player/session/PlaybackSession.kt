@@ -148,6 +148,18 @@ class PlaybackSession(private val appContext: Context) {
     private val _isLoopEnabled = MutableStateFlow(false)
     val isLoopEnabled: StateFlow<Boolean> = _isLoopEnabled.asStateFlow()
 
+    private val _loopStartMs = MutableStateFlow<Long?>(null)
+    val loopStartMs: StateFlow<Long?> = _loopStartMs.asStateFlow()
+
+    private val _loopEndMs = MutableStateFlow<Long?>(null)
+    val loopEndMs: StateFlow<Long?> = _loopEndMs.asStateFlow()
+
+    private val _loopCountTarget = MutableStateFlow(0)
+    val loopCountTarget: StateFlow<Int> = _loopCountTarget.asStateFlow()
+
+    private val _loopCountRemaining = MutableStateFlow(0)
+    val loopCountRemaining: StateFlow<Int> = _loopCountRemaining.asStateFlow()
+
     private val _videoAspectRatio = MutableStateFlow(16f / 9f)
     val videoAspectRatio: StateFlow<Float> = _videoAspectRatio.asStateFlow()
 
@@ -207,6 +219,18 @@ class PlaybackSession(private val appContext: Context) {
             }
 
             if (state == Player.STATE_ENDED) {
+                if (_isLoopEnabled.value && _loopCountTarget.value > 0) {
+                    val remaining = _loopCountRemaining.value - 1
+                    _loopCountRemaining.value = remaining.coerceAtLeast(0)
+                    if (remaining > 0) {
+                        val restartPos = _loopStartMs.value ?: 0L
+                        exo.seekTo(restartPos)
+                        exo.play()
+                        return
+                    } else {
+                        setLoopVideo(false, appContext)
+                    }
+                }
                 _isPlaying.value = false
                 _isBuffering.value = false
                 _playbackEnded.value = true
@@ -407,7 +431,9 @@ class PlaybackSession(private val appContext: Context) {
             val exo = playerCore!!.ensurePlayerOnMain()
             runOnMain {
                 queueManager.attachPlayer(exo)
-                exo.repeatMode = if (_isLoopEnabled.value) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                val prefs = PlaybackPreferences.getInstance(appContext)
+                exo.repeatMode = if (_isLoopEnabled.value && _loopCountTarget.value <= 0) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                playerCore?.setSkipSilenceEnabled(prefs.skipSilenceEnabled.value)
                 startProgressTracker()
                 attachVideoEffectsPipeline(exo)
             }
@@ -451,6 +477,22 @@ class PlaybackSession(private val appContext: Context) {
             _currentPositionMs.value = cur
             _activeStreamData.value?.videoId?.let { vid ->
                 resumeController.onPositionUpdate(vid, cur, _durationMs.value)
+            }
+        }
+
+        val endLoop = _loopEndMs.value
+        val startLoop = _loopStartMs.value ?: 0L
+        if (endLoop != null && endLoop > startLoop && cur >= endLoop) {
+            if (_loopCountTarget.value > 0) {
+                val remaining = _loopCountRemaining.value - 1
+                _loopCountRemaining.value = remaining.coerceAtLeast(0)
+                if (remaining <= 0) {
+                    clearAbLoop()
+                } else {
+                    player.seekTo(startLoop)
+                }
+            } else {
+                player.seekTo(startLoop)
             }
         }
 
@@ -740,10 +782,53 @@ class PlaybackSession(private val appContext: Context) {
 
     fun setLoopVideo(enabled: Boolean, context: Context? = null) {
         _isLoopEnabled.value = enabled
-        playerCore?.setRepeatMode(if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
+        if (!enabled) {
+            _loopCountRemaining.value = 0
+        } else if (_loopCountTarget.value > 0) {
+            _loopCountRemaining.value = _loopCountTarget.value
+        }
+        playerCore?.setRepeatMode(if (enabled && _loopCountTarget.value <= 0) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
         context?.let { ctx ->
             PlaybackPreferences.getInstance(ctx).setLoopVideoEnabled(enabled)
         }
+    }
+
+    fun setLoopCountTarget(count: Int) {
+        val safeCount = count.coerceAtLeast(0)
+        _loopCountTarget.value = safeCount
+        _loopCountRemaining.value = safeCount
+        if (safeCount > 0 && !_isLoopEnabled.value) {
+            _isLoopEnabled.value = true
+        }
+        playerCore?.setRepeatMode(if (_isLoopEnabled.value && safeCount <= 0) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
+    }
+
+    fun setAbLoopStart(posMs: Long) {
+        val safeStart = posMs.coerceAtLeast(0L)
+        _loopStartMs.value = safeStart
+        val currentEnd = _loopEndMs.value
+        if (currentEnd != null && currentEnd <= safeStart) {
+            _loopEndMs.value = null
+        }
+    }
+
+    fun setAbLoopEnd(posMs: Long) {
+        val start = _loopStartMs.value ?: 0L
+        if (posMs > start + 500L) {
+            _loopEndMs.value = posMs
+            if (!_isLoopEnabled.value) {
+                _isLoopEnabled.value = true
+            }
+        }
+    }
+
+    fun clearAbLoop() {
+        _loopStartMs.value = null
+        _loopEndMs.value = null
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        playerCore?.setSkipSilenceEnabled(enabled)
     }
 
     fun setSubtitleMode(mode: SubtitleMode) {

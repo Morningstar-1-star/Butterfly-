@@ -4329,7 +4329,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun performSearch(query: String? = null) {
+    fun performSearch(query: String? = null, exactLiteral: Boolean = false) {
         val rawInput = (query ?: _searchQuery.value).trim()
         if (rawInput.isBlank()) return
         if (query != null && _searchQuery.value != rawInput) {
@@ -4339,8 +4339,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tagAnalysis = com.example.util.CategoryTagDetector.analyzeQuery(rawInput)
         _detectedCategoryTags.value = tagAnalysis.detectedTags
 
-        val rawCleanQuery = if (tagAnalysis.cleanTitle.isNotBlank()) tagAnalysis.cleanTitle else rawInput
-        var sanitized = com.example.util.SmartSearchSanitizer.sanitizeQuery(rawCleanQuery)
+        val rawCleanQuery = if (!exactLiteral && tagAnalysis.cleanTitle.isNotBlank()) tagAnalysis.cleanTitle else rawInput
+        var sanitized = if (exactLiteral) {
+            com.example.util.SmartSearchSanitizer.CleanQueryResult(
+                originalQuery = rawInput,
+                cleanQuery = rawInput,
+                wasCleaned = false,
+                didYouMean = null,
+                noiseDescription = null
+            )
+        } else {
+            com.example.util.SmartSearchSanitizer.sanitizeQuery(rawCleanQuery)
+        }
         _activeSearchSanitizedResult.value = sanitized
 
         var searchTarget = sanitized.cleanQuery

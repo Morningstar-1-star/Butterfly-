@@ -354,7 +354,7 @@ object YouTubeExtractorHelper {
             return existingDeferred.await()
         }
 
-        val newDeferred = extractionScope.async(kotlinx.coroutines.CoroutineStart.LAZY) {
+        val newDeferred = extractionScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             resolveStreamInternal(urlOrId, context, providerId)
         }
         val activeDeferred = inFlightResolutions.putIfAbsent(cacheKey, newDeferred)

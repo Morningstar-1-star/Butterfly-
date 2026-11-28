@@ -320,6 +320,32 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PIP_HEADPHONES = "com.example.action.PIP_HEADPHONES"
         const val ACTION_PIP_PLAY_PAUSE = "com.example.action.PIP_PLAY_PAUSE"
         const val ACTION_PIP_NEXT = "com.example.action.PIP_NEXT"
+
+        fun applyRefreshRate(activity: android.app.Activity, preferredHz: Int) {
+            try {
+                val currentWindow = activity.window
+                val params = currentWindow.attributes
+                val modes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    activity.display?.supportedModes
+                } else {
+                    @Suppress("DEPRECATION")
+                    currentWindow.windowManager.defaultDisplay?.supportedModes
+                }
+                val chosenMode = if (modes != null && modes.isNotEmpty()) {
+                    if (preferredHz <= 0) {
+                        modes.maxByOrNull { it.refreshRate }
+                    } else {
+                        modes.minByOrNull { kotlin.math.abs(it.refreshRate - preferredHz.toFloat()) }
+                    }
+                } else null
+                if (chosenMode != null) {
+                    params.preferredDisplayModeId = chosenMode.modeId
+                    currentWindow.attributes = params
+                }
+            } catch (_: Exception) {
+                // High refresh rate optional
+            }
+        }
     }
 
     private val pipActionReceiver = object : android.content.BroadcastReceiver() {
@@ -370,34 +396,6 @@ class MainActivity : ComponentActivity() {
         } else {
             @Suppress("DEPRECATION")
             overridePendingTransition(R.anim.app_close_enter, R.anim.app_close_exit)
-        }
-    }
-
-    companion object {
-        fun applyRefreshRate(activity: android.app.Activity, preferredHz: Int) {
-            try {
-                val currentWindow = activity.window
-                val params = currentWindow.attributes
-                val modes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    activity.display?.supportedModes
-                } else {
-                    @Suppress("DEPRECATION")
-                    currentWindow.windowManager.defaultDisplay?.supportedModes
-                }
-                val chosenMode = if (modes != null && modes.isNotEmpty()) {
-                    if (preferredHz <= 0) {
-                        modes.maxByOrNull { it.refreshRate }
-                    } else {
-                        modes.minByOrNull { kotlin.math.abs(it.refreshRate - preferredHz.toFloat()) }
-                    }
-                } else null
-                if (chosenMode != null) {
-                    params.preferredDisplayModeId = chosenMode.modeId
-                    currentWindow.attributes = params
-                }
-            } catch (_: Exception) {
-                // High refresh rate optional
-            }
         }
     }
 

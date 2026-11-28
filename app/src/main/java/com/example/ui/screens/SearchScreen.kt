@@ -1003,12 +1003,12 @@ fun SearchScreen(
                                 }
                             }
                         }
-                        val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
-                        val onPlayNextAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.playNextInQueue(v) } }
-                        val onAddQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToQueue(v) } }
-                        val onWatchLaterAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToWatchLater(v) } }
-                        val onDownloadAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.showDownloadSheet(v) } }
-                        val onChannelAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
+                        val onNotInterestedAction: (VideoItem) -> Unit = { v -> viewModel.markNotInterested(v) }
+                        val onPlayNextAction: (VideoItem) -> Unit = { v -> viewModel.playNextInQueue(v) }
+                        val onAddQueueAction: (VideoItem) -> Unit = { v -> viewModel.addToQueue(v) }
+                        val onWatchLaterAction: (VideoItem) -> Unit = { v -> viewModel.addToWatchLater(v) }
+                        val onDownloadAction: (VideoItem) -> Unit = { v -> viewModel.showDownloadSheet(v) }
+                        val onChannelAction: (String) -> Unit = { ch -> viewModel.openChannel(ch) }
                         items(
                             items = filteredResults,
                             key = { "${it.providerId ?: ""}_${it.id}" },
