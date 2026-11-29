@@ -246,6 +246,7 @@ fun UniversalVideoPlayer(
 
     var slideSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var slideSeekDeltaSecs by remember { mutableLongStateOf(0L) }
+    var seekbarScrubPositionMs by remember { mutableStateOf<Long?>(null) }
 
     var showSeekbarSettingsSheet by remember { mutableStateOf(false) }
 
@@ -470,8 +471,14 @@ fun UniversalVideoPlayer(
             .onGloballyPositioned { playerLayoutCoords = it }
             .pointerInput(isLandscape, isPortraitExpanded, doubleTapSeekIntervalSecs, enableTopSpeedGesture, enableSlideToSeek, seekHapticsEnabled) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = true)
                     val startPos = down.position
+                    val densityPx = view.context.resources.displayMetrics.density
+                    // Never hijack touches started in the bottom seekbar touch zone
+                    val seekbarExclusionPx = if (!hidePlayerSeekbar) 46f * densityPx else 0f
+                    if (seekbarExclusionPx > 0f && startPos.y >= (size.height - seekbarExclusionPx)) {
+                        return@awaitEachGesture
+                    }
                     val rootStartPos = playerLayoutCoords?.localToRoot(startPos) ?: startPos
                     val startTime = System.currentTimeMillis()
                     val touchSlop = viewConfiguration.touchSlop
@@ -484,7 +491,7 @@ fun UniversalVideoPlayer(
                     var initialZoomOnPinch = zoomScale
 
                     // Protect device system back gestures & back button: ignore horizontal seeks starting within 36dp of screen edges
-                    val edgeThresholdPx = 36f * (view.context.resources.displayMetrics.density)
+                    val edgeThresholdPx = 36f * densityPx
                     val isNearEdge = startPos.x <= edgeThresholdPx || startPos.x >= (size.width - edgeThresholdPx)
 
                     accumulatedDx = 0f
@@ -532,6 +539,7 @@ fun UniversalVideoPlayer(
                         if (isPinching) continue
 
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) continue
                         val localCurrentPos = change.position
                         val rootCurrentPos = playerLayoutCoords?.localToRoot(localCurrentPos) ?: localCurrentPos
                         val dx = rootCurrentPos.x - rootStartPos.x
@@ -630,9 +638,6 @@ fun UniversalVideoPlayer(
                                     }
                                     slideSeekTargetMs = targetPos
                                     slideSeekDeltaSecs = deltaSecs
-                                    val sign = if (deltaSecs >= 0) "+" else ""
-                                    gestureNoticeText = "$sign${deltaSecs}s (${formatVideoTimestamp(targetPos)} / ${formatVideoTimestamp(durationMs)})"
-                                    gestureNoticeIcon = if (deltaSecs >= 0) Icons.Default.FastForward else Icons.Default.FastRewind
                                 }
                             } else if (isDraggingVertically && !isSwipingUpForLandscapeRelated) {
                                 // Volume and Brightness gestures (guarded by Swipe Controls setting)
@@ -1047,11 +1052,14 @@ fun UniversalVideoPlayer(
             // Real-Time Subtitles & AI Live Captions Overlay
             SubtitleOverlay()
 
-            // Top Header (Title + Actions Toolbar)
+            val activeScrubPositionMs = seekbarScrubPositionMs ?: slideSeekTargetMs
+            val isActivelyScrubbing = activeScrubPositionMs != null
+
+            // Top Header (Title + Actions Toolbar) — cleanly fades out while scrubbing like YouTube
             AnimatedVisibility(
-                visible = areControlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                visible = areControlsVisible && !isActivelyScrubbing,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(100)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
@@ -1197,11 +1205,11 @@ fun UniversalVideoPlayer(
                 }
             }
 
-            // YouTube-Style Center Controls (Previous, Play/Pause, Next)
+            // YouTube-Style Center Controls (Previous, Play/Pause, Next) — fades out while scrubbing
             AnimatedVisibility(
-                visible = areControlsVisible && !showLoadingIndicator,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(150)),
+                visible = areControlsVisible && !showLoadingIndicator && !isActivelyScrubbing,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(100)),
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 val isCurrentlyPlayingCenter by GlobalPlayerManager.isPlaying.collectAsState()
@@ -1310,11 +1318,11 @@ fun UniversalVideoPlayer(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
             ) {
-                // Background Gradient Scrim (fades in when controls are visible)
+                // Background Gradient Scrim (stays gently active while scrubbing for high contrast)
                 AnimatedVisibility(
-                    visible = areControlsVisible,
-                    enter = fadeIn(androidx.compose.animation.core.tween(180)),
-                    exit = fadeOut(androidx.compose.animation.core.tween(180)),
+                    visible = areControlsVisible || isActivelyScrubbing,
+                    enter = fadeIn(androidx.compose.animation.core.tween(150)),
+                    exit = fadeOut(androidx.compose.animation.core.tween(150)),
                     modifier = Modifier.matchParentSize()
                 ) {
                     Box(
@@ -1335,11 +1343,11 @@ fun UniversalVideoPlayer(
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // 1. YouTube Duration & Quality ROW (Placed directly above the progress bar, smoothly fades)
+                    // 1. YouTube Duration & Quality ROW (Cleanly fades out during active scrubbing)
                     AnimatedVisibility(
-                        visible = areControlsVisible,
-                        enter = fadeIn(androidx.compose.animation.core.tween(180)),
-                        exit = fadeOut(androidx.compose.animation.core.tween(180)),
+                        visible = areControlsVisible && !isActivelyScrubbing,
+                        enter = fadeIn(androidx.compose.animation.core.tween(150)),
+                        exit = fadeOut(androidx.compose.animation.core.tween(100)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 14.dp, end = 10.dp, bottom = 0.dp)
@@ -1548,6 +1556,7 @@ fun UniversalVideoPlayer(
                             durationMs = totalDurMs,
                             bufferedPositionMs = bufferedPosMs,
                             isControlsVisible = areControlsVisible,
+                            externalScrubPositionMs = slideSeekTargetMs,
                             segments = smartSkipSegments,
                             chapters = effectiveChapters,
                             heatmap = currentStream?.heatmap,
@@ -1569,20 +1578,43 @@ fun UniversalVideoPlayer(
                             loopStartMs = loopStartMs,
                             loopEndMs = loopEndMs,
                             onSlideUpForFineScrubbing = {
+                                seekbarScrubPositionMs = null
                                 showFineScrubbing = true
                             },
-                            onSeekStarted = { GlobalPlayerManager.showControls() },
-                            onSeekScrubbing = {
-                                // Smooth preview scrubbing without decoder/network seek thrash until finger release
+                            onSeekStarted = {
+                                GlobalPlayerManager.showControls()
+                                seekbarScrubPositionMs = currentPosMs
+                            },
+                            onSeekScrubbing = { targetMs ->
+                                seekbarScrubPositionMs = targetMs
                                 GlobalPlayerManager.showControls()
                             },
                             onSeekFinished = { targetMs ->
+                                seekbarScrubPositionMs = null
                                 GlobalPlayerManager.seekTo(targetMs)
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
+            }
+
+            // Unified YouTube-Style Floating Scene Thumbnail Preview Overlay (full player height, zero squashing or overlap)
+            YouTubeScrubPreviewOverlay(
+                scrubPositionMs = activeScrubPositionMs,
+                durationMs = totalDurMs,
+                isLandscape = isLandscape,
+                storyboard = currentStream?.storyboard,
+                previewFrames = candidateFrames,
+                fallbackThumbnailUrl = currentStream?.thumbnailUrl ?: previewItem?.thumbnailUrl,
+                mediaUrl = streamOption?.videoUrl ?: streamOption?.videoStream?.url ?: currentStream?.selectedStreamOption?.videoUrl ?: currentStream?.videoUrl ?: hlsUrl,
+                mediaHeaders = streamOption?.headers ?: currentStream?.selectedStreamOption?.headers ?: emptyMap(),
+                chapters = effectiveChapters,
+                heatmap = currentStream?.heatmap,
+                showHeatmap = showHeatmapGraph,
+                swipeDeltaSecs = if (seekbarScrubPositionMs == null && slideSeekTargetMs != null) slideSeekDeltaSecs else null,
+                modifier = Modifier.fillMaxSize()
+            )
 
                 // Playback Diagnostics ("Stats for Nerds") HUD Overlay
                 val showDiagnostics by com.example.ui.player.metrics.PlaybackMetricsTracker.showDiagnosticsOverlay.collectAsState()
@@ -3331,73 +3363,7 @@ fun UniversalVideoPlayer(
             }
         }
 
-        // Live Slide-to-Seek HUD with Storyboard / Thumbnail Scene Frame Preview
-        val activeSlideTargetMs = slideSeekTargetMs
-        val slideHudStream = streamData ?: GlobalPlayerManager.activeStreamData.value
-        val slideDurationMs = GlobalPlayerManager.durationMs.value.coerceAtLeast(1L)
-        AnimatedVisibility(
-            visible = activeSlideTargetMs != null,
-            enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.92f),
-            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            if (activeSlideTargetMs != null) {
-                val slideSign = if (slideSeekDeltaSecs >= 0) "+" else ""
-                val slideFrames = remember(slideHudStream, previewItem) {
-                    slideHudStream?.previewThumbnails?.takeIf { it.isNotEmpty() }
-                        ?: previewItem?.previewThumbnails?.takeIf { it.isNotEmpty() }
-                        ?: listOfNotNull(slideHudStream?.thumbnailUrl ?: previewItem?.thumbnailUrl)
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xF0121212),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    shadowElevation = 12.dp
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(150.dp)
-                                .height(84.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black)
-                        ) {
-                            com.example.util.StoryboardPreviewImage(
-                                positionMs = activeSlideTargetMs,
-                                durationMs = slideDurationMs,
-                                storyboard = slideHudStream?.storyboard,
-                                fallbackFrames = slideFrames,
-                                fallbackThumbnailUrl = slideHudStream?.thumbnailUrl ?: previewItem?.thumbnailUrl,
-                                mediaUrl = streamOption?.videoUrl ?: slideHudStream?.videoUrl ?: hlsUrl,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (slideSeekDeltaSecs >= 0) Icons.Default.FastForward else Icons.Default.FastRewind,
-                                contentDescription = null,
-                                tint = Color(0xFFFFD400),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "${slideSign}${slideSeekDeltaSecs}s · ${formatVideoTimestamp(activeSlideTargetMs)} / ${formatVideoTimestamp(slideDurationMs)}",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // Slide-to-seek preview is now unified inside YouTubeScrubPreviewOverlay above the seekbar.
 
         // Top Playback Speed Gesture Floating HUD Pill
         AnimatedVisibility(
@@ -3453,7 +3419,6 @@ fun UniversalVideoPlayer(
             }
         }
     }
-}
 }
 
 private fun Context.findActivity(): Activity? {

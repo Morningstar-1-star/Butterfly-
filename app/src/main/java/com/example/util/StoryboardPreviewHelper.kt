@@ -52,16 +52,22 @@ import kotlin.math.roundToInt
  */
 object StoryboardPreviewHelper {
 
-    private val sheetBitmapCache = object : LruCache<String, Bitmap>(16) {}
-    private val mmrFrameCache = object : LruCache<String, Bitmap>(32) {}
+    private val sheetBitmapCache = object : LruCache<String, Bitmap>(24) {}
+    private val mmrFrameCache = object : LruCache<String, Bitmap>(40) {}
     private val inFlightSheets = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val failedMmrUrls = ConcurrentHashMap.newKeySet<String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    fun getCachedSheetBitmap(sheetUrl: String?): Bitmap? {
+        if (sheetUrl.isNullOrBlank()) return null
+        val cached = sheetBitmapCache.get(sheetUrl)
+        return if (cached != null && !cached.isRecycled) cached else null
+    }
+
     fun prefetchStoryboardSheets(
         context: Context,
         storyboard: StoryboardSpec?,
-        maxSheetsToWarm: Int = 4
+        maxSheetsToWarm: Int = 8
     ) {
         if (storyboard == null || storyboard.sheetUrls.isEmpty()) return
         val appContext = context.applicationContext
@@ -70,6 +76,27 @@ object StoryboardPreviewHelper {
                 prefetchScope.launch {
                     loadSheetBitmap(appContext, sheetUrl)
                 }
+            }
+        }
+    }
+
+    fun prefetchDiscreteFrames(
+        context: Context,
+        frameUrls: List<String>,
+        centerIndex: Int,
+        radius: Int = 3
+    ) {
+        if (frameUrls.size <= 1) return
+        val appContext = context.applicationContext
+        val start = (centerIndex - radius).coerceAtLeast(0)
+        val end = (centerIndex + radius).coerceAtMost(frameUrls.lastIndex)
+        for (i in start..end) {
+            val url = frameUrls[i]
+            if (url.isNotBlank()) {
+                val request = ImageRequest.Builder(appContext)
+                    .data(url)
+                    .build()
+                appContext.imageLoader.enqueue(request)
             }
         }
     }
@@ -234,78 +261,111 @@ fun StoryboardPreviewImage(
         storyboard?.let { StoryboardPreviewHelper.resolveTileCrop(it, positionMs, safeDuration) }
     }
 
-    var sheetBitmap by remember(tileCrop?.sheetUrl) { mutableStateOf<Bitmap?>(null) }
+    // Synchronous cache lookup avoids blank frames when crossing back and forth across sheets
+    val cachedSheetNow = remember(tileCrop?.sheetUrl) {
+        StoryboardPreviewHelper.getCachedSheetBitmap(tileCrop?.sheetUrl)
+    }
+    var loadedSheetBitmap by remember(storyboard) { mutableStateOf<Pair<String, Bitmap>?>(null) }
+    var lastRenderedTile by remember(storyboard) { mutableStateOf<Pair<StoryboardPreviewHelper.SheetTileCrop, Bitmap>?>(null) }
+
     LaunchedEffect(tileCrop?.sheetUrl) {
-        val url = tileCrop?.sheetUrl
-        sheetBitmap = if (url != null) {
-            StoryboardPreviewHelper.loadSheetBitmap(context, url)
-        } else {
-            null
+        val url = tileCrop?.sheetUrl ?: return@LaunchedEffect
+        val bmp = StoryboardPreviewHelper.getCachedSheetBitmap(url)
+            ?: StoryboardPreviewHelper.loadSheetBitmap(context, url)
+        if (bmp != null && !bmp.isRecycled) {
+            loadedSheetBitmap = url to bmp
         }
     }
 
-    // Warm adjacent sheet so crossing sheet boundaries stays instant
+    // Warm neighboring sheets in both directions so sliding forward or backward stays instant
     LaunchedEffect(storyboard, tileCrop?.sheetUrl) {
         if (storyboard != null && tileCrop != null) {
             val currentIdx = storyboard.sheetUrls.indexOf(tileCrop.sheetUrl)
             if (currentIdx >= 0) {
-                storyboard.sheetUrls.getOrNull(currentIdx + 1)?.let { nextUrl ->
-                    StoryboardPreviewHelper.loadSheetBitmap(context, nextUrl)
+                listOf(currentIdx + 1, currentIdx - 1, currentIdx + 2).forEach { idx ->
+                    storyboard.sheetUrls.getOrNull(idx)?.let { neighborUrl ->
+                        if (StoryboardPreviewHelper.getCachedSheetBitmap(neighborUrl) == null) {
+                            StoryboardPreviewHelper.loadSheetBitmap(context, neighborUrl)
+                        }
+                    }
                 }
             }
         }
     }
 
-    val discreteFrameUrl = remember(positionMs, safeDuration, fallbackFrames) {
+    val discreteFrameIndex = remember(positionMs, safeDuration, fallbackFrames) {
         if (fallbackFrames.size > 1) {
-            val idx = ((positionMs.toDouble() / safeDuration.toDouble()) * (fallbackFrames.size - 1))
+            ((positionMs.toDouble() / safeDuration.toDouble()) * (fallbackFrames.size - 1))
                 .roundToInt()
                 .coerceIn(0, fallbackFrames.lastIndex)
-            fallbackFrames[idx]
-        } else {
-            null
+        } else -1
+    }
+    val discreteFrameUrl = if (discreteFrameIndex >= 0) fallbackFrames[discreteFrameIndex] else null
+
+    LaunchedEffect(fallbackFrames, discreteFrameIndex) {
+        if (discreteFrameIndex >= 0) {
+            StoryboardPreviewHelper.prefetchDiscreteFrames(context, fallbackFrames, discreteFrameIndex)
         }
     }
 
-    var mmrBitmap by remember(mediaUrl, positionMs / 1_500L) { mutableStateOf<Bitmap?>(null) }
+    var mmrBitmap by remember(mediaUrl) { mutableStateOf<Bitmap?>(null) }
     val shouldTryMmr = tileCrop == null && discreteFrameUrl == null && !mediaUrl.isNullOrBlank()
     LaunchedEffect(shouldTryMmr, mediaUrl, positionMs / 1_500L) {
         if (!shouldTryMmr || mediaUrl.isNullOrBlank()) {
-            mmrBitmap = null
             return@LaunchedEffect
         }
-        delay(120L)
-        mmrBitmap = StoryboardPreviewHelper.extractProgressiveFrame(mediaUrl, mediaHeaders, positionMs)
+        delay(90L)
+        val extracted = StoryboardPreviewHelper.extractProgressiveFrame(mediaUrl, mediaHeaders, positionMs)
+        if (extracted != null && !extracted.isRecycled) {
+            mmrBitmap = extracted
+        }
+    }
+
+    val activeSheet = when {
+        tileCrop == null -> null
+        cachedSheetNow != null -> cachedSheetNow
+        loadedSheetBitmap?.first == tileCrop.sheetUrl -> loadedSheetBitmap?.second
+        else -> null
+    }
+
+    if (tileCrop != null && activeSheet != null && !activeSheet.isRecycled) {
+        lastRenderedTile = tileCrop to activeSheet
+    }
+
+    val tileToDraw = when {
+        tileCrop != null && activeSheet != null && !activeSheet.isRecycled -> tileCrop to activeSheet
+        tileCrop != null -> lastRenderedTile?.takeIf { !it.second.isRecycled }
+        else -> null
     }
 
     Box(modifier = modifier.background(Color.Black)) {
-        val activeSheet = sheetBitmap
-        if (tileCrop != null && activeSheet != null && !activeSheet.isRecycled) {
-            val imageBitmap = remember(activeSheet) { activeSheet.asImageBitmap() }
+        if (tileToDraw != null) {
+            val (crop, sheetBmp) = tileToDraw
+            val imageBitmap = remember(sheetBmp) { sheetBmp.asImageBitmap() }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val bmpW = activeSheet.width
-                val bmpH = activeSheet.height
-                val rawTileW = if (tileCrop.frameWidth > 0) {
-                    val expectedW = tileCrop.cols * tileCrop.frameWidth
+                val bmpW = sheetBmp.width
+                val bmpH = sheetBmp.height
+                val rawTileW = if (crop.frameWidth > 0) {
+                    val expectedW = crop.cols * crop.frameWidth
                     val scale = if (expectedW > 0) bmpW.toFloat() / expectedW.toFloat() else 1f
-                    (tileCrop.frameWidth * scale).roundToInt().coerceAtLeast(1)
+                    (crop.frameWidth * scale).roundToInt().coerceAtLeast(1)
                 } else {
-                    (bmpW / tileCrop.cols).coerceAtLeast(1)
+                    (bmpW / crop.cols).coerceAtLeast(1)
                 }
-                val rawTileH = if (tileCrop.frameHeight > 0) {
-                    val expectedW = tileCrop.cols * tileCrop.frameWidth
-                    val scale = if (expectedW > 0 && tileCrop.frameWidth > 0) {
+                val rawTileH = if (crop.frameHeight > 0) {
+                    val expectedW = crop.cols * crop.frameWidth
+                    val scale = if (expectedW > 0 && crop.frameWidth > 0) {
                         bmpW.toFloat() / expectedW.toFloat()
                     } else {
                         1f
                     }
-                    (tileCrop.frameHeight * scale).roundToInt().coerceAtLeast(1)
+                    (crop.frameHeight * scale).roundToInt().coerceAtLeast(1)
                 } else {
-                    (bmpH / tileCrop.rows).coerceAtLeast(1)
+                    (bmpH / crop.rows).coerceAtLeast(1)
                 }
 
-                val srcX = (tileCrop.col * rawTileW).coerceIn(0, (bmpW - 1).coerceAtLeast(0))
-                val srcY = (tileCrop.row * rawTileH).coerceIn(0, (bmpH - 1).coerceAtLeast(0))
+                val srcX = (crop.col * rawTileW).coerceIn(0, (bmpW - 1).coerceAtLeast(0))
+                val srcY = (crop.row * rawTileH).coerceIn(0, (bmpH - 1).coerceAtLeast(0))
                 val cropW = rawTileW.coerceAtMost(bmpW - srcX).coerceAtLeast(1)
                 val cropH = rawTileH.coerceAtMost(bmpH - srcY).coerceAtLeast(1)
 
