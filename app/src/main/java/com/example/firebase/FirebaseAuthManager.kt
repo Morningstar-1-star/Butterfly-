@@ -71,11 +71,27 @@ object FirebaseAuthManager {
         }
     }
 
-    fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            trySend(firebaseAuth.currentUser)
+    fun isFirebaseConfigured(context: Context): Boolean {
+        val clientId = try {
+            context.getString(R.string.default_web_client_id)
+        } catch (_: Exception) {
+            return false
         }
-        val firebaseAuth = auth
+        return clientId.isNotBlank() && !clientId.startsWith("000000000000-")
+    }
+
+    fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+        val firebaseAuth = try {
+            auth
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseAuth unavailable for state flow: ${e.message}")
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val listener = FirebaseAuth.AuthStateListener { fa ->
+            trySend(fa.currentUser)
+        }
         trySend(firebaseAuth.currentUser)
         firebaseAuth.addAuthStateListener(listener)
         awaitClose { firebaseAuth.removeAuthStateListener(listener) }
@@ -92,23 +108,22 @@ object FirebaseAuthManager {
         onAuthSuccess: (FirebaseUser) -> Unit = {},
         onUnauthenticated: () -> Unit = {}
     ) {
+        if (!isFirebaseConfigured(context)) {
+            onUnauthenticated()
+            return
+        }
         ensureListening()
-        val existing = auth.currentUser
+        val existing = try {
+            auth.currentUser
+        } catch (_: Exception) {
+            null
+        }
         if (existing != null) {
             _currentUser.value = existing
             onAuthSuccess(existing)
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onUnauthenticated()
-            return
-        }
-        if (clientId.isBlank() || clientId.startsWith("000000000000-")) {
-            onUnauthenticated()
-            return
-        }
+        val clientId = context.getString(R.string.default_web_client_id)
 
         val credentialManager = CredentialManager.create(context)
         val googleIdOption = GetGoogleIdOption.Builder()

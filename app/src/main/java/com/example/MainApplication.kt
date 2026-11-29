@@ -261,6 +261,35 @@ class MainApplication : Application() {
                         requestBuilder.header("Referer", "https://tubitv.com/")
                         requestBuilder.header("Origin", "https://tubitv.com")
                     }
+                    urlStr.contains("xnxx.com") || urlStr.contains("xnxx-cdn.com") || urlStr.contains("xnxxcdn.com") -> {
+                        requestBuilder.header("Referer", "https://www.xnxx.com/")
+                        requestBuilder.header("Cookie", "age_verified=1; platform=pc; has_consent=1")
+                    }
+                    urlStr.contains("hanime1") || urlStr.contains("hanime.tv") || urlStr.contains("hembed.com") || urlStr.contains("vdownload") -> {
+                        requestBuilder.header("Referer", if (urlStr.contains("hanime.tv")) "https://hanime.tv/" else "https://hanime1.me/")
+                        requestBuilder.header("Cookie", "age_verified=1; country=US; language=en; ft_mature=1; consent=1")
+                    }
+                    urlStr.contains("cam4.com") || urlStr.contains("snapshots.cam4.com") -> {
+                        requestBuilder.header("Referer", "https://www.cam4.com/")
+                    }
+                    urlStr.contains("cammodels.com") || urlStr.contains("strpst.com") || urlStr.contains("stripchat.com") || urlStr.contains("doppiocdn") -> {
+                        requestBuilder.header("Referer", "https://stripchat.com/")
+                    }
+                    urlStr.contains("highwebmedia.com") || urlStr.contains("chaturbate.com") || urlStr.contains("mmcdn.com") -> {
+                        requestBuilder.header("Referer", "https://chaturbate.com/")
+                    }
+                    urlStr.contains("tnacdn") -> {
+                        requestBuilder.header("Referer", "https://www.tnaflix.com/")
+                    }
+                    urlStr.contains("bunkr") || urlStr.contains("bunkrr") -> {
+                        requestBuilder.header("Referer", "https://bunkr.site/")
+                    }
+                    urlStr.contains("apijav") -> {
+                        requestBuilder.header("Referer", "https://apijav.com/")
+                    }
+                    urlStr.contains("jtvnw.net") || urlStr.contains("twitch.tv") -> {
+                        requestBuilder.header("Referer", "https://www.twitch.tv/")
+                    }
                     urlStr.contains("falling-wildflower-9a91.samdem612.workers.dev") || urlStr.contains("olamovies") -> {
                         requestBuilder.header("x-proxy-key", com.example.util.AppConfig.DEFAULT_OLAMOVIES_WORKER_KEY)
                         requestBuilder.header("Referer", "${com.example.util.AppConfig.getOlaMoviesBaseUrl()}/")

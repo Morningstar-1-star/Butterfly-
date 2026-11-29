@@ -207,8 +207,17 @@ fun LibraryScreen(
                 ) {
                     // Background Hero Image / Ambient Blur
                     if (!firstVideoThumb.isNullOrBlank()) {
+                        val heroContext = androidx.compose.ui.platform.LocalContext.current
+                        val heroThumbReq = remember(firstVideoThumb, heroContext) {
+                            com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                context = heroContext,
+                                url = firstVideoThumb,
+                                crossfadeMillis = 80,
+                                preferCompact = false
+                            )
+                        }
                         AsyncImage(
-                            model = firstVideoThumb,
+                            model = heroThumbReq ?: firstVideoThumb,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1349,8 +1358,17 @@ private fun AddContentDialog(
                                         .clip(RoundedCornerShape(6.dp))
                                 ) {
                                     if (!res.thumbnailUrl.isNullOrEmpty()) {
+                                        val resContext = androidx.compose.ui.platform.LocalContext.current
+                                        val resThumbReq = remember(res.thumbnailUrl, resContext) {
+                                            com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                                context = resContext,
+                                                url = res.thumbnailUrl,
+                                                crossfadeMillis = 80,
+                                                preferCompact = true
+                                            )
+                                        }
                                         AsyncImage(
-                                            model = res.thumbnailUrl,
+                                            model = resThumbReq ?: res.thumbnailUrl,
                                             contentDescription = null,
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop

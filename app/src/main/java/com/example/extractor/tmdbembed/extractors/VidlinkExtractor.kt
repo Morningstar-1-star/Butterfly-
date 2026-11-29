@@ -7,7 +7,11 @@ import com.example.extractor.tmdbembed.TMDBMediaRequest
 import com.example.extractor.tmdbembed.toJsonObjectOrNull
 import com.example.model.CaptionOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -90,12 +94,16 @@ object VidlinkExtractor {
                         }
                     }
 
-                    // Extract qualities
+                    // Extract qualities sorted highest-first
                     val qualitiesObj = streamObj.optJSONObject("qualities")
                     if (qualitiesObj != null) {
-                        val keys = qualitiesObj.keys()
-                        while (keys.hasNext()) {
-                            val qKey = keys.next()
+                        val sortedKeys = qualitiesObj.keys().asSequence().toList().sortedByDescending { key ->
+                            when {
+                                key.contains("4k", ignoreCase = true) -> 2160
+                                else -> Regex("""\d+""").find(key)?.value?.toIntOrNull() ?: 0
+                            }
+                        }
+                        for (qKey in sortedKeys) {
                             val qData = qualitiesObj.opt(qKey)
                             val qUrl = when (qData) {
                                 is JSONObject -> qData.optString("url", "")
@@ -170,6 +178,41 @@ object VidlinkExtractor {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Vidlink extraction note: ${e.message}")
+        }
+
+        // Verify direct stream URLs aren't HTTP 403/428/429 CDN blocks (e.g. bcdn.hakunaymatata.com)
+        if (streams.isNotEmpty()) {
+            val probeClient = client.newBuilder()
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
+                .build()
+            val verified = coroutineScope {
+                streams.map { st ->
+                    async(Dispatchers.IO) {
+                        val ok = withTimeoutOrNull(2600L) {
+                            try {
+                                val reqBuilder = Request.Builder().url(st.url)
+                                st.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                                if (!st.isHls) reqBuilder.header("Range", "bytes=0-1023")
+                                probeClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                    val ct = (resp.header("Content-Type") ?: "").lowercase()
+                                    resp.code in 200..299 &&
+                                        !ct.contains("text/html") &&
+                                        !ct.contains("application/xml") &&
+                                        !ct.contains("application/json")
+                                }
+                            } catch (_: Exception) {
+                                false
+                            }
+                        } ?: false
+                        if (ok) st else null
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            if (verified.isEmpty()) {
+                Log.w(TAG, "Vidlink returned ${streams.size} stream(s) but all failed CDN playability check")
+            }
+            return@withContext verified
         }
         streams
     }

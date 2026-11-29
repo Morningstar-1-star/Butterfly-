@@ -356,9 +356,9 @@ object YouTubeExtractorHelper {
     private suspend fun resolveStreamInternal(urlOrId: String, context: Context? = null, providerId: String? = null): ExtractionResult = withContext(Dispatchers.IO) {
 
         // Step 0: Direct M3U8 / Local file handling (zero transcoding/downloading)
-        val isM3u8OrLocal = providerId == "m3u8" || providerId == "local" || providerId == "gdrive" ||
+        val isM3u8OrLocal = providerId == "m3u8" || providerId == "local" ||
                 urlOrId.startsWith("content://") || urlOrId.startsWith("file://") ||
-                urlOrId.contains(".m3u8", ignoreCase = true) || urlOrId.startsWith("m3u8_") || urlOrId.startsWith("local_") || urlOrId.startsWith("gdrive_")
+                urlOrId.contains(".m3u8", ignoreCase = true) || urlOrId.startsWith("m3u8_") || urlOrId.startsWith("local_")
 
         if (isM3u8OrLocal) {
             val isHls = urlOrId.contains(".m3u8", ignoreCase = true)
@@ -816,6 +816,7 @@ object YouTubeExtractorHelper {
 
         val isOlaMovies = providerId == "olamovies" || providerId == "ola" ||
                 urlOrId.startsWith("olamovies::") || urlOrId.startsWith("olamovies_resolve::") ||
+                urlOrId.startsWith("olamovies_ep::") ||
                 urlOrId.contains("olamovies.", ignoreCase = true) || urlOrId.contains("ol-am.top", ignoreCase = true)
         if (isOlaMovies) {
             try {
@@ -852,28 +853,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isTMDBEmbed = providerId == "tmdb_embed" || providerId == "tmdbembed" || providerId == "tmdb" ||
-                providerId?.startsWith("tmdb_") == true ||
-                urlOrId.startsWith("tmdb_embed:") || urlOrId.startsWith("tmdb:") || urlOrId.startsWith("tmdb_") ||
-                urlOrId.startsWith("movie_") || urlOrId.startsWith("tv_") ||
-                urlOrId.contains(":tv:") || urlOrId.contains(":movie:")
-        if (isTMDBEmbed) {
-            val specificSource = when {
-                providerId?.startsWith("tmdb_") == true && providerId != "tmdb_embed" ->
-                    com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(providerId.removePrefix("tmdb_"))
-                urlOrId.startsWith("tmdb_") && !urlOrId.startsWith("tmdb_embed:") -> {
-                    val sub = urlOrId.removePrefix("tmdb_").substringBefore(":")
-                    com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(sub)
-                }
-                else -> com.example.extractor.tmdbembed.TMDBEmbedSource.allSources.firstOrNull { urlOrId.startsWith("tmdb_${it.id}:") }
-            }
-            val tmdbData = TMDBEmbedProvider.getStreamData(urlOrId, context, specificSource = specificSource)
-            if (tmdbData != null) {
-                Log.i(TAG, "Resolved via TMDBEmbedProvider (${specificSource?.displayName ?: "Auto"}) for $urlOrId")
-                return@withContext ExtractionResult.Success(tmdbData)
-            }
-        }
-
         val isVidSrc = providerId == "vidsrc" || urlOrId.startsWith("vidsrc:") || urlOrId.contains("vidsrc")
         if (isVidSrc) {
             val vidsrcData = VidSrcProvider.getStreamData(urlOrId, context)
@@ -896,6 +875,28 @@ object YouTubeExtractorHelper {
             if (nuvioData != null) {
                 Log.i(TAG, "Resolved via NuvioProvider for $urlOrId")
                 return@withContext ExtractionResult.Success(nuvioData)
+            }
+        }
+
+        val isTMDBEmbed = providerId == "tmdb_embed" || providerId == "tmdbembed" || providerId == "tmdb" ||
+                providerId?.startsWith("tmdb_") == true ||
+                urlOrId.startsWith("tmdb_embed:") || urlOrId.startsWith("tmdb:") || urlOrId.startsWith("tmdb_") ||
+                urlOrId.startsWith("movie_") || urlOrId.startsWith("tv_") ||
+                urlOrId.contains(":tv:") || urlOrId.contains(":movie:")
+        if (isTMDBEmbed) {
+            val specificSource = when {
+                providerId?.startsWith("tmdb_") == true && providerId != "tmdb_embed" ->
+                    com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(providerId.removePrefix("tmdb_"))
+                urlOrId.startsWith("tmdb_") && !urlOrId.startsWith("tmdb_embed:") -> {
+                    val sub = urlOrId.removePrefix("tmdb_").substringBefore(":")
+                    com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(sub)
+                }
+                else -> com.example.extractor.tmdbembed.TMDBEmbedSource.allSources.firstOrNull { urlOrId.startsWith("tmdb_${it.id}:") }
+            }
+            val tmdbData = TMDBEmbedProvider.getStreamData(urlOrId, context, specificSource = specificSource)
+            if (tmdbData != null) {
+                Log.i(TAG, "Resolved via TMDBEmbedProvider (${specificSource?.displayName ?: "Auto"}) for $urlOrId")
+                return@withContext ExtractionResult.Success(tmdbData)
             }
         }
 
@@ -1004,14 +1005,19 @@ object YouTubeExtractorHelper {
 
         val isRedTube = providerId == "redtube" || urlOrId.contains("redtube.com")
         if (isRedTube) {
-            val rtData = RedTubeProvider.getStreamData(urlOrId, context)
+            val rtData = try {
+                RedTubeProvider.getStreamData(urlOrId, context)
+            } catch (e: Exception) {
+                Log.w(TAG, "RedTube native resolution note: ${e.message}")
+                null
+            }
             if (rtData != null) {
                 Log.i(TAG, "Resolved via RedTubeProvider for $urlOrId")
                 return@withContext ExtractionResult.Success(rtData)
             } else if (context != null) {
                 Log.i(TAG, "Routing RedTube to YtDlpResolver for $urlOrId")
                 val fullRtUrl = if (urlOrId.startsWith("http")) urlOrId else "https://www.redtube.com/$urlOrId"
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullRtUrl)
+                val ytdlResult = withTimeoutOrNull(12_000L) { YtDlpResolver.extractStreamInfo(context, fullRtUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = RedTubeProvider.PROVIDER_ID)
@@ -1067,7 +1073,7 @@ object YouTubeExtractorHelper {
         if (isJavSource) {
             try {
                 // 1. First attempt instant direct extraction
-                val directJavStream = JavVideoExtractor.extractStream(urlOrId)
+                val directJavStream = JavVideoExtractor.extractStream(urlOrId, context)
                 if (directJavStream != null) {
                     Log.i(TAG, "Resolved via JavVideoExtractor.extractStream for $urlOrId")
                     return@withContext ExtractionResult.Success(directJavStream)
@@ -1140,12 +1146,8 @@ object YouTubeExtractorHelper {
                 urlOrId.startsWith("bilibili_live:", ignoreCase = true) ||
                 urlOrId.startsWith("bili:", ignoreCase = true) ||
                 urlOrId.startsWith("bilibili:", ignoreCase = true) ||
-                urlOrId.startsWith("BV", ignoreCase = true) ||
-                urlOrId.startsWith("av", ignoreCase = true) ||
-                urlOrId.startsWith("ep", ignoreCase = true) ||
-                urlOrId.startsWith("ss", ignoreCase = true) ||
-                urlOrId.startsWith("md", ignoreCase = true) ||
-                urlOrId.startsWith("bilisearch", ignoreCase = true)
+                urlOrId.startsWith("bilisearch", ignoreCase = true) ||
+                Regex("^(?:BV1[0-9A-Za-z]{9}|(?:av|ep|ss|md)\\d+)$", RegexOption.IGNORE_CASE).matches(urlOrId.trim())
         if (isBilibili) {
             val biliData = BilibiliProvider.getStreamData(urlOrId, context)
             if (biliData != null && biliData.availableStreamOptions.isNotEmpty() && (!biliData.videoUrl.isNullOrBlank() || biliData.selectedStreamOption != null)) {
@@ -1175,7 +1177,17 @@ object YouTubeExtractorHelper {
                     urlOrId.startsWith("md", ignoreCase = true) -> "https://www.bilibili.com/bangumi/media/$urlOrId"
                     else -> "https://www.bilibili.com/video/$urlOrId"
                 }
-                return@withContext YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                return@withContext withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                } ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        errorType = ExtractorErrorType.NETWORK_ERROR,
+                        message = "Bilibili stream extraction timed out.",
+                        rawExceptionName = "TimeoutException",
+                        fullStackTrace = "",
+                        urlOrId = urlOrId
+                    )
+                )
             }
         }
 
@@ -1501,16 +1513,26 @@ object YouTubeExtractorHelper {
                 )
             )
         } else {
-            // Generic non-YouTube URL: direct yt-dlp resolution
-            if (context != null) {
+            // Generic non-YouTube URL: only attempt yt-dlp on actual HTTP(S) URLs so invalid source IDs don't trigger ytsearch1:
+            if (context != null && urlOrId.startsWith("http", ignoreCase = true)) {
                 Log.i(TAG, "Non-YouTube URL, resolving via yt-dlp: $urlOrId")
-                return@withContext YtDlpResolver.extractStreamInfo(context, urlOrId)
+                return@withContext withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, urlOrId)
+                } ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        errorType = ExtractorErrorType.NETWORK_ERROR,
+                        message = "Stream extraction timed out.",
+                        rawExceptionName = "TimeoutException",
+                        fullStackTrace = "",
+                        urlOrId = urlOrId
+                    )
+                )
             } else {
                 return@withContext ExtractionResult.Error(
                     ExtractorErrorDetails(
                         errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
-                        message = "Context required for generic stream resolution",
-                        rawExceptionName = "NoContextException",
+                        message = "Stream is unavailable for this source identifier.",
+                        rawExceptionName = "UnsupportedSourceException",
                         fullStackTrace = "",
                         urlOrId = urlOrId
                     )

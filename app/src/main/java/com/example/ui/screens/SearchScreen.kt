@@ -221,6 +221,7 @@ fun SearchScreen(
         if (!adultContentEnabled) {
             val defaults = listOf(
                 ProviderSourceItemData("youtube", "YouTube", Icons.Default.PlayArrow, Color(0xFFFF0000)),
+                ProviderSourceItemData("rutube", "RuTube", Icons.Default.PlayArrow, Color(0xFF00A8E8)),
                 ProviderSourceItemData("bilibili", "Bilibili", Icons.Default.Tv, Color(0xFF00A1D6)),
                 ProviderSourceItemData("tencent", "Tencent Video", Icons.Default.Tv, Color(0xFF0052D9)),
                 ProviderSourceItemData("dailymotion", "Dailymotion", Icons.Default.Movie, Color(0xFF0066DC)),
@@ -737,6 +738,13 @@ fun SearchScreen(
                     }
                 }
 
+                val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
+                val onPlayNextAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.playNextInQueue(v) } }
+                val onAddQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToQueue(v) } }
+                val onWatchLaterAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToWatchLater(v) } }
+                val onDownloadAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.showDownloadSheet(v) } }
+                val onChannelAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
+
                 LazyColumn(
                     state = searchListState,
                     modifier = Modifier.weight(1f),
@@ -807,8 +815,17 @@ fun SearchScreen(
                                                 .height(200.dp)
                                                 .background(Color.Black)
                                         ) {
+                                            val heroContext = androidx.compose.ui.platform.LocalContext.current
+                                            val heroThumbReq = remember(heroVideo.thumbnailUrl, heroContext) {
+                                                com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                                    context = heroContext,
+                                                    url = heroVideo.thumbnailUrl,
+                                                    crossfadeMillis = 100,
+                                                    preferCompact = false
+                                                )
+                                            }
                                             AsyncImage(
-                                                model = heroVideo.thumbnailUrl,
+                                                model = heroThumbReq ?: heroVideo.thumbnailUrl,
                                                 contentDescription = heroVideo.title,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
@@ -1003,12 +1020,6 @@ fun SearchScreen(
                                 }
                             }
                         }
-                        val onNotInterestedAction: (VideoItem) -> Unit = { v -> viewModel.markNotInterested(v) }
-                        val onPlayNextAction: (VideoItem) -> Unit = { v -> viewModel.playNextInQueue(v) }
-                        val onAddQueueAction: (VideoItem) -> Unit = { v -> viewModel.addToQueue(v) }
-                        val onWatchLaterAction: (VideoItem) -> Unit = { v -> viewModel.addToWatchLater(v) }
-                        val onDownloadAction: (VideoItem) -> Unit = { v -> viewModel.showDownloadSheet(v) }
-                        val onChannelAction: (String) -> Unit = { ch -> viewModel.openChannel(ch) }
                         items(
                             items = filteredResults,
                             key = { "${it.providerId ?: ""}_${it.id}" },
@@ -1335,6 +1346,7 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
     return when (id.lowercase()) {
         "tencent" -> Triple("Tencent Video", Icons.Default.Tv, Color(0xFF0052D9))
         "youtube" -> Triple("YouTube", Icons.Default.PlayArrow, Color(0xFFFF0000))
+        "rutube", "rt" -> Triple("RuTube", Icons.Default.PlayArrow, Color(0xFF00A8E8))
         "bilibili" -> Triple("Bilibili", Icons.Default.Tv, Color(0xFF00A1D6))
         "tmdb_embed", "tmdb", "tmdb_movies" -> Triple("TMDB Movies", Icons.Default.Movie, Color(0xFF01B4E4))
         "tubitv", "tubi" -> Triple("Tubi TV", Icons.Default.Tv, Color(0xFFFA233B))
@@ -1352,11 +1364,9 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
         "imdb" -> Triple("IMDb", Icons.Default.Movie, Color(0xFFE4BB24))
         "mxplayer" -> Triple("MX Player", Icons.Default.PlayArrow, Color(0xFF1565C0))
         "popcorntv", "popcorn" -> Triple("PopcornTV", Icons.Default.Movie, Color(0xFFD32F2F))
-        "tubitv", "tubi" -> Triple("Tubi TV", Icons.Default.Tv, Color(0xFFFA233B))
         "decryptor" -> Triple("Decryptor", Icons.Default.Cloud, Color(0xFF00E5FF))
         "vidsrc" -> Triple("VidSrc", Icons.Default.PlayArrow, Color(0xFFFF9100))
         "jikan_anime", "anime" -> Triple("Anime", Icons.Default.Star, Color(0xFF7B1FA2))
-        "archive_org", "internet_archive" -> Triple("Archive.org", Icons.Default.Folder, Color(0xFF5D4037))
         "mega" -> Triple("Mega", Icons.Default.Cloud, Color(0xFFD32F2F))
         "telegram" -> Triple("Telegram", Icons.Default.Send, Color(0xFF0288D1))
         "direct_mp4", "direct_hls" -> Triple("Direct Video", Icons.Default.VideoLibrary, Color(0xFF00796B))

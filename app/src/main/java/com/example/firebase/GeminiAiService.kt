@@ -89,6 +89,17 @@ class GeminiAiService {
         )
     }
 
+    private fun unwrapJson(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        return trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    }
+
     suspend fun extractVideoTags(video: VideoItem): Result<AiVideoTags> {
         return try {
             val estMinutes = if (video.durationSeconds > 0) ((video.durationSeconds + 30) / 60).toInt() else 10
@@ -109,7 +120,7 @@ class GeminiAiService {
             val jsonText = response.text
                 ?: return Result.failure(IllegalStateException("Gemini returned an empty response for video tagging."))
 
-            val json = JSONObject(jsonText)
+            val json = JSONObject(unwrapJson(jsonText))
             val subtopicsArr = json.optJSONArray("subtopics") ?: JSONArray()
             val subtopics = (0 until subtopicsArr.length())
                 .mapNotNull { idx -> subtopicsArr.optString(idx)?.trim()?.takeIf { it.isNotBlank() } }
@@ -174,7 +185,7 @@ class GeminiAiService {
             val jsonText = response.text
                 ?: return Result.failure(IllegalStateException("Gemini returned an empty search response."))
 
-            val json = JSONObject(jsonText)
+            val json = JSONObject(unwrapJson(jsonText))
             val arr = json.optJSONArray("matchedVideoIds") ?: JSONArray()
             val allowedIds = savedVideos.map { it.videoId }.toSet()
             val matched = (0 until arr.length())
@@ -234,7 +245,7 @@ class GeminiAiService {
             val jsonText = response.text
                 ?: return Result.failure(IllegalStateException("Gemini returned an empty recommendation response."))
 
-            val json = JSONObject(jsonText)
+            val json = JSONObject(unwrapJson(jsonText))
             val arr = json.optJSONArray("recommendations") ?: JSONArray()
             val validIds = candidates.map { it.id }.toSet()
             val picks = mutableListOf<Pair<String, String>>()

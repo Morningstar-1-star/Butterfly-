@@ -283,12 +283,16 @@ object VidSrcWasmDecryptor {
 
         } catch (e: Exception) {
             Log.e(TAG, "WebView instantiation failure: ${e.message}", e)
-            try { webView?.destroy() } catch (_: Exception) {}
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try { webView?.destroy() } catch (_: Exception) {}
+            }
             finish(null)
         }
 
         cont.invokeOnCancellation {
-            try { webView?.destroy() } catch (_: Exception) {}
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try { webView?.destroy() } catch (_: Exception) {}
+            }
         }
     }
 }

@@ -347,12 +347,11 @@ object MultiSourceProvider {
 
     // ------------------- REDTUBE -------------------
     private fun getRedTubeHome(limit: Int): List<VideoItem> {
-        return parseRedTubeHtml("https://www.redtube.com/top", limit)
+        return RedTubeProvider.getHome(limit = limit)
     }
 
     private fun searchRedTube(query: String, limit: Int): List<VideoItem> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        return parseRedTubeHtml("https://www.redtube.com/?search=$encoded", limit)
+        return RedTubeProvider.search(query, limit = limit)
     }
 
     private fun parseRedTubeHtml(targetUrl: String, limit: Int): List<VideoItem> {

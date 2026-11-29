@@ -1286,8 +1286,16 @@ fun VideoPlayerScreen(
                                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                                         ) {
                                                             if (!episode.thumbnailUrl.isNullOrBlank()) {
+                                                                val epThumbReq = remember(episode.thumbnailUrl, context) {
+                                                                    com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                                                        context = context,
+                                                                        url = episode.thumbnailUrl,
+                                                                        crossfadeMillis = 80,
+                                                                        preferCompact = true
+                                                                    )
+                                                                }
                                                                 AsyncImage(
-                                                                    model = episode.thumbnailUrl,
+                                                                    model = epThumbReq ?: episode.thumbnailUrl,
                                                                     contentDescription = episode.title,
                                                                     contentScale = ContentScale.Crop,
                                                                     modifier = Modifier.fillMaxSize()
@@ -1989,8 +1997,20 @@ fun QueueSection(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                             ) {
+                                val relThumbUrl = item.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                    ?: if (item.id.length == 11 && !item.id.contains("/") && !item.id.contains(":")) {
+                                        "https://i.ytimg.com/vi/${item.id}/hqdefault.jpg"
+                                    } else null
+                                val relThumbReq = remember(relThumbUrl, context) {
+                                    com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                        context = context,
+                                        url = relThumbUrl,
+                                        crossfadeMillis = 80,
+                                        preferCompact = true
+                                    )
+                                }
                                 AsyncImage(
-                                    model = item.thumbnailUrl ?: "https://i.ytimg.com/vi/${item.id}/hqdefault.jpg",
+                                    model = relThumbReq ?: relThumbUrl,
                                     contentDescription = item.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

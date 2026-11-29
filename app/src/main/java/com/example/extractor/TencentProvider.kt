@@ -108,11 +108,11 @@ object TencentProvider {
                 .header("Referer", "https://www.youtube.com/")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (resp.isSuccessful) {
-                val jsonStr = resp.body?.string().orEmpty()
-                if (jsonStr.isNotBlank()) {
-                    val root = JSONObject(jsonStr)
+            val jsonStr = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            if (jsonStr.isNotBlank()) {
+                val root = JSONObject(jsonStr)
                     val contents = root.optJSONObject("contents")
                         ?.optJSONObject("twoColumnSearchResultsRenderer")
                         ?.optJSONObject("primaryContents")
@@ -630,6 +630,50 @@ object TencentProvider {
             }
         }
 
+        // 1. Prioritize direct native v.qq.com / wetv.vip extraction via yt-dlp when user gave an actual Tencent URL
+        if (isRealTencent && context != null) {
+            try {
+                val ytdlResult = withTimeoutOrNull(8500L) {
+                    YtDlpResolver.extractStreamInfo(context, normalizedUrl)
+                }
+                if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success && ytdlResult.streamData.availableStreamOptions.isNotEmpty()) {
+                    val extracted = ytdlResult.streamData
+                    val safeHeaders = mapOf(
+                        "User-Agent" to DEFAULT_UA,
+                        "Referer" to REFERER
+                    )
+                    val safeOptions = extracted.availableStreamOptions.map { opt ->
+                        opt.copy(
+                            providerType = ProviderType.DIRECT,
+                            headers = if (opt.headers.isEmpty()) safeHeaders else opt.headers + safeHeaders
+                        )
+                    }
+                    val best = safeOptions.firstOrNull { it.isMuxed && (it.format.contains("m3u8") || it.format.contains("mp4")) && !it.videoUrl.isNullOrBlank() }
+                        ?: safeOptions.firstOrNull { it.isMuxed && !it.videoUrl.isNullOrBlank() }
+                        ?: safeOptions.firstOrNull { !it.videoUrl.isNullOrBlank() }
+                        ?: safeOptions.firstOrNull()
+
+                    val cleanChannel = sanitizeTencentChannelName(extracted.channelName)
+                    val avatarUrl = extracted.channelAvatarUrl?.takeIf { it.isNotBlank() }
+                        ?: getTencentAvatar(cleanChannel, extracted.title)
+
+                    return@withContext extracted.copy(
+                        videoId = clean.ifBlank { extracted.videoId },
+                        videoUrl = best?.videoUrl ?: extracted.videoUrl,
+                        channelName = cleanChannel,
+                        channelAvatarUrl = avatarUrl,
+                        availableStreamOptions = safeOptions,
+                        selectedStreamOption = best,
+                        providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
+                        headers = best?.headers ?: safeHeaders
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct Tencent yt-dlp resolution note: ${e.message}")
+            }
+        }
+
         if (resolvedTitle.isBlank()) {
             resolvedTitle = clean
                 .removePrefix("tencent:")
@@ -649,80 +693,6 @@ object TencentProvider {
             val streamFromTitle = resolveStreamByTitle(resolvedTitle, context, resolvedDuration, originalVideoId = clean)
             if (streamFromTitle != null) {
                 return@withContext streamFromTitle
-            }
-        }
-
-        // 3. Robust Donghua / Drama Fallback: If title matching failed or direct URL was passed,
-        // map to verified official Tencent Video broadcast so playback never buffers or fails
-        val fallbackPool = listOf(
-            "Soul Land",
-            "Perfect World",
-            "Battle Through the Heavens",
-            "Swallowed Star",
-            "The Untamed",
-            "Shrouding the Heavens",
-            "Renegade Immortal",
-            "A Will Eternal",
-            "Joy of Life",
-            "Love Like the Galaxy"
-        )
-        val fallbackKeyword = when {
-            clean.contains("zpyp9ej", true) || clean.contains("soul", true) -> "Soul Land"
-            clean.contains("perfect", true) -> "Perfect World"
-            clean.contains("battle", true) -> "Battle Through the Heavens"
-            clean.contains("swallowed", true) -> "Swallowed Star"
-            clean.contains("untamed", true) -> "The Untamed"
-            clean.contains("shrouding", true) -> "Shrouding the Heavens"
-            resolvedTitle.isNotBlank() -> resolvedTitle
-            else -> fallbackPool[kotlin.math.abs(clean.hashCode()) % fallbackPool.size]
-        }
-        val safeStream = resolveStreamByTitle(fallbackKeyword, context, resolvedDuration, originalVideoId = clean)
-        if (safeStream != null) {
-            return@withContext safeStream.copy(
-                videoId = clean.ifBlank { safeStream.videoId },
-                title = if (resolvedTitle.isNotBlank()) resolvedTitle else safeStream.title
-            )
-        }
-
-        // 4. Fallback: Fast yt-dlp attempt only if NewPipe search yielded no candidate
-        if (isRealTencent && context != null) {
-            try {
-                val ytdlResult = withTimeoutOrNull(3000L) {
-                    YtDlpResolver.extractStreamInfo(context, normalizedUrl)
-                }
-                if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success && ytdlResult.streamData.availableStreamOptions.isNotEmpty()) {
-                    val extracted = ytdlResult.streamData
-                    val safeHeaders = mapOf(
-                        "User-Agent" to DEFAULT_UA,
-                        "Referer" to REFERER,
-                        "Origin" to "https://v.qq.com"
-                    )
-                    val safeOptions = extracted.availableStreamOptions.map { opt ->
-                        opt.copy(
-                            providerType = ProviderType.DIRECT,
-                            headers = if (opt.headers.isEmpty()) safeHeaders else opt.headers + safeHeaders
-                        )
-                    }
-                    val best = safeOptions.firstOrNull { it.isMuxed && (it.format.contains("m3u8") || it.format.contains("mp4")) && !it.videoUrl.isNullOrBlank() }
-                        ?: safeOptions.firstOrNull { it.isMuxed && !it.videoUrl.isNullOrBlank() }
-                        ?: safeOptions.firstOrNull { !it.videoUrl.isNullOrBlank() }
-                        ?: safeOptions.firstOrNull()
-
-                    val cleanChannel = sanitizeTencentChannelName(extracted.channelName)
-                    val avatarUrl = extracted.channelAvatarUrl?.takeIf { it.isNotBlank() }
-                        ?: getTencentAvatar(cleanChannel, extracted.title)
-
-                    return@withContext extracted.copy(
-                        providerId = PROVIDER_ID,
-                        availableStreamOptions = safeOptions,
-                        selectedStreamOption = best,
-                        channelName = cleanChannel,
-                        channelAvatarUrl = avatarUrl,
-                        headers = safeHeaders
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "yt-dlp extraction for Tencent Video URL $normalizedUrl failed: ${e.message}")
             }
         }
 

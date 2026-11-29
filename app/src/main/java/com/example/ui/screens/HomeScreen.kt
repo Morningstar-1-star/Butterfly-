@@ -491,18 +491,7 @@ fun HomeScreen(
                             val onDontRecommendChannelAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.dontRecommendChannel(v) } }
                             val onChannelClickAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
                             val onSaveToPlaylistAction: (VideoItem) -> Unit = remember(viewModel) {
-                                { v ->
-                                    val userPls = viewModel.userPlaylists.value
-                                    if (userPls.isNotEmpty()) {
-                                        viewModel.addToPlaylist(userPls.first().id, v)
-                                    } else {
-                                        viewModel.createPlaylist("Favorites")
-                                        val updated = viewModel.userPlaylists.value
-                                        if (updated.isNotEmpty()) {
-                                            viewModel.addToPlaylist(updated.first().id, v)
-                                        }
-                                    }
-                                }
+                                { v -> viewModel.saveToDefaultOrFirstPlaylist(v) }
                             }
 
                             val isForYouMode = activeCategory == "For You"

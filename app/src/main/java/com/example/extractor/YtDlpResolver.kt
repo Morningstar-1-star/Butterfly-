@@ -72,14 +72,12 @@ object YtDlpResolver {
         }
     }
 
+    private val BILI_ID_REGEX = Regex("^(?:BV1[0-9A-Za-z]{9}|(?:av|ep|ss|md)\\d+)$", RegexOption.IGNORE_CASE)
+
     fun isYtDlpSupportedUrl(url: String): Boolean {
         val u = url.lowercase().trim()
         if (u.startsWith("bilisearch") ||
-            u.startsWith("bv") ||
-            u.startsWith("av") ||
-            u.startsWith("ep") ||
-            u.startsWith("ss") ||
-            u.startsWith("md") ||
+            BILI_ID_REGEX.matches(url.trim()) ||
             u.contains("b23.tv") ||
             u.startsWith("dailymotion:") ||
             u.startsWith("rutube:") ||
@@ -131,12 +129,7 @@ object YtDlpResolver {
             u.startsWith("youtubelivestreamembed:") ||
             u.startsWith("bilisearch") ||
             u.startsWith("bili:") ||
-            u.startsWith("bilibili:") ||
-            u.startsWith("BV", ignoreCase = true) ||
-            u.startsWith("av", ignoreCase = true) ||
-            u.startsWith("ep", ignoreCase = true) ||
-            u.startsWith("ss", ignoreCase = true) ||
-            u.startsWith("md", ignoreCase = true)
+            u.startsWith("bilibili:")
         ) {
             return true
         }
@@ -416,9 +409,14 @@ object YtDlpResolver {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else "https://live.bilibili.com/$id"
                 }
-                targetUrl.startsWith("BV", ignoreCase = true) || targetUrl.startsWith("av", ignoreCase = true) -> "https://www.bilibili.com/video/$targetUrl"
-                targetUrl.startsWith("ep", ignoreCase = true) || targetUrl.startsWith("ss", ignoreCase = true) -> "https://www.bilibili.com/bangumi/play/$targetUrl"
-                targetUrl.startsWith("md", ignoreCase = true) -> "https://www.bilibili.com/bangumi/media/$targetUrl"
+                BILI_ID_REGEX.matches(targetUrl) -> {
+                    val low = targetUrl.lowercase()
+                    when {
+                        low.startsWith("bv") || low.startsWith("av") -> "https://www.bilibili.com/video/$targetUrl"
+                        low.startsWith("ep") || low.startsWith("ss") -> "https://www.bilibili.com/bangumi/play/$targetUrl"
+                        else -> "https://www.bilibili.com/bangumi/media/$targetUrl"
+                    }
+                }
                 targetUrl.startsWith("tencent:", ignoreCase = true) || targetUrl.startsWith("vqq:", ignoreCase = true) -> {
                     val id = targetUrl.substringAfter(":").trim('/')
                     when {
@@ -429,8 +427,22 @@ object YtDlpResolver {
                     }
                 }
                 targetUrl.startsWith("vqq:video", ignoreCase = true) || targetUrl.startsWith("vqq:series", ignoreCase = true) -> targetUrl
-                targetUrl.length == 11 && !targetUrl.contains(" ") -> "https://www.youtube.com/watch?v=$targetUrl"
-                else -> "ytsearch1:$targetUrl"
+                targetUrl.length == 11 && !targetUrl.contains(" ") && !targetUrl.contains(":") && !targetUrl.contains("/") ->
+                    "https://www.youtube.com/watch?v=$targetUrl"
+                targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true) -> targetUrl
+                else -> {
+                    return@withContext YouTubeExtractorHelper.ExtractionResult.Error(
+                        ExtractorErrorDetails(
+                            errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                            message = "Source stream is unavailable for this item.",
+                            rawExceptionName = "UnsupportedIdentifierException",
+                            fullStackTrace = "",
+                            urlOrId = targetUrl,
+                            causeInfo = "Skipped invalid YouTube search fallback for non-HTTP identifier.",
+                            technicalFixSuggestion = "Try another source or video."
+                        )
+                    )
+                }
             }
 
             Log.i(TAG, "Executing yt-dlp stream extraction for: $videoUrl")
@@ -488,18 +500,14 @@ object YtDlpResolver {
                 }
                 lowerUrl.contains("rutube.ru") || lowerUrl.startsWith("rutube:") -> {
                     request.addOption("--add-header", "Referer: https://rutube.ru/")
-                    request.addOption("--add-header", "Origin: https://rutube.ru")
                     domainHeaders["Referer"] = "https://rutube.ru/"
-                    domainHeaders["Origin"] = "https://rutube.ru"
                 }
                 lowerUrl.contains("archive.org") -> {
                     request.addOption("--add-header", "Referer: https://archive.org/")
                     domainHeaders["Referer"] = "https://archive.org/"
                 }
                 lowerUrl.contains("bilibili") || lowerUrl.contains("b23.tv") || lowerUrl.startsWith("bilisearch") ||
-                        lowerUrl.contains("biliintl") || lowerUrl.startsWith("BV", ignoreCase = true) ||
-                        lowerUrl.startsWith("av", ignoreCase = true) || lowerUrl.startsWith("ep", ignoreCase = true) ||
-                        lowerUrl.startsWith("ss", ignoreCase = true) || lowerUrl.startsWith("md", ignoreCase = true) -> {
+                        lowerUrl.contains("biliintl") || BILI_ID_REGEX.matches(targetUrl.trim()) -> {
                     request.addOption("--add-header", "Referer: https://www.bilibili.com/")
                     request.addOption("--add-header", "User-Agent: $DEFAULT_USER_AGENT")
                     // Let current yt-dlp choose Bilibili's supported client/API flow.
@@ -740,19 +748,22 @@ object YtDlpResolver {
 
             val updatedDir = java.io.File(ctx.filesDir, "yt_dlp_updated")
             if (updatedDir.exists() && java.io.File(updatedDir, "yt_dlp").exists()) {
-                try {
-                    android.system.Os.setenv(
-                        "PYTHONPATH",
-                        "${updatedDir.absolutePath}:${ctx.filesDir.absolutePath}",
-                        true
-                    )
-                } catch (_: Throwable) {}
+                synchronized(initLock) {
+                    try {
+                        android.system.Os.setenv(
+                            "PYTHONPATH",
+                            "${updatedDir.absolutePath}:${ctx.filesDir.absolutePath}",
+                            true
+                        )
+                    } catch (_: Throwable) {}
+                }
                 Log.d(TAG, "Using OTA updated yt-dlp package at: ${updatedDir.absolutePath}")
             }
             val pluginsDir = java.io.File(ctx.filesDir, "yt_dlp_plugins")
             if (pluginsDir.exists()) {
                 request.addOption("--plugin-dirs", ctx.filesDir.absolutePath)
             }
+            request.addOption("--socket-timeout", "10")
 
             ensureInitialized(ctx)
             val response: YtDlpResponse = processSemaphore.withPermit {
@@ -783,23 +794,33 @@ object YtDlpResolver {
             val title = json.optString("title", "Video")
             val uploader = json.optString("uploader", json.optString("channel", json.optString("extractor", "Online Video")))
             val description = json.optString("description", "")
-            val thumbnail = json.optString("thumbnail", "")
-            val channelAvatar = json.optString("channel_avatar", json.optString("uploader_avatar", json.optString("avatar", ""))).ifBlank {
-                var foundAvatar = ""
-                val thumbs = json.optJSONArray("thumbnails")
-                if (thumbs != null) {
-                    for (t in 0 until thumbs.length()) {
-                        val thumbObj = thumbs.optJSONObject(t) ?: continue
-                        val idStr = thumbObj.optString("id", "")
-                        val u = thumbObj.optString("url", "")
-                        if (idStr.contains("avatar", ignoreCase = true) && u.isNotBlank()) {
-                            foundAvatar = u
-                            break
+            fun normThumb(rawU: String): String {
+                val u = rawU.trim()
+                if (u.startsWith("//")) return "https:$u"
+                if (u.startsWith("http://", ignoreCase = true) && !u.contains("localhost") && !u.contains("127.0.0.1")) {
+                    return "https://" + u.substring(7)
+                }
+                return u
+            }
+            val thumbnail = normThumb(json.optString("thumbnail", ""))
+            val channelAvatar = normThumb(
+                json.optString("channel_avatar", json.optString("uploader_avatar", json.optString("avatar", ""))).ifBlank {
+                    var foundAvatar = ""
+                    val thumbs = json.optJSONArray("thumbnails")
+                    if (thumbs != null) {
+                        for (t in 0 until thumbs.length()) {
+                            val thumbObj = thumbs.optJSONObject(t) ?: continue
+                            val idStr = thumbObj.optString("id", "")
+                            val u = thumbObj.optString("url", "")
+                            if (idStr.contains("avatar", ignoreCase = true) && u.isNotBlank()) {
+                                foundAvatar = u
+                                break
+                            }
                         }
                     }
+                    foundAvatar
                 }
-                foundAvatar
-            }.ifBlank { null }
+            ).ifBlank { null }
 
             // Parse top-level http_headers
             val topHeaders = mutableMapOf<String, String>()

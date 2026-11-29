@@ -111,7 +111,8 @@ object TMDBHelper {
             .replace(Regex("(?i)episode\\s*\\d+.*"), " ")
             .replace(Regex("(?i)ep\\s*\\d+.*"), " ")
             .replace(Regex("(?i)720p|1080p|2160p|4k|hdr|hd|web-dl|webrip|bluray|x264|x265|hevc|dvdrip|aac|h264|h265"), " ")
-            .replace(Regex("\\b(19|20)\\d{2}\\b"), " ")
+            .replace(Regex("(?i)\\b(collection|duology|trilogy|quadrilogy|complete\\s*series|all\\s*seasons|movies\\s*collection|universe\\s*collection|franchise)\\b"), " ")
+            .replace(Regex("\\b(19|20)\\d{2}(?:\\s*-\\s*(19|20)\\d{2})?\\b"), " ")
             .replace(Regex("[_.-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -1167,7 +1168,6 @@ object TMDBHelper {
             }
         }
 
-        var globalIndex = 0
         return seasons.map { season ->
             val updatedEps = season.episodes.map { ep ->
                 val epKey = Pair(season.seasonNumber, ep.episodeNumber)
@@ -1183,14 +1183,11 @@ object TMDBHelper {
 
                 val targetUrl = if (bestOpt != null && !bestOpt.videoUrl.isNullOrBlank()) {
                     bestOpt.videoUrl!!
-                } else if (globalIndex < options.size && !options[globalIndex].videoUrl.isNullOrBlank()) {
-                    options[globalIndex].videoUrl!!
                 } else if (provider == "archive_org" && streamData.videoId.isNotBlank()) {
                     "https://archive.org/download/${streamData.videoId}::${ep.episodeNumber}"
                 } else {
                     ep.id
                 }
-                globalIndex++
                 ep.copy(id = targetUrl)
             }
             season.copy(episodes = updatedEps)

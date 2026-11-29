@@ -1,17 +1,21 @@
 package com.example
 
 import com.example.downloader.HlsSegmentDownloader
-import com.example.extractor.plugins.JsChallengeEvaluator
+import com.example.extractor.RutubeProvider
+import com.example.firebase.FirebaseUserRepository
+import com.example.firebase.TasteProfile
+import com.example.firebase.UserVideoState
+import com.example.model.VideoItem
 import com.example.resolver.PlaybackCapabilities
 import com.example.resolver.SourceCandidate
 import com.example.resolver.SourceRankingEngine
 import com.example.resolver.SourceStreamType
-import com.example.resolver.UniversalProviderAggregator
 import com.example.resolver.health.FailureType
 import com.example.resolver.health.HealthStatus
 import com.example.resolver.health.ProviderHealthManager
 import com.example.resolver.mirror.MirrorConfig
 import com.example.resolver.mirror.MirrorManager
+import com.example.util.SmartSearchSanitizer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,17 +161,42 @@ class SourceAndDownloadEngineTest {
     }
 
     @Test
-    fun testJsChallengeEvaluator_DeanEdwardsPackerUnpacking() {
-        val packed = """eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\b'+c.toString(a)+'\\b','g'),k[c]);return p}('0 1="2";',3,3,'var|videoUrl|https'.split('|')))"""
-        val unpacked = JsChallengeEvaluator.unpack(packed)
-        assertTrue(unpacked.contains("var videoUrl=\"https\"") || unpacked.contains("videoUrl"))
+    fun testFirebaseUserRepository_ScoreFilterAndDocIdSanitization() {
+        val docId = FirebaseUserRepository.sanitizeDocId("https://rutube.ru/video/abc/123?foo=bar")
+        assertTrue(docId.matches(Regex("^[a-zA-Z0-9_\\-]+$")))
+
+        val blocked = VideoItem(id = "v_blocked", title = "Gaming Highlights", uploaderName = "SpamChannel")
+        val completed = VideoItem(id = "v_done", title = "Gaming Deep Dive", uploaderName = "GoodChannel")
+        val relevant = VideoItem(
+            id = "v_good",
+            title = "Android Compose Animations",
+            uploaderName = "AndroidDevs",
+            tags = listOf("android", "compose")
+        )
+        val neutral = VideoItem(id = "v_other", title = "Cooking Pasta", uploaderName = "ChefChannel")
+
+        val ranked = FirebaseUserRepository.scoreAndFilterCandidates(
+            candidates = listOf(blocked, completed, neutral, relevant),
+            userVideosById = mapOf(
+                "v_done" to UserVideoState(videoId = "v_done", title = "Gaming Deep Dive", watchProgress = 90)
+            ),
+            taste = TasteProfile(
+                tagWeights = mapOf("android" to 5, "compose" to 3),
+                blockedChannels = listOf("SpamChannel")
+            ),
+            limit = 10
+        )
+
+        assertEquals(listOf("v_good", "v_other"), ranked.map { it.id })
     }
 
     @Test
-    fun testJsChallengeEvaluator_SignatureDeobfuscation() {
-        val sig = "abcdef123456"
-        val deobfuscated = JsChallengeEvaluator.deobfuscateSignature(sig, listOf("reverse", "slice 2"))
-        assertEquals("4321fedcba", deobfuscated)
+    fun testRutubeProvider_VideoIdAndDamerauDistance() {
+        val sampleId = "c699b6a488707450a6950c9f9e9e3c1a"
+        assertEquals(sampleId, RutubeProvider.extractVideoId("https://rutube.ru/video/$sampleId/"))
+        assertEquals(sampleId, RutubeProvider.extractVideoId("rutube:video:$sampleId"))
+        assertTrue(RutubeProvider.isRutubeIdentifier("https://rutube.ru/video/$sampleId/"))
+        assertEquals(1, SmartSearchSanitizer.damerauLevenshteinDistance("moive", "movie"))
     }
 
     @Test

@@ -242,14 +242,14 @@ object DailymotionProvider {
             cleanInput.startsWith("dailymotion:playlist:") || cleanInput.startsWith("dailymotion:user:") || cleanInput.startsWith("dailymotion:search:") -> {
                 val items = search(cleanInput, limit = 1, page = 1)
                 if (items.isNotEmpty()) {
-                    items.first().id.substringAfter("/video/").substringBefore("?").substringBefore("_")
+                    items.first().id.substringAfter("/video/").substringBefore("?").substringBefore("/").substringBefore("_")
                 } else ""
             }
-            cleanInput.startsWith("dailymotion:") -> cleanInput.substringAfter("dailymotion:").substringBefore("_")
-            cleanInput.contains("/video/") -> cleanInput.substringAfter("/video/").substringBefore("?").substringBefore("_")
-            cleanInput.contains("dai.ly/") -> cleanInput.substringAfter("dai.ly/").substringBefore("?").substringBefore("_")
-            cleanInput.startsWith("http") -> cleanInput.substringAfterLast("/").substringBefore("?").substringBefore("_")
-            else -> cleanInput
+            cleanInput.startsWith("dailymotion:") -> cleanInput.substringAfter("dailymotion:").trim('/').substringBefore("?").substringBefore("/").substringBefore("_")
+            cleanInput.contains("/video/") -> cleanInput.substringAfter("/video/").substringBefore("?").substringBefore("/").substringBefore("_")
+            cleanInput.contains("dai.ly/") -> cleanInput.substringAfter("dai.ly/").substringBefore("?").substringBefore("/").substringBefore("_")
+            cleanInput.startsWith("http") -> cleanInput.trimEnd('/').substringAfterLast("/").substringBefore("?").substringBefore("_")
+            else -> cleanInput.trim('/')
         }
 
         if (videoId.isBlank()) return@withContext null
@@ -361,18 +361,25 @@ object DailymotionProvider {
                         ?: ownerObj?.optString("avatar_240_url")?.takeIf { it.isNotBlank() }
                         ?: ownerObj?.optString("avatar_120_url")?.takeIf { it.isNotBlank() }
 
-                    channelAvatar = when {
+                    val rawChAvatar = when {
                         channelAvatar.isNullOrBlank() && channelHandle.isNotBlank() -> "https://www.dailymotion.com/thumbnail/user/$channelHandle"
                         channelAvatar != null && channelAvatar.startsWith("//") -> "https:$channelAvatar"
+                        channelAvatar != null && channelAvatar.startsWith("http://", ignoreCase = true) -> "https://" + channelAvatar.substring(7)
                         else -> channelAvatar
                     }
+                    channelAvatar = rawChAvatar
 
                     val thumbsObj = metaJson.optJSONObject("thumbnails")
-                    val thumb = thumbsObj?.optString("480")?.takeIf { it.isNotBlank() }
+                    val rawThumbMeta = thumbsObj?.optString("480")?.takeIf { it.isNotBlank() }
                         ?: thumbsObj?.optString("720")?.takeIf { it.isNotBlank() }
                         ?: thumbsObj?.optString("360")?.takeIf { it.isNotBlank() }
                         ?: metaJson.optString("filmstrip_url").takeIf { it.isNotBlank() }
                         ?: "https://www.dailymotion.com/thumbnail/video/$videoId"
+                    val thumb = when {
+                        rawThumbMeta.startsWith("//") -> "https:$rawThumbMeta"
+                        rawThumbMeta.startsWith("http://", ignoreCase = true) -> "https://" + rawThumbMeta.substring(7)
+                        else -> rawThumbMeta
+                    }
 
                     val tagsArr = metaJson.optJSONArray("tags")
                     val tagsList = mutableListOf<String>()
@@ -642,10 +649,20 @@ object DailymotionProvider {
                 val userJson = JSONObject(userJsonStr)
                 channelName = userJson.optString("screenname").takeIf { it.isNotBlank() } ?: userJson.optString("username", channelName)
                 channelHandle = "@${userJson.optString("username", username)}"
-                avatarUrl = userJson.optString("avatar_240_url").takeIf { it.isNotBlank() }
+                val rawAv = userJson.optString("avatar_240_url").takeIf { it.isNotBlank() }
                     ?: userJson.optString("avatar_720_url").takeIf { it.isNotBlank() }
                     ?: avatarUrl
-                bannerUrl = userJson.optString("cover_url").takeIf { it.isNotBlank() }
+                avatarUrl = when {
+                    rawAv?.startsWith("//") == true -> "https:$rawAv"
+                    rawAv?.startsWith("http://", ignoreCase = true) == true -> "https://" + rawAv.substring(7)
+                    else -> rawAv
+                }
+                val rawBan = userJson.optString("cover_url").takeIf { it.isNotBlank() }
+                bannerUrl = when {
+                    rawBan?.startsWith("//") == true -> "https:$rawBan"
+                    rawBan?.startsWith("http://", ignoreCase = true) == true -> "https://" + rawBan.substring(7)
+                    else -> rawBan
+                }
 
                 val followers = userJson.optLong("followers_total", 0L)
                 val views = userJson.optLong("views_total", 0L)

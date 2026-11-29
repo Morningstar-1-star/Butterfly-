@@ -187,4 +187,50 @@ class VerifiedFixesRegressionTest {
         assertEquals(1, gameplayFiltered.size)
         assertEquals("gmp_002", gameplayFiltered.first().id)
     }
+
+    @Test
+    fun testOlaMoviesTitleAndSearchCleaning() {
+        val (exorcistTitle, exorcistYear) = com.example.extractor.OlaMoviesProvider.extractCleanCinemaTitle(
+            "The Exorcist Collection (1973–2005)"
+        )
+        assertEquals("The Exorcist", exorcistTitle)
+        assertEquals(1973, exorcistYear)
+
+        val (conjuringTitle, conjuringYear) = com.example.extractor.OlaMoviesProvider.extractCleanCinemaTitle(
+            "The Conjuring Duology (2013-2016)"
+        )
+        assertEquals("The Conjuring", conjuringTitle)
+        assertEquals(2013, conjuringYear)
+
+        val (strangerTitle, strangerYear) = com.example.extractor.OlaMoviesProvider.extractCleanCinemaTitle(
+            "Stranger Things (2016–2025) Season 1-5"
+        )
+        assertEquals("Stranger Things", strangerTitle)
+        assertEquals(2016, strangerYear)
+
+        assertEquals(
+            "Stranger Things",
+            com.example.util.TMDBHelper.cleanTitleForSearch("Stranger Things (2016-2025) Season 1-5 Complete Series")
+        )
+        assertEquals(
+            "The Conjuring",
+            com.example.util.TMDBHelper.cleanTitleForSearch("The Conjuring Duology [Hindi-English] 1080p")
+        )
+        assertEquals(
+            "The Exorcist",
+            com.example.util.TMDBHelper.cleanTitleForSearch("The Exorcist Collection 1973-2005 4K")
+        )
+    }
+
+    @Test
+    fun testOlaMoviesEpisodeIdRoundTrip() {
+        val epId = "olamovies_ep::66732::3::5::Stranger Things::/tv-series/stranger-things-2016-2025-season-1-5/"
+        val parts = epId.removePrefix("olamovies_ep::").split("::", limit = 5)
+        assertEquals(5, parts.size)
+        assertEquals("66732", parts[0])
+        assertEquals(3, parts[1].toInt())
+        assertEquals(5, parts[2].toInt())
+        assertEquals("Stranger Things", parts[3])
+        assertEquals("/tv-series/stranger-things-2016-2025-season-1-5/", parts[4])
+    }
 }

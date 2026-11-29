@@ -346,22 +346,31 @@ class PlaybackSession(private val appContext: Context) {
                 availableOptions.firstOrNull { opt ->
                     (opt.providerType == com.example.model.ProviderType.DECRYPTOR || opt.sourceName.equals("Decryptor", ignoreCase = true)) &&
                             !opt.videoUrl.isNullOrBlank() &&
+                            !opt.videoUrl.startsWith("olamovies_resolve::") &&
                             !recoveryManager.isStreamFailed(opt.videoUrl) &&
                             !com.example.decryptor.DecryptorProviderClient.isServerFailed(opt.videoUrl)
                 } ?: availableOptions.firstOrNull { opt ->
-                    !opt.videoUrl.isNullOrBlank() && !recoveryManager.isStreamFailed(opt.videoUrl)
+                    !opt.videoUrl.isNullOrBlank() &&
+                            !opt.videoUrl.startsWith("olamovies_resolve::") &&
+                            !recoveryManager.isStreamFailed(opt.videoUrl)
                 }
             } else if (isBilibili && currentOption != null && !currentOption.isMuxed) {
                 // For Bilibili DASH, prefer either a muxed MP4 stream or a DASH mirror that uses a different audio/video CDN host first
                 availableOptions.firstOrNull { opt ->
-                    !opt.videoUrl.isNullOrBlank() && !recoveryManager.isStreamFailed(opt.videoUrl) &&
+                    !opt.videoUrl.isNullOrBlank() &&
+                            !opt.videoUrl.startsWith("olamovies_resolve::") &&
+                            !recoveryManager.isStreamFailed(opt.videoUrl) &&
                             (opt.isMuxed || (opt.audioUrl != currentOption.audioUrl && !opt.audioUrl.isNullOrBlank()))
                 } ?: availableOptions.firstOrNull { opt ->
-                    !opt.videoUrl.isNullOrBlank() && !recoveryManager.isStreamFailed(opt.videoUrl)
+                    !opt.videoUrl.isNullOrBlank() &&
+                            !opt.videoUrl.startsWith("olamovies_resolve::") &&
+                            !recoveryManager.isStreamFailed(opt.videoUrl)
                 }
             } else {
                 availableOptions.firstOrNull { opt ->
-                    !opt.videoUrl.isNullOrBlank() && !recoveryManager.isStreamFailed(opt.videoUrl)
+                    !opt.videoUrl.isNullOrBlank() &&
+                            !opt.videoUrl.startsWith("olamovies_resolve::") &&
+                            !recoveryManager.isStreamFailed(opt.videoUrl)
                 }
             }
 

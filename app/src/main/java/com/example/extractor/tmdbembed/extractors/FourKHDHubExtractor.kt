@@ -15,9 +15,10 @@ import java.util.regex.Pattern
 object FourKHDHubExtractor {
     private const val TAG = "FourKHDHubExtractor"
     private val KNOWN_DOMAINS = listOf(
-        "https://4khdhub.com",
+        "https://4khdhub.one",
         "https://4khdhub.dad",
         "https://4khdhub.skin",
+        "https://4khdhub.com",
         "https://4khdhub.org"
     )
 

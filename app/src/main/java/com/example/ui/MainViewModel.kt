@@ -763,27 +763,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isSeasonsLoading.value = false
 
         val prov = (streamData.providerId ?: "").lowercase()
-        if (prov == "olamovies" && streamData.availableStreamOptions.isNotEmpty()) {
-            val episodes = streamData.availableStreamOptions.mapIndexed { idx, opt ->
-                com.example.model.EpisodeItem(
-                    id = opt.videoUrl ?: "",
-                    seasonNumber = 1,
-                    episodeNumber = idx + 1,
-                    title = opt.qualityLabel,
-                    durationText = opt.format.uppercase(),
-                    thumbnailUrl = streamData.thumbnailUrl,
-                    providerId = "olamovies",
-                    viewsText = opt.sourceName,
-                    overview = opt.releaseTitle.ifBlank { null }
-                )
+        if (prov == "olamovies") {
+            val vidLower = streamData.videoId.lowercase()
+            val titleLower = streamData.title.lowercase()
+            val isOlaSeries = streamData.channelName.contains("Series", ignoreCase = true) ||
+                vidLower.contains("/tv-series/") || vidLower.contains("/tv-shows/") ||
+                streamData.tags.any { it.equals("series", true) || it.equals("tv", true) } ||
+                Regex("""(?i)\b(season\s*\d+|s\d{1,2}(?:-s\d{1,2}|e\d{1,3})?)\b""").containsMatchIn(titleLower)
+            if (!isOlaSeries) {
+                return
             }
-            _tvSeasons.value = listOf(
-                com.example.model.SeriesSeason(
-                    seasonNumber = 1,
-                    seasonName = if (streamData.channelName.contains("Series", ignoreCase = true)) "Episodes & Qualities" else "Available Qualities & Mirrors",
-                    episodes = episodes
-                )
-            )
+
+            seasonsJob = viewModelScope.launch(Dispatchers.IO) {
+                _isSeasonsLoading.value = true
+                try {
+                    val parentPath = streamData.videoId.removePrefix("olamovies::").trim()
+                    val (cleanTitle, _) = com.example.extractor.OlaMoviesProvider.extractCleanCinemaTitle(streamData.title, parentPath)
+                    val resolvedTmdbId = com.example.util.TMDBHelper.resolveTmdbAndImdb(cleanTitle, "tv").first.orEmpty()
+                    val tmdbStreamProxy = streamData.copy(
+                        videoId = if (resolvedTmdbId.isNotBlank()) "tv_${resolvedTmdbId}" else streamData.videoId,
+                        title = cleanTitle.ifBlank { streamData.title },
+                        providerId = "tmdb",
+                        availableStreamOptions = emptyList(),
+                        tags = listOf("series")
+                    )
+                    val tmdbSeasons = com.example.util.TMDBHelper.fetchTvSeasonsAndEpisodes(tmdbStreamProxy)
+                    if (tmdbSeasons.isNotEmpty()) {
+                        val mapped = tmdbSeasons.map { season ->
+                            season.copy(
+                                episodes = season.episodes.map { ep ->
+                                    ep.copy(
+                                        id = "olamovies_ep::${resolvedTmdbId}::${ep.seasonNumber}::${ep.episodeNumber}::${cleanTitle}::${parentPath}",
+                                        providerId = "olamovies"
+                                    )
+                                }
+                            )
+                        }
+                        _tvSeasons.value = mapped
+                    } else {
+                        val meta = com.example.extractor.OlaMoviesProvider.getCachedMeta(streamData.videoId)
+                        val episodeLinks = meta?.directLinks.orEmpty().filter { dl ->
+                            val t = dl.title.lowercase()
+                            !t.contains(".zip") && !t.contains("zip [") && !t.startsWith("pack:") && dl.episodeNumber != null
+                        }
+                        if (episodeLinks.isNotEmpty()) {
+                            val grouped = episodeLinks.groupBy { it.seasonNumber ?: 1 }.toSortedMap()
+                            _tvSeasons.value = grouped.map { (sNum, dls) ->
+                                val epList = dls.distinctBy { it.episodeNumber }.sortedBy { it.episodeNumber }.map { dl ->
+                                    val eNum = dl.episodeNumber ?: 1
+                                    com.example.model.EpisodeItem(
+                                        id = "olamovies_resolve::${dl.link}::${dl.quality} • S%02dE%02d::${meta?.path ?: parentPath}".format(sNum, eNum),
+                                        seasonNumber = sNum,
+                                        episodeNumber = eNum,
+                                        title = dl.title,
+                                        durationText = dl.quality,
+                                        thumbnailUrl = streamData.thumbnailUrl,
+                                        providerId = "olamovies",
+                                        viewsText = "OlaMovies",
+                                        overview = dl.groupTitle
+                                    )
+                                }
+                                com.example.model.SeriesSeason(
+                                    seasonNumber = sNum,
+                                    seasonName = "Season $sNum",
+                                    episodes = epList
+                                )
+                            }
+                        } else {
+                            _tvSeasons.value = emptyList()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w("MainViewModel", "OlaMovies loadTvSeasons error: ${e.message}")
+                    _tvSeasons.value = emptyList()
+                } finally {
+                    _isSeasonsLoading.value = false
+                }
+            }
             return
         }
 
@@ -2492,6 +2548,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             firebaseCoordinator.onPlaylistUpserted(newId, title, "", emptyList())
         }
+    }
+
+    /**
+     * Atomically adds [video] to the first existing playlist or creates a new playlist with [video]
+     * in a single local DB and Firestore write, avoiding concurrent create+append races.
+     */
+    fun saveToDefaultOrFirstPlaylist(video: VideoItem, defaultTitle: String = "Favorites") {
+        val current = _userPlaylists.value
+        if (current.isNotEmpty()) {
+            addToPlaylist(current.first().id, video)
+            return
+        }
+        val enriched = com.example.util.SmartTagExtractor.applyClassification(
+            video,
+            source = video.tagSource ?: "rule"
+        )
+        val newId = System.currentTimeMillis().toString()
+        val newPl = UserPlaylist(id = newId, title = defaultTitle, videos = listOf(enriched))
+        _userPlaylists.value = listOf(newPl)
+        com.example.recommendation.UserActivityMemory.recordPlaylistAdd(enriched, defaultTitle, getApplication())
+        viewModelScope.launch(Dispatchers.IO) {
+            val vJson = serializeVideos(newPl.videos)
+            userDataDao.insertOrUpdatePlaylist(
+                UserPlaylistEntity(id = newId, title = defaultTitle, videosJson = vJson)
+            )
+            com.example.util.SavedVideoTagEnricher.enqueuePlaylistVideoEnrichment(
+                context = getApplication(),
+                playlistId = newId,
+                video = enriched
+            )
+            firebaseCoordinator.onPlaylistUpserted(newId, defaultTitle, "", newPl.videos.map { it.id })
+        }
+        updateRecommendedVideosAsync()
+        repersonalizeHomeFeed()
     }
 
     fun addToPlaylist(playlistId: String, video: VideoItem) {
@@ -5281,19 +5371,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             if (vResults.isNotEmpty()) {
                                 updateFeedProgressively(vResults)
-                            } else {
-                                // Dead/offline Vega scraper fallback: populate with TMDB cinema catalog tagged for this Vega tab so it never hangs on an empty loading screen
-                                val fallbackCatalog = fetchSafely("tmdb_fallback_${targetVegaProv.id}", 6000L) {
-                                    com.example.extractor.TMDBEmbedProvider.getHome(targetPage, provLimit, context = getApplication()).map {
-                                        it.copy(
-                                            id = "vega_${targetVegaProv.id}::${it.title}",
-                                            providerId = "vega_${targetVegaProv.id}"
-                                        )
-                                    }
-                                }
-                                if (fallbackCatalog.isNotEmpty()) {
-                                    updateFeedProgressively(fallbackCatalog)
-                                }
                             }
                         }
                     }
@@ -6099,7 +6176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cleanIdOrUrl.contains("youporn.com", ignoreCase = true) -> "youporn"
                 cleanIdOrUrl.contains("4tube.com", ignoreCase = true) -> "4tube"
                 cleanIdOrUrl.contains("beeg.com", ignoreCase = true) -> "beeg"
-                cleanIdOrUrl.contains("bilibili", ignoreCase = true) || cleanIdOrUrl.contains("b23.tv", ignoreCase = true) || cleanIdOrUrl.contains("biliintl", ignoreCase = true) || cleanIdOrUrl.startsWith("bili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilibili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilisearch", ignoreCase = true) || cleanIdOrUrl.startsWith("BV", ignoreCase = true) || cleanIdOrUrl.startsWith("av", ignoreCase = true) || cleanIdOrUrl.startsWith("ep", ignoreCase = true) || cleanIdOrUrl.startsWith("ss", ignoreCase = true) || cleanIdOrUrl.startsWith("md", ignoreCase = true) -> "bilibili"
+                cleanIdOrUrl.contains("bilibili", ignoreCase = true) || cleanIdOrUrl.contains("b23.tv", ignoreCase = true) || cleanIdOrUrl.contains("biliintl", ignoreCase = true) || cleanIdOrUrl.startsWith("bili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilibili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilisearch", ignoreCase = true) || Regex("^(?:BV1[0-9A-Za-z]{9}|(?:av|ep|ss|md)\\d+)$", RegexOption.IGNORE_CASE).matches(cleanIdOrUrl) -> "bilibili"
                 cleanIdOrUrl.contains("v.qq.com", ignoreCase = true) || cleanIdOrUrl.contains("video.qq.com", ignoreCase = true) || cleanIdOrUrl.startsWith("tencent:", ignoreCase = true) || cleanIdOrUrl.startsWith("vqq:", ignoreCase = true) -> "tencent"
                 cleanIdOrUrl.contains("xnxx.com", ignoreCase = true) || cleanIdOrUrl.startsWith("xnxx:", ignoreCase = true) -> "xnxx"
                 cleanIdOrUrl.contains("hellporno.com", ignoreCase = true) || cleanIdOrUrl.contains("hellporno.tv", ignoreCase = true) || cleanIdOrUrl.startsWith("hellporno:", ignoreCase = true) -> "hellporno"
@@ -6176,10 +6253,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isYtId = cleanIdOrUrl.length == 11 && !cleanIdOrUrl.all { it.isDigit() } && (targetProviderId == null || targetProviderId == "youtube")
         val initialVideoItem = currentMatch ?: VideoItem(
             id = cleanIdOrUrl,
-            title = if (isYtId) "YouTube Video" else if (targetProviderId == "tubitv") "Tubi TV Cinema" else cleanIdOrUrl,
-            uploaderName = targetProviderId?.replaceFirstChar { it.uppercase() } ?: "Tubi TV",
+            title = if (isYtId) "YouTube Video" else cleanIdOrUrl,
+            uploaderName = targetProviderId?.replaceFirstChar { it.uppercase() } ?: "Video",
             thumbnailUrl = if (isYtId) "https://i.ytimg.com/vi/$cleanIdOrUrl/hqdefault.jpg" else null,
-            providerId = targetProviderId ?: "tubitv"
+            providerId = targetProviderId ?: "unknown"
         )
         _activeVideoItem.value = initialVideoItem
 
@@ -6464,14 +6541,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 } else {
-                    val primaryResult = kotlinx.coroutines.withTimeoutOrNull(18000L) {
+                    val primaryTimeoutMs = if (
+                        targetProviderId == "olamovies" ||
+                        cleanIdOrUrl.startsWith("olamovies")
+                    ) 25000L else 18000L
+                    val primaryResult = kotlinx.coroutines.withTimeoutOrNull(primaryTimeoutMs) {
                         YouTubeExtractorHelper.resolveStream(cleanIdOrUrl, getApplication(), targetProviderId)
                     } ?: YouTubeExtractorHelper.ExtractionResult.Error(
                         ExtractorErrorDetails(
                             errorType = ExtractorErrorType.NETWORK_ERROR,
                             message = "Stream extraction timed out. Trying backup sources...",
                             rawExceptionName = "TimeoutException",
-                            fullStackTrace = "resolveStream exceeded 18s timeout",
+                            fullStackTrace = "resolveStream exceeded ${primaryTimeoutMs / 1000}s timeout",
                             urlOrId = cleanIdOrUrl
                         )
                     )
@@ -6496,49 +6577,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val fallbackTitle = cleanCinemaTitle.ifBlank {
                             com.example.util.StreamCategorizer.extractCleanSearchTitle(initialVideoItem.title)
                         }
-                        val isTv = cleanIdOrUrl.contains("tv", true) || cleanIdOrUrl.contains("series", true) || initialVideoItem.title.contains("season", true)
+                        val epParse = Regex("""^olamovies_ep::([^:]*)::(\d+)::(\d+)::([^:]*)""").find(cleanIdOrUrl)
+                        val isTv = epParse != null ||
+                            cleanIdOrUrl.contains("/tv-", true) ||
+                            cleanIdOrUrl.contains("tv_", true) ||
+                            cleanIdOrUrl.contains(":tv:", true) ||
+                            cleanIdOrUrl.contains("series", true) ||
+                            initialVideoItem.title.contains("season", true)
+                        val epSeason = epParse?.groupValues?.get(2)?.toIntOrNull() ?: 1
+                        val epNumber = epParse?.groupValues?.get(3)?.toIntOrNull() ?: 1
+                        val rescueTitle = epParse?.groupValues?.get(4)?.ifBlank { null }
+                            ?: fallbackTitle.ifBlank { initialVideoItem.title }
                         val mediaType = if (isTv) "tv" else "movie"
-                        val rescueOptions = mutableListOf<PlayableStreamOption>()
+                        val rescueOptions = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
                         try {
-                            val explicitTmdbId = if (!cleanIdOrUrl.startsWith("olamovies")) {
-                                Regex("""(?::|/)(\d{3,8})(?::|/|$)""").find(cleanIdOrUrl)?.groupValues?.getOrNull(1)
-                            } else null
+                            val explicitTmdbId = epParse?.groupValues?.get(1)?.ifBlank { null }
+                                ?: if (!cleanIdOrUrl.startsWith("olamovies")) {
+                                    Regex("""(?::|/)(\d{3,8})(?::|/|$)""").find(cleanIdOrUrl)?.groupValues?.getOrNull(1)
+                                } else null
                             val tmdbId = explicitTmdbId
-                                ?: com.example.util.TMDBHelper.resolveTmdbAndImdb(fallbackTitle.ifBlank { initialVideoItem.title }, mediaType).first
+                                ?: com.example.util.TMDBHelper.resolveTmdbAndImdb(rescueTitle, mediaType).first
                                 ?: ""
-                            if (tmdbId.isNotBlank()) {
-                                val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
-                                    tmdbId = tmdbId,
-                                    mediaType = mediaType,
-                                    title = fallbackTitle.ifBlank { initialVideoItem.title }
-                                )
-                                coroutineScope {
-                                    val tmdbDef = async {
-                                        withTimeoutOrNull(8500L) {
-                                            com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(getApplication(), tmdbReq)
-                                        }.orEmpty()
+                            coroutineScope {
+                                if (tmdbId.isNotBlank()) {
+                                    val tmdbReq = com.example.extractor.tmdbembed.TMDBMediaRequest(
+                                        tmdbId = tmdbId,
+                                        mediaType = mediaType,
+                                        title = rescueTitle,
+                                        season = epSeason,
+                                        episode = epNumber
+                                    )
+                                    launch {
+                                        try {
+                                            val list = withTimeoutOrNull(8500L) {
+                                                com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(getApplication(), tmdbReq)
+                                            }.orEmpty()
+                                            rescueOptions.addAll(list)
+                                        } catch (_: Exception) {}
                                     }
-                                    val wasmDef = async {
-                                        withTimeoutOrNull(8000L) {
-                                            com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
-                                                context = getApplication(),
-                                                tmdbId = tmdbId,
-                                                isTv = isTv,
-                                                season = 1,
-                                                episode = 1,
-                                                title = fallbackTitle.ifBlank { initialVideoItem.title },
-                                                providerName = targetProviderId ?: "Auto-Fallback"
-                                            )
-                                        }.orEmpty()
+                                    launch {
+                                        try {
+                                            val list = withTimeoutOrNull(8000L) {
+                                                com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
+                                                    context = getApplication(),
+                                                    tmdbId = tmdbId,
+                                                    isTv = isTv,
+                                                    season = epSeason,
+                                                    episode = epNumber,
+                                                    title = rescueTitle,
+                                                    providerName = targetProviderId ?: "Auto-Fallback"
+                                                )
+                                            }.orEmpty()
+                                            rescueOptions.addAll(list)
+                                        } catch (_: Exception) {}
                                     }
-                                    val nuvioDef = async {
-                                        withTimeoutOrNull(8500L) {
-                                            com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(getApplication(), tmdbReq)
-                                        }.orEmpty()
+                                    launch {
+                                        try {
+                                            val list = withTimeoutOrNull(8500L) {
+                                                com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(getApplication(), tmdbReq)
+                                            }.orEmpty()
+                                            rescueOptions.addAll(list)
+                                        } catch (_: Exception) {}
                                     }
-                                    rescueOptions.addAll(tmdbDef.await())
-                                    rescueOptions.addAll(wasmDef.await())
-                                    rescueOptions.addAll(nuvioDef.await())
+                                }
+                                if (rescueTitle.isNotBlank()) {
+                                    launch {
+                                        try {
+                                            val unified = withTimeoutOrNull(15000L) {
+                                                com.example.vega.VegaProviderClient.resolveUnified(
+                                                    title = rescueTitle,
+                                                    tmdbId = tmdbId,
+                                                    isTv = isTv,
+                                                    season = epSeason,
+                                                    episode = epNumber
+                                                )
+                                            }.orEmpty()
+                                            unified.forEach { st ->
+                                                if (st.url.isNotBlank()) {
+                                                    rescueOptions.add(
+                                                        PlayableStreamOption(
+                                                            qualityLabel = "${st.quality.ifBlank { "HD" }} • ${st.server}",
+                                                            format = st.format.lowercase(),
+                                                            isMuxed = true,
+                                                            videoUrl = st.url,
+                                                            audioUrl = null,
+                                                            providerType = com.example.model.ProviderType.DIRECT,
+                                                            headers = st.headers,
+                                                            sourceName = st.server
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
                                 }
                             }
                         } catch (_: Exception) {}
@@ -6767,6 +6898,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (shouldTriggerYtDlp) {
                 fallbackAttemptsCount++
                 val rawVideoId = ext.streamData.videoId
+                val isInternalCinemaOrUnsupported = rawVideoId.startsWith("olamovies", ignoreCase = true) ||
+                    rawVideoId.startsWith("decryptor", ignoreCase = true) ||
+                    rawVideoId.startsWith("tmdb", ignoreCase = true) ||
+                    rawVideoId.startsWith("vidsrc", ignoreCase = true) ||
+                    rawVideoId.startsWith("nuvio", ignoreCase = true) ||
+                    rawVideoId.startsWith("movie_", ignoreCase = true) ||
+                    rawVideoId.startsWith("tv_", ignoreCase = true) ||
+                    rawVideoId.startsWith("vega_", ignoreCase = true)
                 val targetForYtDlp = if (isBilibili && !rawVideoId.startsWith("http", ignoreCase = true)) {
                     if (rawVideoId.startsWith("BV", ignoreCase = true) || rawVideoId.startsWith("av", ignoreCase = true)) {
                         "https://www.bilibili.com/video/$rawVideoId"
@@ -6778,12 +6917,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     rawVideoId
                 }
+                if (isInternalCinemaOrUnsupported || (!targetForYtDlp.startsWith("http", ignoreCase = true) && !isBilibili)) {
+                    Log.w("MainViewModel", "[Fallback] Skipping yt-dlp recovery for non-URL cinema ID: $rawVideoId")
+                    return
+                }
                 Log.w("MainViewModel", "[Fallback] HTTP $errorCode / formats exhausted for video $targetForYtDlp. Triggering yt-dlp resolver recovery...")
                 val fallbackVideoId = _activeVideoId.value
                 selectStreamJob?.cancel()
                 selectStreamJob = viewModelScope.launch(Dispatchers.IO) {
                     try {
-                        val ytDlpResult = com.example.extractor.YtDlpResolver.extractStreamInfo(getApplication(), targetForYtDlp)
+                        val ytDlpResult = withTimeoutOrNull(14_000L) {
+                            com.example.extractor.YtDlpResolver.extractStreamInfo(getApplication(), targetForYtDlp)
+                        }
                         if (ytDlpResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                             withContext(Dispatchers.Main) {
                                 if (_activeVideoId.value != fallbackVideoId) return@withContext
@@ -6838,7 +6983,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Clear any active embed player candidate so native player is always used
             unifiedPlayback.setActiveCandidate(null)
 
-            val isEmbedUrl = (url.contains("/embed/", true) || url.contains("vidsrc.", true) ||
+            val isEmbedUrl = (option.format.equals("embed", ignoreCase = true) ||
+                    url.contains("/embed/", true) || url.contains("vidsrc.", true) ||
                     url.contains("vidrock.net", true) || url.contains("2embed.", true) ||
                     url.contains("vidlink.", true)) && !url.contains(".m3u8", true) && !url.contains(".mp4", true)
 
@@ -7302,8 +7448,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentStream = streamData ?: (_extractionResult.value as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData
         val provider = currentStream?.providerId ?: ""
 
-        // 1. Direct stream option match (e.g. Archive.org or multi-source options)
-        if (currentStream?.availableStreamOptions?.isNotEmpty() == true) {
+        // 1. Direct stream option match (skip for explicit TMDB/OlaMovies episode switches so other episodes resolve fresh!)
+        val isExplicitEpisodeSwitch = episode.id.startsWith("olamovies_ep::") ||
+            episode.id.startsWith("olamovies_resolve::") ||
+            episode.id.startsWith("tv_") ||
+            episode.id.startsWith("tmdb_") ||
+            episode.id.contains(":tv:")
+        if (!isExplicitEpisodeSwitch && currentStream?.availableStreamOptions?.isNotEmpty() == true) {
             val matchingOption = currentStream.availableStreamOptions.firstOrNull { option ->
                 option.videoUrl == episode.id ||
                 option.qualityLabel.contains(episode.title, ignoreCase = true) ||
@@ -7331,16 +7482,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // 2. Search and play episode via resolver
         val title = currentStream?.title ?: _activeVideoItem.value?.title ?: ""
         val cleanTitle = com.example.util.TMDBHelper.cleanTitleForSearch(title)
+        val resolvedEpProvider = when {
+            episode.id.startsWith("olamovies") -> "olamovies"
+            episode.id.startsWith("tmdb_") || episode.id.startsWith("tv_") || episode.id.contains(":tv:") -> "tmdb_embed"
+            else -> provider.ifBlank { "tmdb_embed" }
+        }
 
         val epVideoItem = VideoItem(
             id = episode.id,
             title = "$cleanTitle - S${episode.seasonNumber}E${episode.episodeNumber}: ${episode.title}",
             uploaderName = currentStream?.channelName ?: "TV Series",
             thumbnailUrl = episode.thumbnailUrl ?: currentStream?.thumbnailUrl,
-            providerId = provider.ifBlank { "tmdb" }
+            providerId = resolvedEpProvider
         )
         _activeVideoItem.value = epVideoItem
-        playVideo(episode.id, provider.ifBlank { "tmdb" })
+        playVideo(episode.id, resolvedEpProvider)
     }
 
     private suspend fun fetchTorrentTrendingFeed(): List<VideoItem> {

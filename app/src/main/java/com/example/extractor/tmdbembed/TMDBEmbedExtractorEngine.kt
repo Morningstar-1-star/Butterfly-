@@ -53,45 +53,53 @@ object TMDBEmbedExtractorEngine {
 
         Log.d(TAG, "Starting TMDB Embed extraction for ${request.title} (${request.tmdbId}). Target: ${specificSource?.displayName ?: "Auto"}. Prioritized sources: ${sourceOrder.map { it.id }}")
 
-        for (source in sourceOrder) {
-            try {
-                val streams = when (source) {
-                    TMDBEmbedSource.VIDLINK -> VidlinkExtractor.extract(request)
-                    TMDBEmbedSource.SHOWBOX -> ShowboxExtractor.extract(request)
-                    TMDBEmbedSource.VIDEASY -> VideasyExtractor.extract(request)
-                    TMDBEmbedSource.NETMIRROR -> NetMirrorExtractor.extract(request)
-                    TMDBEmbedSource.FOUR_K_HD_HUB -> FourKHDHubExtractor.extract(request)
-                    TMDBEmbedSource.VIXSRC -> VixSrcExtractor.extract(request)
-                    TMDBEmbedSource.STREAMFLIX -> StreamFlixExtractor.extract(request)
-                    TMDBEmbedSource.CASTLE_TV -> CastleTvExtractor.extract(request)
-                    TMDBEmbedSource.HDGHAR_TV -> HDGharTvExtractor.extract(request)
-                    TMDBEmbedSource.ONETOUCH_TV -> OneTouchTvExtractor.extract(request)
-                    TMDBEmbedSource.VAPLAYER -> VaPlayerExtractor.extract(request)
-                    TMDBEmbedSource.DAHMER_MOVIES -> DahmerMoviesExtractor.extract(request)
-                    TMDBEmbedSource.ZXCSTREAMS -> ZXCStreamsExtractor.extract(request)
-                }
-
-                if (streams.isNotEmpty()) {
-                    TMDBEmbedConfig.markSuccess(source)
-                    discoveredStreams.addAll(streams)
-                    Log.i(TAG, "Source ${source.displayName} succeeded with ${streams.size} stream(s)")
-
-                    // If user requested a specific source and it succeeded, we can stop immediately
-                    if (specificSource != null && source == specificSource) {
-                        break
+        val extractedBySource = kotlinx.coroutines.coroutineScope {
+            sourceOrder.map { source ->
+                kotlinx.coroutines.async(Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                        try {
+                            val streams = when (source) {
+                                TMDBEmbedSource.VIDLINK -> VidlinkExtractor.extract(request)
+                                TMDBEmbedSource.SHOWBOX -> ShowboxExtractor.extract(request)
+                                TMDBEmbedSource.VIDEASY -> VideasyExtractor.extract(request)
+                                TMDBEmbedSource.NETMIRROR -> NetMirrorExtractor.extract(request)
+                                TMDBEmbedSource.FOUR_K_HD_HUB -> FourKHDHubExtractor.extract(request)
+                                TMDBEmbedSource.VIXSRC -> VixSrcExtractor.extract(request)
+                                TMDBEmbedSource.STREAMFLIX -> StreamFlixExtractor.extract(request)
+                                TMDBEmbedSource.CASTLE_TV -> CastleTvExtractor.extract(request)
+                                TMDBEmbedSource.HDGHAR_TV -> HDGharTvExtractor.extract(request)
+                                TMDBEmbedSource.ONETOUCH_TV -> OneTouchTvExtractor.extract(request)
+                                TMDBEmbedSource.VAPLAYER -> VaPlayerExtractor.extract(request)
+                                TMDBEmbedSource.DAHMER_MOVIES -> DahmerMoviesExtractor.extract(request)
+                                TMDBEmbedSource.ZXCSTREAMS -> ZXCStreamsExtractor.extract(request)
+                            }
+                            if (streams.isNotEmpty()) {
+                                TMDBEmbedConfig.markSuccess(source)
+                                Log.i(TAG, "Source ${source.displayName} succeeded with ${streams.size} stream(s)")
+                            } else {
+                                TMDBEmbedConfig.markFailure(source, "No streams returned")
+                            }
+                            streams
+                        } catch (e: Exception) {
+                            TMDBEmbedConfig.markFailure(source, e.message ?: "Extraction error")
+                            Log.w(TAG, "Note extracting from ${source.displayName}: ${e.message}")
+                            emptyList()
+                        }
+                    } ?: run {
+                        TMDBEmbedConfig.markFailure(source, "Timed out")
+                        emptyList()
                     }
-                    if (discoveredStreams.size >= 4) {
-                        break
-                    }
-                } else {
-                    TMDBEmbedConfig.markFailure(source, "No streams returned")
-                    Log.w(TAG, "Source ${source.displayName} returned 0 streams; continuing fallback")
                 }
-            } catch (e: Exception) {
-                TMDBEmbedConfig.markFailure(source, e.message ?: "Extraction error")
-                Log.w(TAG, "Note extracting from ${source.displayName}: ${e.message}")
+            }.let { deferreds ->
+                val out = mutableListOf<ExtractedStream>()
+                for (d in deferreds) {
+                    val res = try { d.await() } catch (_: Exception) { emptyList() }
+                    out.addAll(res)
+                }
+                out
             }
         }
+        discoveredStreams.addAll(extractedBySource)
 
         if (discoveredStreams.isEmpty() && request.tmdbId.isNotBlank()) {
             // Attempt 1: Authenticated On-Device WebAssembly ChaCha20 Decryption
@@ -202,7 +210,7 @@ object TMDBEmbedExtractorEngine {
         // Map ExtractedStream to real direct PlayableStreamOption (no webview embeds)
         discoveredStreams.map { stream ->
             val isDirectMedia = stream.url.contains(".m3u8", ignoreCase = true) || stream.url.contains(".mp4", ignoreCase = true)
-            val isTorrent = stream.url.startsWith("magnet:") || stream.url.contains("/stream")
+            val isTorrent = stream.url.startsWith("magnet:") || (!isDirectMedia && !stream.isHls && stream.url.contains("/stream"))
             val qualitySuffix = if (stream.seeders > 0) " [${stream.seeders} seeds]" else ""
             PlayableStreamOption(
                 qualityLabel = "${stream.source.displayName} • ${stream.quality}$qualitySuffix",

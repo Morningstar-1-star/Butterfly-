@@ -58,9 +58,9 @@ object DecryptorProviderClient {
 
     private val httpClient: OkHttpClient by lazy {
         com.example.util.NetworkManager.scraperClient.newBuilder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .retryOnConnectionFailure(true)
             .build()
@@ -173,11 +173,18 @@ object DecryptorProviderClient {
                 .addHeader("User-Agent", "Butterfly/1.0 (Android; Decryptor-Client)")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            val responseBody = response.body?.string().orEmpty()
+            var respSuccess = false
+            var respCode = 0
+            var respMsg = ""
+            val responseBody = httpClient.newCall(request).execute().use { response ->
+                respSuccess = response.isSuccessful
+                respCode = response.code
+                respMsg = response.message
+                response.body?.string().orEmpty()
+            }
 
-            if (!response.isSuccessful) {
-                val errorMsg = "Decryptor server returned HTTP ${response.code}: ${response.message}"
+            if (!respSuccess) {
+                val errorMsg = "Decryptor server returned HTTP $respCode: $respMsg"
                 Log.w(TAG, "$errorMsg - attempting fallback servers")
                 val fallbackServers = generateFallbackServers(context, cleanInput, isTv, s, ep, title)
                 if (fallbackServers.isNotEmpty()) {

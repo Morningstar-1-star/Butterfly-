@@ -169,8 +169,17 @@ fun DownloadQualityBottomSheet(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         if (!thumbnailUrl.isNullOrBlank()) {
+                            val dlContext = androidx.compose.ui.platform.LocalContext.current
+                            val dlThumbReq = remember(thumbnailUrl, dlContext) {
+                                com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                                    context = dlContext,
+                                    url = thumbnailUrl,
+                                    crossfadeMillis = 80,
+                                    preferCompact = true
+                                )
+                            }
                             AsyncImage(
-                                model = thumbnailUrl,
+                                model = dlThumbReq ?: thumbnailUrl,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop

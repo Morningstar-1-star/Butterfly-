@@ -286,10 +286,20 @@ object RutubeProvider {
 
                 val title = json.optString("title", "RuTube Video").trim().ifBlank { "RuTube Video" }
                 val desc = json.optString("description", "").trim().ifBlank { null }
-                val thumb = json.optString("thumbnail_url", "").trim().ifBlank { null }
+                val rawThumb = json.optString("thumbnail_url", "").trim()
+                val thumb = when {
+                    rawThumb.startsWith("//") -> "https:$rawThumb"
+                    rawThumb.startsWith("http://", ignoreCase = true) -> "https://" + rawThumb.substring(7)
+                    else -> rawThumb
+                }.ifBlank { null }
                 val authorObj = json.optJSONObject("author")
                 val channel = authorObj?.optString("name", "")?.trim()?.ifBlank { "RuTube" } ?: "RuTube"
-                val avatar = authorObj?.optString("avatar_url", "")?.trim()?.ifBlank { null }
+                val rawAvatar = authorObj?.optString("avatar_url", "")?.trim().orEmpty()
+                val avatar = when {
+                    rawAvatar.startsWith("//") -> "https:$rawAvatar"
+                    rawAvatar.startsWith("http://", ignoreCase = true) -> "https://" + rawAvatar.substring(7)
+                    else -> rawAvatar
+                }.ifBlank { null }
 
                 val hlsOption = PlayableStreamOption(
                     qualityLabel = "Auto Adaptive HLS",
@@ -301,7 +311,8 @@ object RutubeProvider {
                     sourceName = "RuTube"
                 )
 
-                val allOptions = mutableListOf(hlsOption)
+                val allOptions = mutableListOf<PlayableStreamOption>()
+                var playlistOk = false
                 try {
                     val m3u8Req = Request.Builder()
                         .url(m3u8Url)
@@ -312,6 +323,8 @@ object RutubeProvider {
                         if (r.isSuccessful) r.body?.string() else null
                     }
                     if (!playlistBody.isNullOrBlank() && playlistBody.contains("#EXTM3U")) {
+                        playlistOk = true
+                        allOptions.add(hlsOption)
                         val hasSeparateAudio = playlistBody.contains("EXT-X-MEDIA:TYPE=AUDIO")
                         val lines = playlistBody.lines()
                         val seenHeights = HashSet<Int>()

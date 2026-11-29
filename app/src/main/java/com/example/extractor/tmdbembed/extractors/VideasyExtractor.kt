@@ -123,15 +123,15 @@ object VideasyExtractor {
                         if (resp.isSuccessful) resp.body?.string() ?: "" else ""
                     }
 
-                    if (encResp.isNotBlank() && !encResp.startsWith("<") && encResp.contains("http")) {
-                        // Found playable source
+                    val cleanEnc = encResp.trim()
+                    if (cleanEnc.startsWith("http") && !cleanEnc.contains("{") && !cleanEnc.contains("<")) {
                         streams.add(
                             ExtractedStream(
                                 title = "${request.title} [Videasy CDN]",
-                                url = encResp.trim(),
+                                url = cleanEnc,
                                 quality = "1080p",
                                 source = TMDBEmbedSource.VIDEASY,
-                                isHls = encResp.contains(".m3u8"),
+                                isHls = cleanEnc.contains(".m3u8"),
                                 headers = mapOf(
                                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                                     "Referer" to "$PLAYER_URL/",

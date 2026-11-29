@@ -30,29 +30,40 @@ object ThumbnailOptimizer {
     fun getOptimizedThumbnailUrl(rawUrl: String?, preferCompact: Boolean = false): String? {
         if (rawUrl.isNullOrBlank()) return null
         var trimmed = rawUrl.trim()
+        val lowerCheck = trimmed.lowercase()
+        if (lowerCheck.contains("placeholder") ||
+            lowerCheck.contains("blank.gif") ||
+            lowerCheck.contains("loading.gif") ||
+            lowerCheck.contains("spacer.gif") ||
+            lowerCheck.startsWith("data:image/svg")
+        ) {
+            return null
+        }
+
         if (trimmed.startsWith("//")) {
             trimmed = "https:$trimmed"
         } else if (trimmed.startsWith("http://", ignoreCase = true)) {
             val lower = trimmed.lowercase()
-            if (lower.contains("hdslb.com") ||
-                lower.contains("biliimg.com") ||
-                lower.contains("bilibili.com") ||
-                lower.contains("qpic.cn") ||
-                lower.contains("gtimg.cn") ||
-                lower.contains("gtimg.com") ||
-                lower.contains("wetv.vip") ||
-                lower.contains("ytimg.com") ||
-                lower.contains("ggpht.com") ||
-                lower.contains("googleusercontent.com") ||
-                lower.contains("rutubelist.ru") ||
-                lower.contains("rutube.ru") ||
-                lower.contains("dmcdn.net") ||
-                lower.contains("dailymotion.com") ||
-                lower.contains("vimeocdn.com") ||
-                lower.contains("archive.org")
-            ) {
+            val isLocalLan = lower.startsWith("http://localhost") ||
+                lower.startsWith("http://127.") ||
+                lower.startsWith("http://10.") ||
+                lower.startsWith("http://192.168.")
+            if (!isLocalLan) {
                 trimmed = "https://" + trimmed.substring(7)
             }
+        }
+
+        // Replace unresolved Twitch template dimensions if present
+        if (trimmed.contains("{width}") || trimmed.contains("{height}")) {
+            trimmed = trimmed.replace("{width}", "640").replace("{height}", "360")
+        }
+
+        // Route OlaMovies thumbnails through Cloudflare Worker proxy so ISP/CF blocks don't drop posters
+        val afterProtoLower = trimmed.lowercase()
+        if (afterProtoLower.contains("olamovies.") && !afterProtoLower.contains("workers.dev")) {
+            val workerBase = AppConfig.DEFAULT_OLAMOVIES_WORKER_URL.trimEnd('/')
+            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+            return "$workerBase/?url=$encoded&k=${AppConfig.DEFAULT_OLAMOVIES_WORKER_KEY}"
         }
 
         // 1. YouTube thumbnails: Deliver crisp thumbnails with zero HTTP 404 fallback delay

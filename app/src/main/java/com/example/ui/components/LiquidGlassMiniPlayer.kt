@@ -393,8 +393,17 @@ fun LiquidGlassMiniPlayer(
             ) {
                 // 1. VIDEO SURFACE & FALLBACK THUMBNAIL
                 if (!streamData.thumbnailUrl.isNullOrBlank()) {
+                    val miniContext = androidx.compose.ui.platform.LocalContext.current
+                    val miniThumbReq = remember(streamData.thumbnailUrl, miniContext) {
+                        com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
+                            context = miniContext,
+                            url = streamData.thumbnailUrl,
+                            crossfadeMillis = 80,
+                            preferCompact = true
+                        )
+                    }
                     AsyncImage(
-                        model = streamData.thumbnailUrl,
+                        model = miniThumbReq ?: streamData.thumbnailUrl,
                         contentDescription = streamData.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

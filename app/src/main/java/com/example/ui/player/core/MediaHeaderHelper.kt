@@ -174,15 +174,33 @@ object MediaHeaderHelper {
                 builder.header("Referer", "https://beeg.com/")
                 builder.header("Origin", "https://beeg.com")
             }
-            urlStr.contains("xvideos.com") || urlStr.contains("xv-cdn.com") -> {
+            urlStr.contains("xvideos.com") || urlStr.contains("xv-cdn.com") || urlStr.contains("xvideos-cdn.com") -> {
                 builder.header("Referer", "https://www.xvideos.com/")
+            }
+            urlStr.contains("xnxx.com") || urlStr.contains("xnxx-cdn.com") || urlStr.contains("xnxxcdn.com") -> {
+                builder.header("Referer", "https://www.xnxx.com/")
+                if (request.header("Cookie") == null) builder.header("Cookie", "age_verified=1; platform=pc; has_consent=1")
+            }
+            urlStr.contains("redtube.com") || urlStr.contains("rdtcdn.com") -> {
+                builder.header("Referer", "https://www.redtube.com/")
+                builder.removeHeader("Origin")
+                builder.removeHeader("origin")
+            }
+            urlStr.contains("twitch.tv") || urlStr.contains("ttvnw.net") || urlStr.contains("jtvnw.net") -> {
+                builder.header("Referer", "https://www.twitch.tv/")
+                builder.header("Origin", "https://www.twitch.tv")
+            }
+            urlStr.contains("rule34video.com") -> {
+                builder.header("Referer", "https://rule34video.com/")
+                builder.removeHeader("Origin")
+                builder.removeHeader("origin")
             }
             urlStr.contains("youporn.com") || urlStr.contains("ypncdn.com") -> {
                 builder.header("Referer", "https://www.youporn.com/")
                 builder.header("Origin", "https://www.youporn.com")
                 if (request.header("Cookie") == null) builder.header("Cookie", "age_verified=1; platform=pc")
             }
-            urlStr.contains("xhamster.com") || urlStr.contains("xhcdn.com") -> {
+            urlStr.contains("xhamster.com") || urlStr.contains("xhamster.desi") || urlStr.contains("xhcdn.com") || urlStr.contains("xhcdn.net") -> {
                 builder.header("Referer", "https://xhamster.com/")
                 builder.header("Origin", "https://xhamster.com")
                 if (request.header("Cookie") == null) builder.header("Cookie", "age_verified=1; platform=pc")
@@ -244,7 +262,13 @@ object MediaHeaderHelper {
                 builder.header("Referer", "https://www.mxplayer.in/")
                 builder.header("Origin", "https://www.mxplayer.in")
             }
-            urlStr.contains("imdb.com") || urlStr.contains("media-amazon.com") -> {
+            urlStr.contains("media-amazon.com") || urlStr.contains("ssl-images-amazon.com") -> {
+                builder.removeHeader("Referer")
+                builder.removeHeader("referer")
+                builder.removeHeader("Origin")
+                builder.removeHeader("origin")
+            }
+            urlStr.contains("imdb.com") -> {
                 builder.header("Referer", "https://www.imdb.com/")
                 builder.header("Origin", "https://www.imdb.com")
             }
@@ -369,12 +393,6 @@ object MediaHeaderHelper {
                 builder.header("Origin", "https://thisvid.com")
                 builder.header("Cookie", "age_verified=1; platform=pc; has_consent=1; kt_ips=1; kt_is_visited=1")
             }
-            urlStr.contains("tnaflix") || urlStr.contains("tnaflix.com") -> {
-                builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
-                builder.header("Referer", "https://www.tnaflix.com/")
-                builder.header("Origin", "https://www.tnaflix.com")
-                builder.header("Cookie", "age_verified=1; platform=pc; ft_mature=1; consent=1; has_consent=1")
-            }
             urlStr.contains("hellporno") || urlStr.contains("hellporno.com") || urlStr.contains("hellporno.net") -> {
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
                 builder.header("Referer", "https://hellporno.com/")
@@ -386,12 +404,6 @@ object MediaHeaderHelper {
                 builder.header("Referer", "https://www.playvids.com/")
                 builder.header("Origin", "https://www.playvids.com")
                 builder.header("Cookie", "age_confirmed=1; country=US; consent=1")
-            }
-            urlStr.contains("thisvid") || urlStr.contains("thisvid.com") -> {
-                builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
-                builder.header("Referer", "https://thisvid.com/")
-                builder.header("Origin", "https://thisvid.com")
-                builder.header("Cookie", "age_verified=1; platform=pc; has_consent=1; kt_ips=1; kt_is_visited=1")
             }
             urlStr.contains("supjav") || urlStr.contains("tvlogy") || urlStr.contains("supplayer") || urlStr.contains("streamwish") || urlStr.contains("wishembed") || urlStr.contains("awish") || urlStr.contains("dwish") || urlStr.contains("strwish") || urlStr.contains("cdnwish") || urlStr.contains("embedwish") || urlStr.contains("sfastwish") || urlStr.contains("filelions") || urlStr.contains("hglink") || urlStr.contains("ryderjet") || urlStr.contains("playmogo") || urlStr.contains("voe") || urlStr.contains("audaciousdefaulthouse") || urlStr.contains("dood") || urlStr.contains("ds2play") || urlStr.contains("streamtape") || urlStr.contains("tapecontent") || urlStr.contains("stbturbo") || urlStr.contains("streamtb") -> {
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")

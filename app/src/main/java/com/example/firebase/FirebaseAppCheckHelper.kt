@@ -48,6 +48,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
+            if (!FirebaseAuthManager.isFirebaseConfigured(context)) {
+                Log.i(TAG, "Skipping release App Check setup: placeholder CI Firebase config detected.")
+                return
+            }
             // 3. Release: Look up recaptcha_site_key safely without throwing Resources.NotFoundException
             val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
             if (resId != 0) {
