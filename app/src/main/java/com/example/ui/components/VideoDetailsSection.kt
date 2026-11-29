@@ -258,11 +258,16 @@ fun VideoDetailsSection(
         tags.take(3)
     }
 
-    val metadataLine = remember(handleName, formattedLikes, viewCountText, accurateDate, topTagsList) {
+    val metadataLine = remember(handleName, effectiveLikes, isLiked, formattedLikes, viewCountText, accurateDate, topTagsList) {
+        val likesPart = if ((effectiveLikes > 0L || isLiked) && !formattedLikes.equals("Like", ignoreCase = true)) {
+            "$formattedLikes likes"
+        } else {
+            ""
+        }
         val tagsStr = topTagsList.take(2).joinToString(" ") { if (it.startsWith("#")) it else "#$it" }
-        listOf(handleName, "$formattedLikes likes", viewCountText, accurateDate, tagsStr)
+        listOf(handleName, likesPart, viewCountText, accurateDate, tagsStr)
             .filter { it.isNotBlank() }
-            .joinToString("  ") + " ...more"
+            .joinToString(" • ") + "  ...more"
     }
 
     Column(

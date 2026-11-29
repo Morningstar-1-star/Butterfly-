@@ -190,62 +190,6 @@ object MultiSourceProvider {
         return BilibiliProvider.searchBilibili(query, page, limit)
     }
 
-    // ------------------- BEEG -------------------
-    private fun getBeegHome(limit: Int): List<VideoItem> {
-        return BeegProvider.getHome(limit)
-    }
-
-    // ------------------- DAILYMOTION -------------------
-    private fun getDailymotionHome(limit: Int, page: Int = 1): List<VideoItem> {
-        val url = "https://api.dailymotion.com/videos?fields=id,title,owner.username,thumbnail_720_url,duration,views_total&flags=featured&limit=$limit&page=$page"
-        return parseDailymotionApi(url)
-    }
-
-    private fun searchDailymotion(query: String, limit: Int, page: Int = 1): List<VideoItem> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "https://api.dailymotion.com/videos?fields=id,title,owner.username,thumbnail_720_url,duration,views_total&search=$encoded&limit=$limit&page=$page"
-        return parseDailymotionApi(url)
-    }
-
-    private fun parseDailymotionApi(apiUrl: String): List<VideoItem> {
-        val list = mutableListOf<VideoItem>()
-        try {
-            val req = Request.Builder().url(apiUrl).build()
-            val jsonStr = httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            } ?: return list
-
-            val json = JSONObject(jsonStr)
-            val listArr = json.optJSONArray("list") ?: return list
-            for (i in 0 until listArr.length()) {
-                val item = listArr.optJSONObject(i) ?: continue
-                val id = item.optString("id", "")
-                if (id.isBlank()) continue
-                val title = item.optString("title", "Dailymotion Video")
-                val ownerObj = item.optJSONObject("owner")
-                val uploader = ownerObj?.optString("username", "Dailymotion") ?: "Dailymotion"
-                val thumb = item.optString("thumbnail_720_url", "")
-                val duration = item.optLong("duration", -1L)
-                val views = item.optLong("views_total", -1L)
-
-                list.add(
-                    VideoItem(
-                        id = "https://www.dailymotion.com/video/$id",
-                        title = title,
-                        uploaderName = uploader,
-                        durationSeconds = duration,
-                        viewCount = views,
-                        thumbnailUrl = thumb,
-                        providerId = "dailymotion"
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Dailymotion API error: ${e.message}")
-        }
-        return list
-    }
-
     // ------------------- VIMEO -------------------
     private fun getVimeoHome(limit: Int, page: Int = 1): List<VideoItem> {
         return VimeoProvider.getHome(limit, page)

@@ -109,7 +109,7 @@ fun SettingsScreen(
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var showClearSearchDialog by remember { mutableStateOf(false) }
     var showPasteImportDialog by remember { mutableStateOf(false) }
-    var showSupabaseSettingsDialog by remember { mutableStateOf(false) }
+    var showFirebaseAccountSheet by remember { mutableStateOf(false) }
     var pasteJsonInput by remember { mutableStateOf("") }
 
     // Dialog state for selections
@@ -2265,9 +2265,9 @@ fun SettingsScreen(
                     }
 
                     SettingsCategory.BACKUP_RESTORE -> {
-                        val supabaseLoggedIn by com.example.supabase.SupabaseAuthManager.isLoggedIn.collectAsState()
-                        val supabaseUser by com.example.supabase.SupabaseAuthManager.currentUser.collectAsState()
-                        val supabaseSyncState by com.example.supabase.SupabaseSyncManager.syncState.collectAsState()
+                        val firebaseUser by viewModel.firebaseUser.collectAsState()
+                        val tasteProfile by viewModel.tasteProfile.collectAsState()
+                        val userVideoStates by viewModel.userVideoStates.collectAsState()
 
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -2275,7 +2275,7 @@ fun SettingsScreen(
                         ) {
                             item {
                                 Text(
-                                    text = "SUPABASE CLOUD SYNC & BACKUP",
+                                    text = "FIREBASE CLOUD SYNC & GEMINI AI",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -2284,31 +2284,35 @@ fun SettingsScreen(
                             }
                             item {
                                 YouTubeDetailRow(
-                                    title = if (supabaseLoggedIn) "Supabase Account" else "Connect Supabase Account",
-                                    subtitle = if (supabaseLoggedIn) "Connected: ${supabaseUser?.email} • Status: ${supabaseSyncState.syncMessage}" else "Sign in to sync history, bookmarks, likes, playlists & preferences across devices",
+                                    title = if (firebaseUser != null) "Google Account & Cloud Sync" else "Sign in with Google",
+                                    subtitle = if (firebaseUser != null) {
+                                        "Connected: ${firebaseUser?.email ?: firebaseUser?.displayName} • ${userVideoStates.size} videos synced • Offline cache active"
+                                    } else {
+                                        "Sync Watch Later, likes, playlists, search history & AI taste profile across devices"
+                                    },
                                     onClick = {
-                                        showSupabaseSettingsDialog = true
+                                        showFirebaseAccountSheet = true
                                     }
                                 )
                             }
-                            if (supabaseLoggedIn) {
+                            item {
+                                YouTubeDetailRow(
+                                    title = "Refresh AI 'For You' Recommendations",
+                                    subtitle = "${tasteProfile.cachedFeed.size} cached picks • ${tasteProfile.tagWeights.size} taste signals • ${tasteProfile.pendingInteractionsCount}/3 pending interactions",
+                                    onClick = {
+                                        viewModel.refreshForYouRecommendations(forceRefresh = true)
+                                        Toast.makeText(context, "Refreshing AI For You recommendations...", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                            if (firebaseUser != null) {
                                 item {
                                     YouTubeDetailRow(
-                                        title = "Sync Now with Supabase",
-                                        subtitle = if (supabaseSyncState.isSyncing) "Syncing in progress..." else "Perform full bidirectional sync with Supabase cloud",
+                                        title = "Sync App Preferences Now",
+                                        subtitle = "Save theme, autoplay, playback speed & quality to Firestore",
                                         onClick = {
-                                            com.example.supabase.SupabaseSyncManager.triggerSync(forceFull = true)
-                                            Toast.makeText(context, "Syncing with Supabase...", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                                item {
-                                    YouTubeSwitchRow(
-                                        title = "Automatic Cloud Sync",
-                                        subtitle = "Continuously sync changes in the background when online",
-                                        checked = supabaseSyncState.autoSyncEnabled,
-                                        onCheckedChange = { enabled: Boolean ->
-                                            com.example.supabase.SupabaseSyncManager.setAutoSyncEnabled(enabled)
+                                            viewModel.syncAppPreferencesToFirebase()
+                                            Toast.makeText(context, "Preferences synced to Firebase", Toast.LENGTH_SHORT).show()
                                         }
                                     )
                                 }
@@ -3272,9 +3276,19 @@ fun SettingsScreen(
         )
     }
 
-    if (showSupabaseSettingsDialog) {
-        com.example.ui.components.SupabaseAuthDialog(
-            onDismiss = { showSupabaseSettingsDialog = false }
+    if (showFirebaseAccountSheet) {
+        val firebaseUser by viewModel.firebaseUser.collectAsState()
+        val tasteProfile by viewModel.tasteProfile.collectAsState()
+        val userVideoStates by viewModel.userVideoStates.collectAsState()
+        com.example.ui.components.FirebaseAccountSheet(
+            currentUser = firebaseUser,
+            tasteProfile = tasteProfile,
+            syncedVideosCount = userVideoStates.size,
+            onDismiss = { showFirebaseAccountSheet = false },
+            onSignedIn = { user -> viewModel.onFirebaseSignedIn(user) },
+            onSignOutRequested = { onComplete ->
+                viewModel.signOutFirebase(context, onComplete)
+            }
         )
     }
 

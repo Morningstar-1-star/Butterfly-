@@ -87,9 +87,21 @@ object SmartSearchSanitizer {
         Regex("\\|\\|")
     )
 
+    // Common video/media vocabulary for instant per-word offline typo healing
+    private val COMMON_VIDEO_TERMS = listOf(
+        "trailer", "highlights", "gameplay", "episode", "season", "movie", "movies",
+        "music", "official", "video", "songs", "review", "tutorial", "podcast",
+        "interview", "unboxing", "comedy", "documentary", "animation", "anime",
+        "cricket", "football", "soccer", "basketball", "highlights", "shorts",
+        "recipe", "cooking", "workout", "fitness", "gaming", "walkthrough",
+        "soundtrack", "remix", "concert", "live", "full", "hindi", "english",
+        "dubbed", "subtitles", "explained", "ending", "reaction", "minecraft",
+        "fortnite", "valorant", "gta", "iphone", "samsung", "android", "review"
+    ).distinct()
+
     /**
      * Cleans raw input queries (strips release noise, torrent metadata, file sizes)
-     * and performs synchronous fuzzy matching against known media titles to heal typos.
+     * and performs synchronous fuzzy matching against known media titles & common video words.
      */
     fun sanitizeQuery(rawQuery: String): CleanQueryResult {
         val trimmed = rawQuery.trim()
@@ -108,12 +120,8 @@ object SmartSearchSanitizer {
 
         // Step 1: Strip Torrent & Technical Release Noise
         var cleaned = trimmed
-        var strippedCount = 0
-
         for (pattern in NOISE_PATTERNS) {
-            val before = cleaned
             cleaned = pattern.replace(cleaned, " ")
-            if (cleaned != before) strippedCount++
         }
 
         cleaned = cleaned.replace(Regex("[\\|\\-_:;\t\r\n]+"), " ")
@@ -126,8 +134,10 @@ object SmartSearchSanitizer {
 
         val wasNoiseStripped = cleaned.lowercase(Locale.ROOT) != trimmed.lowercase(Locale.ROOT)
 
-        // Step 2: Intelligent Offline Fuzzy Typo Matching
-        val fuzzyMatch = findFuzzyMatch(cleaned)
+        // Step 2: Intelligent Offline Fuzzy Typo Matching (full title first, then per-word common terms)
+        val fuzzyTitleMatch = findFuzzyMatch(cleaned)
+        val wordHealed = if (fuzzyTitleMatch == null) healCommonVideoWordTypos(cleaned) else null
+        val fuzzyMatch = fuzzyTitleMatch ?: wordHealed
 
         val didYouMean = if (fuzzyMatch != null && !fuzzyMatch.equals(cleaned, ignoreCase = true)) {
             fuzzyMatch
@@ -135,11 +145,11 @@ object SmartSearchSanitizer {
 
         val finalCleanQuery = fuzzyMatch ?: cleaned
 
-        val noiseDesc = if (wasNoiseStripped) {
-            "Stripped release tags & technical info"
-        } else if (didYouMean != null) {
-            "Auto-corrected spelling"
-        } else null
+        val noiseDesc = when {
+            didYouMean != null -> "Auto-corrected spelling"
+            wasNoiseStripped -> "Stripped release tags & technical info"
+            else -> null
+        }
 
         return CleanQueryResult(
             originalQuery = trimmed,
@@ -151,27 +161,73 @@ object SmartSearchSanitizer {
     }
 
     /**
-     * Resolves smart query with asynchronous online typo correction fallback (Google / DuckDuckGo suggest).
-     * Guaranteed to complete within ~350ms or fallback to synchronous sanitizeQuery.
+     * Heals obvious spelling mistakes on common video search words (e.g., "crickt highligts" -> "cricket highlights",
+     * "spidermn traler" -> "spidermn trailer") while leaving unknown names/brands untouched for online spell-check.
+     */
+    private fun healCommonVideoWordTypos(query: String): String? {
+        val tokens = query.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return null
+        var changed = false
+        val healed = tokens.map { rawToken ->
+            val lower = rawToken.lowercase(Locale.ROOT)
+            if (lower.length < 4 || !lower.all { it.isLetter() }) {
+                rawToken
+            } else if (COMMON_VIDEO_TERMS.contains(lower)) {
+                rawToken
+            } else {
+                var bestTerm: String? = null
+                var bestDist = Int.MAX_VALUE
+                for (term in COMMON_VIDEO_TERMS) {
+                    if (kotlin.math.abs(term.length - lower.length) > 2) continue
+                    // First letter usually matches or is transposed with second letter
+                    if (term[0] != lower[0] && !(lower.length >= 2 && term[0] == lower[1])) continue
+                    val dist = damerauLevenshteinDistance(lower, term)
+                    val maxAllowed = if (term.length >= 7) 2 else 1
+                    val sim = 1.0 - (dist.toDouble() / maxOf(lower.length, term.length).toDouble())
+                    if (dist in 1..maxAllowed && sim >= 0.72 && dist < bestDist) {
+                        bestDist = dist
+                        bestTerm = term
+                    }
+                }
+                if (bestTerm != null) {
+                    changed = true
+                    bestTerm
+                } else {
+                    rawToken
+                }
+            }
+        }
+        return if (changed) healed.joinToString(" ") else null
+    }
+
+    /**
+     * Resolves smart query with asynchronous online typo correction (YouTube Suggest -> Google -> DDG).
+     * Evaluates the top 5 candidates using token-level Damerau-Levenshtein similarity so multi-word
+     * misspellings ("crickt highligts", "iphoen 16 revw", "spidrman traler") auto-correct reliably.
      */
     suspend fun resolveSmartQuery(rawQuery: String): CleanQueryResult = withContext(Dispatchers.IO) {
         val syncResult = sanitizeQuery(rawQuery)
-        // If already matched a title locally or is a URL/special prefix, return immediately
-        if (syncResult.didYouMean != null || !syncResult.wasCleaned && (rawQuery.startsWith("http") || rawQuery.startsWith("bili"))) {
+        val trimmedRaw = rawQuery.trim()
+        if (trimmedRaw.startsWith("http", ignoreCase = true) || trimmedRaw.startsWith("bili", ignoreCase = true)) {
+            return@withContext syncResult
+        }
+
+        // If full popular title already matched cleanly offline, return immediately
+        if (syncResult.didYouMean != null && findFuzzyMatch(trimmedRaw) != null) {
             return@withContext syncResult
         }
 
         val target = syncResult.cleanQuery
         if (target.length < 3) return@withContext syncResult
 
-        // Quick check: ONLY apply online typo correction if suggestion is a genuine close spelling fix (never random autocomplete suffixes!)
-        val onlineSuggestion = withTimeoutOrNull(400L) {
-            fetchOnlineTypoCorrection(target)
+        // Query YouTube & Google Suggest within 750ms for real-world spelling correction
+        val onlineSuggestion = withTimeoutOrNull(750L) {
+            fetchBestOnlineTypoCorrection(trimmedRaw, target)
         }
 
-        if (onlineSuggestion != null && isGenuineTypoCorrection(target, onlineSuggestion)) {
+        if (onlineSuggestion != null && !onlineSuggestion.equals(trimmedRaw, ignoreCase = true)) {
             return@withContext CleanQueryResult(
-                originalQuery = rawQuery.trim(),
+                originalQuery = trimmedRaw,
                 cleanQuery = onlineSuggestion,
                 wasCleaned = true,
                 didYouMean = onlineSuggestion,
@@ -183,93 +239,137 @@ object SmartSearchSanitizer {
     }
 
     private fun isGenuineTypoCorrection(query: String, candidate: String): Boolean {
-        val q = query.lowercase(Locale.ROOT).trim()
-        val c = candidate.lowercase(Locale.ROOT).trim()
+        val q = query.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
+        val c = candidate.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
         if (q == c || c.length < 3 || q.length < 3) return false
-        // Never hijack a valid query by appending extra autocomplete words ("cats" -> "cats musical")
+        // Never hijack a correctly spelled query by appending extra autocomplete words ("cats" -> "cats funny")
         if (c.startsWith("$q ") || c.endsWith(" $q")) return false
-        val qWords = q.split(Regex("\\s+"))
-        val cWords = c.split(Regex("\\s+"))
+
+        val qWords = q.split(" ")
+        val cWords = c.split(" ")
         if (kotlin.math.abs(qWords.size - cWords.size) > 1) return false
+
         val maxLen = maxOf(q.length, c.length).coerceAtLeast(1)
-        val dist = levenshteinDistance(q, c)
-        val similarity = 1.0 - (dist.toDouble() / maxLen.toDouble())
-        return similarity >= 0.72 && dist in 1..4
+        val fullDist = damerauLevenshteinDistance(q, c)
+        val fullSim = 1.0 - (fullDist.toDouble() / maxLen.toDouble())
+        val maxAllowedDist = (maxLen * 0.36).toInt().coerceIn(1, 6)
+        if (fullDist !in 1..maxAllowedDist || fullSim < 0.64) return false
+
+        // When word counts match, verify each token is genuinely close (prevents swapping unrelated words)
+        if (qWords.size == cWords.size) {
+            var tokenSimSum = 0.0
+            for (i in qWords.indices) {
+                val qw = qWords[i]
+                val cw = cWords[i]
+                if (qw == cw) {
+                    tokenSimSum += 1.0
+                } else {
+                    val td = damerauLevenshteinDistance(qw, cw)
+                    val tMax = maxOf(qw.length, cw.length).coerceAtLeast(1)
+                    val tSim = 1.0 - (td.toDouble() / tMax.toDouble())
+                    if (tSim < 0.50) return false
+                    tokenSimSum += tSim
+                }
+            }
+            val avgTokenSim = tokenSimSum / qWords.size
+            return avgTokenSim >= 0.68
+        }
+
+        // Different word count by 1 (e.g. "spider man" <-> "spiderman")
+        val qCompact = q.replace(" ", "")
+        val cCompact = c.replace(" ", "")
+        val compactDist = damerauLevenshteinDistance(qCompact, cCompact)
+        val compactSim = 1.0 - (compactDist.toDouble() / maxOf(qCompact.length, cCompact.length).coerceAtLeast(1).toDouble())
+        return compactSim >= 0.72
     }
 
     /**
-     * Fast online suggest check via Google / DuckDuckGo Suggest.
+     * Fetches candidate suggestions from YouTube Suggest (primary for video queries),
+     * then Google Suggest, then DuckDuckGo, and selects the closest genuine spelling correction.
      */
-    private fun fetchOnlineTypoCorrection(query: String): String? {
-        try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://suggestqueries.google.com/complete/search?client=chrome&q=$encoded"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .build()
+    private fun fetchBestOnlineTypoCorrection(originalQuery: String, preCleanedQuery: String): String? {
+        val candidates = mutableListOf<String>()
 
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string() ?: return null
-                    val jsonArray = JSONArray(body)
-                    if (jsonArray.length() > 1) {
-                        val suggestions = jsonArray.getJSONArray(1)
-                        if (suggestions.length() > 0) {
-                            val top = suggestions.getString(0).trim()
-                            // If top suggestion is a valid multi-char string and not identical
-                            if (top.isNotBlank() && !top.equals(query, ignoreCase = true)) {
-                                // Extract the primary subject/title if it has long suffix
-                                return cleanSuggestionTitle(top)
+        fun collectSuggestionsFromUrl(url: String) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string() ?: return
+                        val jsonArray = JSONArray(body)
+                        if (jsonArray.length() > 1) {
+                            val suggestions = jsonArray.getJSONArray(1)
+                            val count = min(suggestions.length(), 6)
+                            for (i in 0 until count) {
+                                val s = suggestions.optString(i, "").trim()
+                                if (s.isNotBlank() && !candidates.contains(s)) {
+                                    candidates.add(s)
+                                }
                             }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                Log.d(TAG, "Suggest fetch note: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Google suggest typo check note: ${e.message}")
         }
 
-        // Fallback: DuckDuckGo autocomplete
-        try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val ddgUrl = "https://duckduckgo.com/ac/?q=$encoded&type=list"
-            val req = Request.Builder()
-                .url(ddgUrl)
-                .header("User-Agent", "Mozilla/5.0")
-                .build()
+        val encoded = URLEncoder.encode(originalQuery, "UTF-8")
+        // 1. YouTube Suggest (best for video titles, creators, songs, movies, anime, sports)
+        collectSuggestionsFromUrl("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded")
 
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string() ?: return null
-                    val jsonArray = JSONArray(body)
-                    if (jsonArray.length() > 1) {
-                        val suggestions = jsonArray.getJSONArray(1)
-                        if (suggestions.length() > 0) {
-                            val top = suggestions.getString(0).trim()
-                            if (top.isNotBlank() && !top.equals(query, ignoreCase = true)) {
-                                return cleanSuggestionTitle(top)
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.d(TAG, "DDG suggest typo check note: ${e.message}")
-        }
+        // 2. General Google Suggest if YouTube had no close spell-check candidate
+        val ytBest = pickBestCorrection(originalQuery, preCleanedQuery, candidates)
+        if (ytBest != null) return ytBest
 
-        return null
+        collectSuggestionsFromUrl("https://suggestqueries.google.com/complete/search?client=chrome&q=$encoded")
+        val googleBest = pickBestCorrection(originalQuery, preCleanedQuery, candidates)
+        if (googleBest != null) return googleBest
+
+        // 3. DuckDuckGo fallback
+        collectSuggestionsFromUrl("https://duckduckgo.com/ac/?q=$encoded&type=list")
+        return pickBestCorrection(originalQuery, preCleanedQuery, candidates)
     }
 
-    private fun cleanSuggestionTitle(suggestion: String): String {
-        // Strip common query suffixes like "movie", "cast", "trailer", "streaming", "meaning" if user didn't ask for them
-        val stripped = suggestion.replace(Regex("(?i)\\s+(movie|cast|trailer|streaming|meaning|director|release date|netflix|online|songs?|wiki)$"), "")
-        return stripped.ifBlank { suggestion }
+    private fun pickBestCorrection(originalQuery: String, preCleanedQuery: String, candidates: List<String>): String? {
+        val qLower = originalQuery.lowercase(Locale.ROOT).trim()
+        val preLower = preCleanedQuery.lowercase(Locale.ROOT).trim()
+        // If an exact suggestion already matches what the user typed, their spelling is valid!
+        if (candidates.any { it.equals(qLower, ignoreCase = true) }) {
+            return null
+        }
+
+        var bestCandidate: String? = null
+        var bestScore = -1.0
+
+        for ((index, rawCandidate) in candidates.withIndex()) {
+            val cleanedCandidate = rawCandidate.trim()
+            if (isGenuineTypoCorrection(qLower, cleanedCandidate) ||
+                (preLower != qLower && isGenuineTypoCorrection(preLower, cleanedCandidate))
+            ) {
+                val cLower = cleanedCandidate.lowercase(Locale.ROOT)
+                val maxLen = maxOf(qLower.length, cLower.length).coerceAtLeast(1)
+                val dist = damerauLevenshteinDistance(qLower, cLower)
+                val sim = 1.0 - (dist.toDouble() / maxLen.toDouble())
+                // Slight preference for higher-ranked YouTube/Google suggestions
+                val rankBonus = (6 - index).coerceAtLeast(0) * 0.025
+                val totalScore = sim + rankBonus
+                if (totalScore > bestScore) {
+                    bestScore = totalScore
+                    bestCandidate = cleanedCandidate
+                }
+            }
+        }
+        return bestCandidate
     }
 
     /**
-     * Finds fuzzy match for query in popular titles using Levenshtein distance,
-     * compound space joining ("inter stell" -> "interstellar"), and token similarity.
+     * Finds fuzzy match for query in popular titles using Damerau-Levenshtein distance
+     * and compound space joining ("inter stell" -> "Interstellar").
      */
     fun findFuzzyMatch(query: String): String? {
         val q = query.lowercase(Locale.ROOT).trim()
@@ -280,7 +380,6 @@ object SmartSearchSanitizer {
             if (title.equals(q, ignoreCase = true)) return title
         }
 
-        // Only run typo matching on longer queries without spaces-broken hits; never hijack unrelated short words!
         if (q.length < 5) return null
 
         // 2. Space-removed / collapsed exact match (e.g. "inter stell" -> "Interstellar")
@@ -290,7 +389,7 @@ object SmartSearchSanitizer {
             if (tNoSpace == qNoSpace) return title
         }
 
-        // 3. Tight Levenshtein typo check (only when user clearly mistyped a known title, >=78% similarity)
+        // 3. Tight Damerau-Levenshtein typo check (>=74% similarity)
         var bestMatch: String? = null
         var minDistance = Int.MAX_VALUE
 
@@ -300,7 +399,7 @@ object SmartSearchSanitizer {
             val maxLen = maxOf(qNoSpace.length, tNoSpace.length).coerceAtLeast(1)
             if (kotlin.math.abs(qNoSpace.length - tNoSpace.length) > 3) continue
 
-            val distance = levenshteinDistance(qNoSpace, tNoSpace)
+            val distance = damerauLevenshteinDistance(qNoSpace, tNoSpace)
             val maxAllowedDistance = when {
                 qNoSpace.length <= 6 -> 1
                 qNoSpace.length <= 10 -> 2
@@ -308,7 +407,7 @@ object SmartSearchSanitizer {
             }
 
             val sim = 1.0 - (distance.toDouble() / maxLen.toDouble())
-            if (distance in 1..maxAllowedDistance && sim >= 0.76 && distance < minDistance) {
+            if (distance in 1..maxAllowedDistance && sim >= 0.74 && distance < minDistance) {
                 minDistance = distance
                 bestMatch = title
             }
@@ -318,23 +417,37 @@ object SmartSearchSanitizer {
     }
 
     /**
-     * Standard Levenshtein Distance implementation.
+     * Optimal String Alignment (Damerau-Levenshtein) distance: treats adjacent character
+     * transpositions (e.g. "moive" -> "movie", "gmae" -> "game") as a single edit.
      */
-    fun levenshteinDistance(a: String, b: String): Int {
-        val dp = Array(a.length + 1) { IntArray(b.length + 1) }
-        for (i in 0..a.length) dp[i][0] = i
-        for (j in 0..b.length) dp[0][j] = j
+    fun damerauLevenshteinDistance(a: String, b: String): Int {
+        val lenA = a.length
+        val lenB = b.length
+        if (lenA == 0) return lenB
+        if (lenB == 0) return lenA
+        val dp = Array(lenA + 1) { IntArray(lenB + 1) }
+        for (i in 0..lenA) dp[i][0] = i
+        for (j in 0..lenB) dp[0][j] = j
 
-        for (i in 1..a.length) {
-            for (j in 1..b.length) {
+        for (i in 1..lenA) {
+            for (j in 1..lenB) {
                 val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[i][j] = minOf(
+                var best = minOf(
                     dp[i - 1][j] + 1,
                     dp[i][j - 1] + 1,
                     dp[i - 1][j - 1] + cost
                 )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    best = min(best, dp[i - 2][j - 2] + 1)
+                }
+                dp[i][j] = best
             }
         }
-        return dp[a.length][b.length]
+        return dp[lenA][lenB]
     }
+
+    /**
+     * Standard Levenshtein Distance implementation (kept for compatibility).
+     */
+    fun levenshteinDistance(a: String, b: String): Int = damerauLevenshteinDistance(a, b)
 }

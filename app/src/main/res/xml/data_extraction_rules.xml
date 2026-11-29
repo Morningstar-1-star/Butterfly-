@@ -2,13 +2,11 @@
 <data-extraction-rules>
     <cloud-backup>
         <include domain="sharedpref" path="." />
-        <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
         <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
         <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
-        <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
         <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
         <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
     </device-transfer>

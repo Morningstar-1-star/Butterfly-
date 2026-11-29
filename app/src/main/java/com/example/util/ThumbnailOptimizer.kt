@@ -39,9 +39,17 @@ object ThumbnailOptimizer {
                 lower.contains("bilibili.com") ||
                 lower.contains("qpic.cn") ||
                 lower.contains("gtimg.cn") ||
+                lower.contains("gtimg.com") ||
+                lower.contains("wetv.vip") ||
                 lower.contains("ytimg.com") ||
                 lower.contains("ggpht.com") ||
-                lower.contains("googleusercontent.com")
+                lower.contains("googleusercontent.com") ||
+                lower.contains("rutubelist.ru") ||
+                lower.contains("rutube.ru") ||
+                lower.contains("dmcdn.net") ||
+                lower.contains("dailymotion.com") ||
+                lower.contains("vimeocdn.com") ||
+                lower.contains("archive.org")
             ) {
                 trimmed = "https://" + trimmed.substring(7)
             }
@@ -164,6 +172,91 @@ object ThumbnailOptimizer {
     }
 
     /**
+     * Builds an ordered list of reliable fallback thumbnail URLs when the primary image URL
+     * fails to load (e.g., regional CDN timeout, 404 on hq720, or hotlink rejection).
+     */
+    fun getFallbackThumbnailUrls(video: VideoItem, primaryUrl: String?): List<String> {
+        val fallbacks = mutableListOf<String>()
+        val pid = (video.providerId ?: "").lowercase()
+        val id = video.id.trim()
+        val raw = video.thumbnailUrl?.trim()
+
+        fun addCandidate(candidate: String?) {
+            val clean = candidate?.trim() ?: return
+            if (clean.isNotBlank() &&
+                !clean.equals(primaryUrl, ignoreCase = true) &&
+                !fallbacks.contains(clean)
+            ) {
+                fallbacks.add(clean)
+            }
+        }
+
+        // YouTube & YouTube-backed Tencent items
+        val ytId = when {
+            id.length == 11 && !id.contains("/") && !id.contains(":") -> id
+            id.contains("v=") -> id.substringAfter("v=").substringBefore("&").substringBefore("?").takeIf { it.length == 11 }
+            primaryUrl != null && (primaryUrl.contains("ytimg.com") || primaryUrl.contains("img.youtube.com")) -> {
+                val m = java.util.regex.Pattern.compile("/(vi|vi_webp)/([a-zA-Z0-9_-]{11})/").matcher(primaryUrl)
+                if (m.find()) m.group(2) else null
+            }
+            else -> null
+        }
+        if (!ytId.isNullOrBlank()) {
+            addCandidate("https://i.ytimg.com/vi/$ytId/hqdefault.jpg")
+            addCandidate("https://i.ytimg.com/vi/$ytId/mqdefault.jpg")
+            addCandidate("https://img.youtube.com/vi/$ytId/0.jpg")
+        }
+
+        // Dailymotion reliable redirect endpoint fallback if dmcdn shard fails
+        if (pid == "dailymotion" || id.contains("dailymotion.com/video/") || (primaryUrl?.contains("dmcdn.net") == true)) {
+            val dmId = when {
+                id.contains("/video/") -> id.substringAfter("/video/").substringBefore("?").substringBefore("_")
+                id.contains("dai.ly/") -> id.substringAfter("dai.ly/").substringBefore("?").substringBefore("_")
+                else -> id.substringAfterLast("/").substringBefore("?").substringBefore("_")
+            }
+            if (dmId.isNotBlank() && dmId.length in 5..12) {
+                addCandidate("https://www.dailymotion.com/thumbnail/video/$dmId")
+            }
+        }
+
+        // Bilibili fallback: strip resize query/suffix or switch to raw https
+        if (pid == "bilibili" || (primaryUrl?.contains("hdslb.com") == true)) {
+            val base = primaryUrl?.substringBefore("@")?.substringBefore("?")
+            if (!base.isNullOrBlank()) addCandidate(base)
+        }
+
+        // RuTube fallback: strip ?size= query parameter
+        if (pid == "rutube" || (primaryUrl?.contains("rutubelist.ru") == true)) {
+            val base = primaryUrl?.substringBefore("?")
+            if (!base.isNullOrBlank()) addCandidate(base)
+        }
+
+        // Archive.org thumbnail service fallback
+        if (pid == "archive_org" || id.contains("archive.org")) {
+            val archiveId = id.removePrefix("archive_org:").substringAfter("/details/").substringBefore("/").substringBefore("?")
+            if (archiveId.isNotBlank()) {
+                addCandidate("https://archive.org/services/img/$archiveId")
+            }
+        }
+
+        // Vimeo thumbnail fallback
+        if (pid == "vimeo" || id.contains("vimeo.com/")) {
+            val vimeoId = Regex("""vimeo\.com/(\d+)""").find(id)?.groupValues?.get(1)
+            if (!vimeoId.isNullOrBlank()) {
+                addCandidate("https://vumbnail.com/$vimeoId.jpg")
+            }
+        }
+
+        // Raw original URL if optimizer rewrote it to a variant that failed
+        if (!raw.isNullOrBlank() && (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("//"))) {
+            val normalizedRaw = if (raw.startsWith("//")) "https:$raw" else raw
+            addCandidate(normalizedRaw)
+        }
+
+        return fallbacks
+    }
+
+    /**
      * Build a crisp, high-definition ImageRequest with Hardware Bitmap rendering (RGBA_8888 sharpness
      * stored in GPU hardware memory for 0 RAM overhead and instant, crystal-clear 120fps scrolling).
      */
@@ -175,7 +268,6 @@ object ThumbnailOptimizer {
     ): ImageRequest? {
         val optimizedUrl = getOptimizedThumbnailUrl(url, preferCompact = preferCompact) ?: return null
         val lowerUrl = optimizedUrl.lowercase()
-        val fallbackUrl = getFallbackThumbnailUrl(optimizedUrl)
 
         val builder = ImageRequest.Builder(context)
             .data(optimizedUrl)
@@ -199,10 +291,15 @@ object ThumbnailOptimizer {
         when {
             lowerUrl.contains("hdslb.com") || lowerUrl.contains("biliimg.com") || lowerUrl.contains("bilibili.com") -> {
                 builder.setHeader("Referer", "https://www.bilibili.com/")
-                builder.setHeader("Origin", "https://www.bilibili.com")
             }
-            lowerUrl.contains("qpic.cn") || lowerUrl.contains("gtimg.cn") || lowerUrl.contains("v.qq.com") -> {
+            lowerUrl.contains("qpic.cn") || lowerUrl.contains("gtimg.cn") || lowerUrl.contains("gtimg.com") || lowerUrl.contains("v.qq.com") || lowerUrl.contains("wetv.vip") || lowerUrl.contains("myqcloud.com") -> {
                 builder.setHeader("Referer", "https://v.qq.com/")
+            }
+            lowerUrl.contains("rutubelist.ru") || lowerUrl.contains("rutube.ru") || lowerUrl.contains("rtbcdn.ru") -> {
+                builder.setHeader("Referer", "https://rutube.ru/")
+            }
+            lowerUrl.contains("vimeocdn.com") || lowerUrl.contains("vumbnail.com") || lowerUrl.contains("vimeo.com") -> {
+                builder.setHeader("Referer", "https://vimeo.com/")
             }
             lowerUrl.contains("externulls.com") || lowerUrl.contains("beeg.com") || lowerUrl.contains("ahacdn.me") -> {
                 builder.setHeader("Referer", "https://beeg.com/")

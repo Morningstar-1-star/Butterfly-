@@ -101,10 +101,13 @@ object MediaHeaderHelper {
                 builder.removeHeader("cookie")
             }
             urlStr.contains("eporner.com") || urlStr.contains("eporner") || urlStr.contains("static-cluster") || urlStr.contains("eporner-cdn") -> {
-                builder.header("Referer", "https://www.eporner.com/")
+                if (request.header("Referer").isNullOrBlank()) {
+                    builder.header("Referer", "https://www.eporner.com/")
+                }
                 builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 builder.removeHeader("Origin")
                 builder.removeHeader("origin")
+                builder.removeHeader("X-Butterfly-Tls-Mode")
             }
             urlStr.contains("spankbang.com") || urlStr.contains("sb-cd.com") || urlStr.contains("spankcdn") || urlStr.contains("spankbang.party") || urlStr.contains("spankbang") -> {
                 if (request.header("Referer").isNullOrBlank()) {

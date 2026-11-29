@@ -448,6 +448,7 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(activeVideoId) {
+        isMinimizingTransition = false
         dragOffsetY.snapTo(0f)
         portraitExpandProgress.snapTo(0f)
         isPortraitExpanded = false
@@ -737,6 +738,8 @@ fun VideoPlayerScreen(
                 onBackClick = {
                     if (!isLandscapeMode && (latestIsPortraitExpanded || latestExpandProgress > 0.05f)) {
                         collapsePortraitAction()
+                    } else if (!isLandscapeMode) {
+                        minimizePlayerAction()
                     } else {
                         latestOnBackClick()
                     }

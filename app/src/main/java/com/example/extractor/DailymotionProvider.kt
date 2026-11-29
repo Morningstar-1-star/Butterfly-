@@ -22,13 +22,30 @@ object DailymotionProvider {
     private const val API_FIELDS =
         "id,title,owner.username,owner.screenname,owner.avatar_120_url,owner.avatar_240_url,owner.url,thumbnail_720_url,thumbnail_480_url,duration,views_total,created_time,mode,onair"
 
-    @Volatile
-    var lastDmCookies: String = ""
+    private val dmCookieMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    val lastDmCookies: String
+        get() = dmCookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+    private fun mergeCookiePairs(rawCookies: List<String>) {
+        for (raw in rawCookies) {
+            val pair = raw.substringBefore(";").trim()
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx > 0) {
+                val name = pair.substring(0, eqIdx).trim()
+                val value = pair.substring(eqIdx + 1).trim()
+                if (name.isNotBlank() && value.isNotBlank()) {
+                    dmCookieMap[name] = value
+                }
+            }
+        }
+    }
 
     private val httpClient = OkHttpClient.Builder()
         .dns(com.example.util.SecureDnsManager.appDns)
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .addInterceptor { chain ->
@@ -43,10 +60,7 @@ object DailymotionProvider {
             val response = chain.proceed(reqBuilder.build())
             val setCookies = response.headers("Set-Cookie")
             if (setCookies.isNotEmpty()) {
-                val newCookies = setCookies.map { it.substringBefore(";") }.joinToString("; ")
-                if (newCookies.isNotBlank()) {
-                    lastDmCookies = if (lastDmCookies.isBlank()) newCookies else "$lastDmCookies; $newCookies"
-                }
+                mergeCookiePairs(setCookies)
             }
             response
         }
@@ -55,6 +69,7 @@ object DailymotionProvider {
     val dmHeaders = mapOf(
         "User-Agent" to USER_AGENT,
         "Referer" to REFERER,
+        "Origin" to "https://www.dailymotion.com",
         "Accept" to "*/*"
     )
 
@@ -93,18 +108,19 @@ object DailymotionProvider {
             return@withContext getUserVideos(username, limit, page)
         }
 
+        if (cleanQuery.isBlank()) return@withContext emptyList()
         val rawQuery = if (cleanQuery.startsWith("dailymotion:search:", ignoreCase = true)) {
             cleanQuery.substringAfter("dailymotion:search:").trim()
         } else if (cleanQuery.startsWith("dailymotion:", ignoreCase = true)) {
             cleanQuery.substringAfter("dailymotion:").trim()
         } else {
             cleanQuery
-        }.ifBlank { "trending" }
+        }
+        if (rawQuery.isBlank()) return@withContext emptyList()
 
         val encoded = URLEncoder.encode(rawQuery, "UTF-8")
         val url = "https://api.dailymotion.com/videos?fields=$API_FIELDS&search=$encoded&sort=relevance&limit=$limit&page=$page"
-        val items = parseDailymotionApi(url)
-        if (items.isNotEmpty()) items else getHome(limit, page)
+        parseDailymotionApi(url)
     }
 
     suspend fun getPlaylistVideos(playlistId: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -168,9 +184,14 @@ object DailymotionProvider {
                     else -> ownerAvatar
                 }
 
-                val thumb = item.optString("thumbnail_720_url").takeIf { it.isNotBlank() }
-                    ?: item.optString("thumbnail_480_url").takeIf { it.isNotBlank() }
+                val rawThumb = item.optString("thumbnail_480_url").takeIf { it.isNotBlank() }
+                    ?: item.optString("thumbnail_720_url").takeIf { it.isNotBlank() }
                     ?: "https://www.dailymotion.com/thumbnail/video/$id"
+                val thumb = when {
+                    rawThumb.startsWith("//") -> "https:$rawThumb"
+                    rawThumb.startsWith("http://", ignoreCase = true) -> "https://" + rawThumb.substring(7)
+                    else -> rawThumb
+                }
 
                 val duration = item.optLong("duration", -1L)
                 val rawViews = item.opt("views_total") ?: item.opt("views")
@@ -232,63 +253,71 @@ object DailymotionProvider {
         }
 
         if (videoId.isBlank()) return@withContext null
+        val requestedId = cleanInput.ifBlank { "https://www.dailymotion.com/video/$videoId" }
 
-        // 1. Primary: Retrieve session cookies and internal tokens from embed page
+        // 1. Primary: Retrieve session cookies and internal tokens from geo/embed player page
         var v1stParam: String? = null
         var tsParam: String? = null
-        var isUnavailableOrOffline = false
+        var isPermanentlyUnavailable = false
+        var embedFallbackM3u8: String? = null
 
-        try {
-            val embedUrl = "https://www.dailymotion.com/embed/video/$videoId"
-            val embedReq = Request.Builder()
-                .url(embedUrl)
-                .headers(okhttp3.Headers.Builder().apply { dmHeaders.forEach { (k, v) -> add(k, v) } }.build())
-                .build()
+        val playerPages = listOf(
+            "https://geo.dailymotion.com/player.html?video=$videoId",
+            "https://www.dailymotion.com/embed/video/$videoId"
+        )
+        for (pageUrl in playerPages) {
+            try {
+                val embedReq = Request.Builder()
+                    .url(pageUrl)
+                    .headers(okhttp3.Headers.Builder().apply { dmHeaders.forEach { (k, v) -> add(k, v) } }.build())
+                    .build()
 
-            val embedHtml = httpClient.newCall(embedReq).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            }
+                val embedHtml = httpClient.newCall(embedReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
 
-            if (!embedHtml.isNullOrBlank()) {
-                val match = Regex("window\\.__PLAYER_CONFIG__\\s*=\\s*(\\{.*?\\});").find(embedHtml)
-                if (match != null) {
-                    val cfgJson = JSONObject(match.groupValues[1])
-                    val err = cfgJson.optJSONObject("error")
-                    if (err != null) {
-                        val errMsg = err.optString("title") + " " + err.optString("raw_message", err.optString("message"))
-                        Log.w(TAG, "Dailymotion video is unavailable/offline: $errMsg")
-                        isUnavailableOrOffline = true
-                        return@withContext null
+                if (!embedHtml.isNullOrBlank()) {
+                    val m3u8Inline = Regex("https:[/\\\\]+[^\"'\\s<>]+\\.m3u8[^\"'\\s<>]*").find(embedHtml)?.value
+                        ?.replace("\\/", "/")
+                    if (!m3u8Inline.isNullOrBlank() && embedFallbackM3u8 == null) {
+                        embedFallbackM3u8 = m3u8Inline
                     }
-                    val dmInternal = cfgJson.optJSONObject("dmInternalData")
-                    v1stParam = dmInternal?.optString("v1st")?.takeIf { it.isNotBlank() }
-                    tsParam = dmInternal?.optString("ts")?.takeIf { it.isNotBlank() }
 
-                    // Ensure lastDmCookies has v1st and ts
-                    val currentCookies = lastDmCookies
-                    val cookieParts = mutableListOf<String>()
-                    if (currentCookies.isNotBlank()) cookieParts.add(currentCookies)
-                    if (!currentCookies.contains("v1st=") && v1stParam != null) cookieParts.add("v1st=$v1stParam")
-                    if (!currentCookies.contains("ts=") && tsParam != null) cookieParts.add("ts=$tsParam")
-                    if (!currentCookies.contains("ff=")) cookieParts.add("ff=on")
-                    if (cookieParts.isNotEmpty()) {
-                        lastDmCookies = cookieParts.joinToString("; ")
+                    val match = Regex("window\\.__PLAYER_CONFIG__\\s*=\\s*(\\{.*?\\});").find(embedHtml)
+                    if (match != null) {
+                        val cfgJson = JSONObject(match.groupValues[1])
+                        val err = cfgJson.optJSONObject("error")
+                        if (err != null) {
+                            val errCode = err.optString("code", "").uppercase()
+                            val errMsg = (err.optString("title") + " " + err.optString("raw_message", err.optString("message"))).lowercase()
+                            Log.w(TAG, "Dailymotion embed error ($errCode): $errMsg")
+                            if (errCode == "DM003" || errMsg.contains("deleted") || errMsg.contains("removed") || errMsg.contains("offline")) {
+                                isPermanentlyUnavailable = true
+                            }
+                        } else {
+                            val dmInternal = cfgJson.optJSONObject("dmInternalData")
+                            v1stParam = dmInternal?.optString("v1st")?.takeIf { it.isNotBlank() } ?: v1stParam
+                            tsParam = dmInternal?.optString("ts")?.takeIf { it.isNotBlank() } ?: tsParam
+                            if (v1stParam != null) dmCookieMap["v1st"] = v1stParam!!
+                            if (tsParam != null) dmCookieMap["ts"] = tsParam!!
+                            dmCookieMap["ff"] = "on"
+                            break
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Dailymotion player page fetch note ($pageUrl): ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Dailymotion embed config fetch note: ${e.message}")
         }
 
-        if (isUnavailableOrOffline) return@withContext null
+        if (isPermanentlyUnavailable) return@withContext null
 
         // 2. Fetch player metadata with session parameters
         try {
-            val metaParams = mutableListOf("geo=1")
+            val metaParams = mutableListOf("embedder=https://www.dailymotion.com/", "integration=inline", "geo=1")
             if (!tsParam.isNullOrBlank()) metaParams.add("dmTs=$tsParam")
             if (!v1stParam.isNullOrBlank()) metaParams.add("dmV1st=$v1stParam")
-            val queryString = metaParams.joinToString("&")
-            val metadataUrl = "https://www.dailymotion.com/player/metadata/video/$videoId?$queryString"
+            val metadataUrl = "https://www.dailymotion.com/player/metadata/video/$videoId?${metaParams.joinToString("&")}"
 
             val effectiveHeaders = if (lastDmCookies.isNotBlank()) {
                 dmHeaders + ("Cookie" to lastDmCookies)
@@ -307,262 +336,265 @@ object DailymotionProvider {
 
             if (!metaJsonStr.isNullOrBlank()) {
                 val metaJson = JSONObject(metaJsonStr)
-
-                // Check for error in metadata response (e.g. Channel offline / DM003)
                 val metaError = metaJson.optJSONObject("error")
                 if (metaError != null) {
+                    val errCode = metaError.optString("code", "").uppercase()
                     val errTitle = metaError.optString("title")
                     val errMsg = metaError.optString("raw_message", metaError.optString("message"))
-                    Log.w(TAG, "Dailymotion video error in metadata: $errTitle - $errMsg")
-                    return@withContext null
-                }
-
-                val title = metaJson.optString("title", "Dailymotion Video")
-
-                // Extract real owner / channel name and logo
-                val ownerObj = metaJson.optJSONObject("owner")
-                val channelName = ownerObj?.optString("screenname")?.takeIf { it.isNotBlank() }
-                    ?: ownerObj?.optString("username")?.takeIf { it.isNotBlank() }
-                    ?: "Dailymotion Channel"
-                val channelHandle = ownerObj?.optString("username") ?: channelName
-
-                val avatarsObj = ownerObj?.optJSONObject("avatars")
-                var channelAvatar = avatarsObj?.optString("240")?.takeIf { it.isNotBlank() }
-                    ?: avatarsObj?.optString("120")?.takeIf { it.isNotBlank() }
-                    ?: avatarsObj?.optString("60")?.takeIf { it.isNotBlank() }
-                    ?: ownerObj?.optString("avatar_240_url")?.takeIf { it.isNotBlank() }
-                    ?: ownerObj?.optString("avatar_120_url")?.takeIf { it.isNotBlank() }
-
-                channelAvatar = when {
-                    channelAvatar.isNullOrBlank() && channelHandle.isNotBlank() -> "https://www.dailymotion.com/thumbnail/user/$channelHandle"
-                    channelAvatar != null && channelAvatar.startsWith("//") -> "https:$channelAvatar"
-                    else -> channelAvatar
-                }
-
-                val thumbsObj = metaJson.optJSONObject("thumbnails")
-                val thumb = thumbsObj?.optString("720")?.takeIf { it.isNotBlank() }
-                    ?: thumbsObj?.optString("480")?.takeIf { it.isNotBlank() }
-                    ?: thumbsObj?.optString("360")?.takeIf { it.isNotBlank() }
-                    ?: metaJson.optString("filmstrip_url")
-                    ?: "https://www.dailymotion.com/thumbnail/video/$videoId"
-
-                val duration = metaJson.optLong("duration", -1L)
-                val isExplicit = metaJson.optBoolean("explicit", false)
-                val tagsArr = metaJson.optJSONArray("tags")
-                val tagsList = mutableListOf<String>()
-                if (tagsArr != null) {
-                    for (t in 0 until tagsArr.length()) {
-                        tagsList.add(tagsArr.optString(t))
+                    Log.w(TAG, "Dailymotion metadata error ($errCode): $errTitle - $errMsg")
+                    if (errCode == "DM003" || errMsg.contains("deleted", ignoreCase = true) || errMsg.contains("offline", ignoreCase = true)) {
+                        return@withContext null
                     }
-                }
-
-                val options = mutableListOf<PlayableStreamOption>()
-                val captions = mutableListOf<CaptionOption>()
-                val qualitiesObj = metaJson.optJSONObject("qualities")
-
-                var masterM3u8Url: String? = null
-                if (qualitiesObj != null) {
-                    val autoArr = qualitiesObj.optJSONArray("auto")
-                    if (autoArr != null && autoArr.length() > 0) {
-                        masterM3u8Url = autoArr.optJSONObject(0)?.optString("url", "")
-                    }
-                }
-
-                // If master m3u8 is available, fetch and parse resolution variants & subtitles
-                val effectiveHeaders = if (lastDmCookies.isNotBlank()) {
-                    dmHeaders + ("Cookie" to lastDmCookies)
+                    // Otherwise fall through to embed / YtDlp fallback!
                 } else {
-                    dmHeaders
-                }
+                    val title = metaJson.optString("title", "Dailymotion Video")
+                    val ownerObj = metaJson.optJSONObject("owner")
+                    val channelName = ownerObj?.optString("screenname")?.takeIf { it.isNotBlank() }
+                        ?: ownerObj?.optString("username")?.takeIf { it.isNotBlank() }
+                        ?: "Dailymotion Channel"
+                    val channelHandle = ownerObj?.optString("username") ?: channelName
 
-                if (!masterM3u8Url.isNullOrBlank()) {
-                    var playlistText: String? = null
-                    try {
-                        val m3u8Req = Request.Builder()
-                            .url(masterM3u8Url)
-                            .headers(okhttp3.Headers.Builder().apply { effectiveHeaders.forEach { (k, v) -> add(k, v) } }.build())
-                            .build()
+                    val avatarsObj = ownerObj?.optJSONObject("avatars")
+                    var channelAvatar = avatarsObj?.optString("240")?.takeIf { it.isNotBlank() }
+                        ?: avatarsObj?.optString("120")?.takeIf { it.isNotBlank() }
+                        ?: avatarsObj?.optString("60")?.takeIf { it.isNotBlank() }
+                        ?: ownerObj?.optString("avatar_240_url")?.takeIf { it.isNotBlank() }
+                        ?: ownerObj?.optString("avatar_120_url")?.takeIf { it.isNotBlank() }
 
-                        playlistText = httpClient.newCall(m3u8Req).execute().use { resp ->
-                            if (resp.isSuccessful) resp.body?.string() else null
+                    channelAvatar = when {
+                        channelAvatar.isNullOrBlank() && channelHandle.isNotBlank() -> "https://www.dailymotion.com/thumbnail/user/$channelHandle"
+                        channelAvatar != null && channelAvatar.startsWith("//") -> "https:$channelAvatar"
+                        else -> channelAvatar
+                    }
+
+                    val thumbsObj = metaJson.optJSONObject("thumbnails")
+                    val thumb = thumbsObj?.optString("480")?.takeIf { it.isNotBlank() }
+                        ?: thumbsObj?.optString("720")?.takeIf { it.isNotBlank() }
+                        ?: thumbsObj?.optString("360")?.takeIf { it.isNotBlank() }
+                        ?: metaJson.optString("filmstrip_url").takeIf { it.isNotBlank() }
+                        ?: "https://www.dailymotion.com/thumbnail/video/$videoId"
+
+                    val tagsArr = metaJson.optJSONArray("tags")
+                    val tagsList = mutableListOf<String>()
+                    if (tagsArr != null) {
+                        for (t in 0 until tagsArr.length()) {
+                            tagsList.add(tagsArr.optString(t))
                         }
+                    }
 
-                        if (!playlistText.isNullOrBlank()) {
-                            val lines = playlistText.lines()
-                            for (i in lines.indices) {
-                                val line = lines[i].trim()
-                                if (line.contains("EXT-X-STREAM-INF")) {
-                                    val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
-                                    val resMatch = Regex("RESOLUTION=(\\d+x\\d+)").find(line)
-                                    val qLabel = nameMatch?.groupValues?.get(1)?.let { "${it}p" }
-                                        ?: resMatch?.groupValues?.get(1)?.substringAfter("x")?.let { "${it}p" }
-                                        ?: "HD Stream"
+                    val options = mutableListOf<PlayableStreamOption>()
+                    val captions = mutableListOf<CaptionOption>()
+                    val qualitiesObj = metaJson.optJSONObject("qualities")
+                    val streamHeaders = if (lastDmCookies.isNotBlank()) {
+                        dmHeaders + ("Cookie" to lastDmCookies)
+                    } else {
+                        dmHeaders
+                    }
 
-                                    var streamUrl = lines.getOrNull(i + 1)?.trim()
-                                    if (!streamUrl.isNullOrBlank()) {
-                                        if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
-                                            streamUrl = try {
-                                                java.net.URI(masterM3u8Url).resolve(streamUrl).toString()
-                                            } catch (_: Exception) {
-                                                streamUrl
-                                            }
-                                        }
-                                        // Use masterM3u8Url as primary source so ExoPlayer demuxes audio + video
-                                        options.add(
-                                            PlayableStreamOption(
-                                                qualityLabel = qLabel,
-                                                format = "m3u8",
-                                                isMuxed = true,
-                                                videoUrl = masterM3u8Url,
-                                                providerType = ProviderType.DIRECT,
-                                                headers = effectiveHeaders
-                                            )
+                    var masterM3u8Url: String? = null
+                    if (qualitiesObj != null) {
+                        val autoArr = qualitiesObj.optJSONArray("auto")
+                        if (autoArr != null && autoArr.length() > 0) {
+                            masterM3u8Url = autoArr.optJSONObject(0)?.optString("url", "")?.takeIf { it.startsWith("http") }
+                        }
+                        // Also inspect explicit quality buckets (e.g. 1080, 720, 480, 380, 240)
+                        for (qKey in listOf("1080", "720", "480", "380", "240")) {
+                            val arr = qualitiesObj.optJSONArray(qKey) ?: continue
+                            for (j in 0 until arr.length()) {
+                                val entry = arr.optJSONObject(j) ?: continue
+                                val qUrl = entry.optString("url", "").trim()
+                                val qType = entry.optString("type", "").lowercase()
+                                if (qUrl.startsWith("http")) {
+                                    val isHls = qType.contains("mpegurl") || qUrl.contains(".m3u8")
+                                    options.add(
+                                        PlayableStreamOption(
+                                            qualityLabel = "${qKey}p",
+                                            format = if (isHls) "m3u8" else "mp4",
+                                            isMuxed = true,
+                                            videoUrl = qUrl,
+                                            providerType = ProviderType.DIRECT,
+                                            headers = streamHeaders
                                         )
-                                    }
-                                } else if (line.contains("EXT-X-MEDIA:TYPE=SUBTITLES")) {
-                                    val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
-                                    val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
-                                    val langMatch = Regex("(?:ASSOC-LANGUAGE|LANGUAGE)=\"([^\"]+)\"").find(line)
-                                    val subName = nameMatch?.groupValues?.get(1) ?: "Subtitles"
-                                    var subUri = uriMatch?.groupValues?.get(1)
-                                    val subLang = langMatch?.groupValues?.get(1) ?: "en"
-
-                                    if (!subUri.isNullOrBlank()) {
-                                        if (!subUri.startsWith("http://") && !subUri.startsWith("https://")) {
-                                            subUri = try {
-                                                java.net.URI(masterM3u8Url).resolve(subUri).toString()
-                                            } catch (_: Exception) { subUri }
-                                        }
-                                        captions.add(
-                                            CaptionOption(
-                                                languageName = subName,
-                                                languageCode = subLang,
-                                                format = "vtt",
-                                                url = subUri
-                                            )
-                                        )
-                                    }
+                                    )
+                                    if (isHls && masterM3u8Url == null) masterM3u8Url = qUrl
+                                    break
                                 }
                             }
                         }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Note: parsing Dailymotion child m3u8 playlists: ${e.message}")
                     }
 
-                    // Add Adaptive HLS (Auto) only if master playlist was successfully retrieved
-                    if (!playlistText.isNullOrBlank() && playlistText.contains("#EXTM3U")) {
+                    if (!masterM3u8Url.isNullOrBlank()) {
+                        var playlistText: String? = null
+                        try {
+                            val m3u8Req = Request.Builder()
+                                .url(masterM3u8Url)
+                                .headers(okhttp3.Headers.Builder().apply { streamHeaders.forEach { (k, v) -> add(k, v) } }.build())
+                                .build()
+
+                            playlistText = httpClient.newCall(m3u8Req).execute().use { resp ->
+                                if (resp.isSuccessful) resp.body?.string() else null
+                            }
+
+                            if (!playlistText.isNullOrBlank() && playlistText.contains("#EXTM3U")) {
+                                val hasSeparateAudio = playlistText.contains("EXT-X-MEDIA:TYPE=AUDIO")
+                                val lines = playlistText.lines()
+                                val seenLabels = options.mapTo(HashSet()) { it.qualityLabel }
+                                for (i in lines.indices) {
+                                    val line = lines[i].trim()
+                                    if (line.contains("EXT-X-STREAM-INF")) {
+                                        val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
+                                        val resMatch = Regex("RESOLUTION=(\\d+x\\d+)").find(line)
+                                        val rawLabel = nameMatch?.groupValues?.get(1)?.removeSuffix("p")
+                                            ?: resMatch?.groupValues?.get(1)?.substringAfter("x")
+                                            ?: "HD"
+                                        val qLabel = if (rawLabel.all { it.isDigit() }) "${rawLabel}p" else rawLabel
+
+                                        var streamUrl = lines.getOrNull(i + 1)?.trim()
+                                        if (!streamUrl.isNullOrBlank() && !streamUrl.startsWith("#")) {
+                                            if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
+                                                streamUrl = try {
+                                                    java.net.URI(masterM3u8Url).resolve(streamUrl).toString()
+                                                } catch (_: Exception) {
+                                                    streamUrl
+                                                }
+                                            }
+                                            if (seenLabels.add(qLabel)) {
+                                                options.add(
+                                                    PlayableStreamOption(
+                                                        qualityLabel = qLabel,
+                                                        format = "m3u8",
+                                                        isMuxed = true,
+                                                        videoUrl = if (hasSeparateAudio) masterM3u8Url else streamUrl,
+                                                        providerType = ProviderType.DIRECT,
+                                                        headers = streamHeaders
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    } else if (line.contains("EXT-X-MEDIA:TYPE=SUBTITLES")) {
+                                        val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
+                                        val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
+                                        val langMatch = Regex("(?:ASSOC-LANGUAGE|LANGUAGE)=\"([^\"]+)\"").find(line)
+                                        val subName = nameMatch?.groupValues?.get(1) ?: "Subtitles"
+                                        var subUri = uriMatch?.groupValues?.get(1)
+                                        val subLang = langMatch?.groupValues?.get(1) ?: "en"
+
+                                        if (!subUri.isNullOrBlank()) {
+                                            if (!subUri.startsWith("http://") && !subUri.startsWith("https://")) {
+                                                subUri = try {
+                                                    java.net.URI(masterM3u8Url).resolve(subUri).toString()
+                                                } catch (_: Exception) { subUri }
+                                            }
+                                            captions.add(
+                                                CaptionOption(
+                                                    languageName = subName,
+                                                    languageCode = subLang,
+                                                    format = "vtt",
+                                                    url = subUri
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Note: parsing Dailymotion child m3u8 playlists: ${e.message}")
+                        }
+
+                        // Always put Adaptive HLS (Auto) first so ExoPlayer starts fast and adapts smoothly
                         val autoOption = PlayableStreamOption(
                             qualityLabel = "Adaptive HLS (Auto)",
                             format = "m3u8",
                             isMuxed = true,
                             videoUrl = masterM3u8Url,
                             providerType = ProviderType.DIRECT,
-                            headers = effectiveHeaders
+                            headers = streamHeaders
                         )
                         options.add(0, autoOption)
-                    } else if (options.isEmpty()) {
-                        val autoOption = PlayableStreamOption(
-                            qualityLabel = "Adaptive HLS (Auto)",
-                            format = "m3u8",
-                            isMuxed = true,
-                            videoUrl = masterM3u8Url,
-                            providerType = ProviderType.DIRECT,
-                            headers = effectiveHeaders
-                        )
-                        options.add(autoOption)
                     }
-                }
 
-                // Fetch real related videos from Dailymotion
-                val relatedVideos = mutableListOf<VideoItem>()
-                try {
-                    val relatedUrl = "https://api.dailymotion.com/video/$videoId/related?fields=$API_FIELDS&limit=12"
-                    relatedVideos.addAll(parseDailymotionApi(relatedUrl))
-                } catch (e: Exception) {
-                    Log.w(TAG, "Note: fetching related videos: ${e.message}")
-                }
+                    // Fetch related videos cleanly
+                    val relatedVideos = mutableListOf<VideoItem>()
+                    try {
+                        val relatedUrl = "https://api.dailymotion.com/video/$videoId/related?fields=$API_FIELDS&limit=12"
+                        relatedVideos.addAll(parseDailymotionApi(relatedUrl))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Note: fetching related videos: ${e.message}")
+                    }
 
-                if (options.isNotEmpty()) {
-                    val bestOption = options.first()
-                    return@withContext StreamData(
-                        videoId = videoId,
-                        videoUrl = bestOption.videoUrl ?: "",
-                        hlsUrl = masterM3u8Url,
-                        title = title,
-                        channelName = channelName,
-                        channelAvatarUrl = channelAvatar,
-                        subscriberCountText = "Verified Channel",
-                        description = "Watch $title on Dailymotion.",
-                        thumbnailUrl = thumb,
-                        captionOptions = captions,
-                        availableStreamOptions = options,
-                        selectedStreamOption = bestOption,
-                        relatedVideos = relatedVideos,
-                        tags = tagsList,
-                        providerId = PROVIDER_ID,
-                        providerType = ProviderType.DIRECT,
-                        headers = effectiveHeaders
-                    )
+                    if (options.isNotEmpty()) {
+                        val bestOption = options.first()
+                        return@withContext StreamData(
+                            videoId = requestedId,
+                            videoUrl = bestOption.videoUrl ?: "",
+                            hlsUrl = masterM3u8Url,
+                            title = title,
+                            channelName = channelName,
+                            channelAvatarUrl = channelAvatar,
+                            subscriberCountText = "Verified Channel",
+                            description = "Watch $title on Dailymotion.",
+                            thumbnailUrl = thumb,
+                            captionOptions = captions,
+                            availableStreamOptions = options,
+                            selectedStreamOption = bestOption,
+                            relatedVideos = relatedVideos,
+                            tags = tagsList,
+                            providerId = PROVIDER_ID,
+                            providerType = ProviderType.DIRECT,
+                            headers = streamHeaders
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Dailymotion player metadata direct extraction failed: ${e.message}")
         }
 
-        // 2. Secondary fallback: Embed page scraper
-        try {
-            val embedUrl = "https://www.dailymotion.com/embed/video/$videoId"
-            val embedReq = Request.Builder()
-                .url(embedUrl)
-                .headers(okhttp3.Headers.Builder().apply { dmHeaders.forEach { (k, v) -> add(k, v) } }.build())
-                .build()
-
-            val embedHtml = httpClient.newCall(embedReq).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            }
-
-            if (!embedHtml.isNullOrBlank()) {
-                val m3u8Match = Regex("https://[^\"'\\s]+\\.m3u8[^\"'\\s]*").find(embedHtml)
-                if (m3u8Match != null) {
-                    val extractedM3u8 = m3u8Match.value.replace("\\/", "/")
-                    val option = PlayableStreamOption(
-                        qualityLabel = "Adaptive HLS (Auto)",
-                        format = "m3u8",
-                        isMuxed = true,
-                        videoUrl = extractedM3u8,
-                        providerType = ProviderType.DIRECT,
-                        headers = dmHeaders
-                    )
-                    return@withContext StreamData(
-                        videoId = videoId,
-                        videoUrl = extractedM3u8,
-                        hlsUrl = extractedM3u8,
-                        title = "Dailymotion Video",
-                        channelName = "Dailymotion Creator",
-                        channelAvatarUrl = null,
-                        thumbnailUrl = "https://www.dailymotion.com/thumbnail/video/$videoId",
-                        availableStreamOptions = listOf(option),
-                        selectedStreamOption = option,
-                        providerId = PROVIDER_ID,
-                        providerType = ProviderType.DIRECT,
-                        headers = dmHeaders
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Dailymotion embed page fallback failed: ${e.message}")
+        // 3. Secondary fallback: Inline HLS m3u8 captured from player HTML
+        if (!embedFallbackM3u8.isNullOrBlank()) {
+            val streamHeaders = if (lastDmCookies.isNotBlank()) dmHeaders + ("Cookie" to lastDmCookies) else dmHeaders
+            val option = PlayableStreamOption(
+                qualityLabel = "Adaptive HLS (Auto)",
+                format = "m3u8",
+                isMuxed = true,
+                videoUrl = embedFallbackM3u8,
+                providerType = ProviderType.DIRECT,
+                headers = streamHeaders
+            )
+            return@withContext StreamData(
+                videoId = requestedId,
+                videoUrl = embedFallbackM3u8,
+                hlsUrl = embedFallbackM3u8,
+                title = "Dailymotion Video",
+                channelName = "Dailymotion Creator",
+                channelAvatarUrl = null,
+                thumbnailUrl = "https://www.dailymotion.com/thumbnail/video/$videoId",
+                availableStreamOptions = listOf(option),
+                selectedStreamOption = option,
+                providerId = PROVIDER_ID,
+                providerType = ProviderType.DIRECT,
+                headers = streamHeaders
+            )
         }
 
-        // 3. Fall back to YtDlpResolver
-        if (context != null && !isUnavailableOrOffline) {
+        // 4. Reliable YtDlpResolver fallback (handles geo/token/embed changes)
+        if (context != null) {
             try {
                 Log.i(TAG, "Falling back to YtDlpResolver for Dailymotion video ID: $videoId")
-                val targetUrl = if (cleanInput.startsWith("http")) cleanInput else "https://www.dailymotion.com/video/$videoId"
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
-                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    return@withContext ytDlpRes.streamData.copy(
+                val targetUrl = "https://www.dailymotion.com/video/$videoId"
+                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
+                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
+                    ytDlpRes.streamData.availableStreamOptions.isNotEmpty()
+                ) {
+                    val data = ytDlpRes.streamData
+                    val primary = data.selectedStreamOption ?: data.availableStreamOptions.first()
+                    return@withContext data.copy(
+                        videoId = requestedId,
+                        videoUrl = primary.videoUrl ?: data.videoUrl,
                         providerId = PROVIDER_ID,
-                        headers = dmHeaders
+                        headers = if (primary.headers.isNotEmpty()) primary.headers else dmHeaders
                     )
                 }
             } catch (e: Exception) {

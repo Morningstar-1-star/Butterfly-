@@ -336,8 +336,7 @@ object TencentProvider {
 
                 if (vId.isBlank()) continue
 
-                val rawThumb = item.thumbnails?.firstOrNull()?.url
-                val thumb = if (!rawThumb.isNullOrBlank()) rawThumb else "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
+                val thumb = "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
 
                 val rawUploader = item.uploaderName ?: "Tencent Video"
                 val channelName = sanitizeTencentChannelName(rawUploader)
@@ -503,12 +502,19 @@ object TencentProvider {
                             val title = item.optString("title", "Tencent Series")
                             val secondTitle = item.optString("secondTitle", "")
                             val desc = item.optString("description", "")
-                            val posterVt = item.optString("posterVt")
-                            val posterHz = item.optString("posterHz")
-                            val cover = when {
-                                posterVt.isNotBlank() -> posterVt
+                            val posterVt = item.optString("posterVt").trim()
+                            val posterHz = item.optString("posterHz").trim()
+                            val rawCover = when {
                                 posterHz.isNotBlank() -> posterHz
+                                posterVt.isNotBlank() -> posterVt
                                 else -> null
+                            }
+                            val cover = rawCover?.let {
+                                when {
+                                    it.startsWith("//") -> "https:$it"
+                                    it.startsWith("http://", ignoreCase = true) -> "https://" + it.substring(7)
+                                    else -> it
+                                }
                             }
                             val score = item.optString("score")
                             val year = item.optString("year")

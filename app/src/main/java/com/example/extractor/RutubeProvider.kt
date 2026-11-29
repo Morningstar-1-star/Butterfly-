@@ -51,7 +51,14 @@ object RutubeProvider {
         if (vid.isBlank()) return null
 
         val title = obj.optString("title", "RuTube Video").trim().ifBlank { "RuTube Video" }
-        val thumb = obj.optString("thumbnail_url", "").trim().takeIf { it.isNotBlank() }
+        val rawThumb = obj.optString("thumbnail_url", "").trim().takeIf { it.isNotBlank() }
+        val thumb = rawThumb?.let {
+            when {
+                it.startsWith("//") -> "https:$it"
+                it.startsWith("http://", ignoreCase = true) -> "https://" + it.substring(7)
+                else -> it
+            }
+        }
         val duration = obj.optLong("duration", -1L)
         val views = obj.optLong("hits", -1L)
         val uploadDate = obj.optString("created_ts", "").takeIf { it.isNotBlank() }
@@ -285,7 +292,7 @@ object RutubeProvider {
                 val avatar = authorObj?.optString("avatar_url", "")?.trim()?.ifBlank { null }
 
                 val hlsOption = PlayableStreamOption(
-                    qualityLabel = "Auto Adaptive HLS (m3u8)",
+                    qualityLabel = "Auto Adaptive HLS",
                     format = "hls",
                     isMuxed = true,
                     videoUrl = m3u8Url,
@@ -293,6 +300,49 @@ object RutubeProvider {
                     headers = headers,
                     sourceName = "RuTube"
                 )
+
+                val allOptions = mutableListOf(hlsOption)
+                try {
+                    val m3u8Req = Request.Builder()
+                        .url(m3u8Url)
+                        .header("User-Agent", DEFAULT_USER_AGENT)
+                        .header("Referer", "https://rutube.ru/")
+                        .build()
+                    val playlistBody = NetworkManager.scraperClient.newCall(m3u8Req).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string() else null
+                    }
+                    if (!playlistBody.isNullOrBlank() && playlistBody.contains("#EXTM3U")) {
+                        val hasSeparateAudio = playlistBody.contains("EXT-X-MEDIA:TYPE=AUDIO")
+                        val lines = playlistBody.lines()
+                        val seenHeights = HashSet<Int>()
+                        val parsedVariants = mutableListOf<Pair<Int, PlayableStreamOption>>()
+                        for (i in lines.indices) {
+                            val line = lines[i].trim()
+                            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                                val height = Regex("""RESOLUTION=\d+x(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                                val nextLine = lines.getOrNull(i + 1)?.trim() ?: continue
+                                if (nextLine.isBlank() || nextLine.startsWith("#")) continue
+                                val variantUrl = if (nextLine.startsWith("http")) nextLine else try {
+                                    java.net.URI(m3u8Url).resolve(nextLine).toString()
+                                } catch (_: Exception) { nextLine }
+                                if (seenHeights.add(height)) {
+                                    parsedVariants.add(
+                                        height to PlayableStreamOption(
+                                            qualityLabel = "${height}p",
+                                            format = "hls",
+                                            isMuxed = true,
+                                            videoUrl = if (hasSeparateAudio) m3u8Url else variantUrl,
+                                            providerType = ProviderType.DIRECT,
+                                            headers = headers,
+                                            sourceName = "RuTube"
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        parsedVariants.sortedByDescending { it.first }.forEach { allOptions.add(it.second) }
+                    }
+                } catch (_: Exception) {}
 
                 val captions = mutableListOf<CaptionOption>()
                 val capArr = json.optJSONArray("captions")
@@ -318,7 +368,7 @@ object RutubeProvider {
                     channelName = channel,
                     channelAvatarUrl = avatar,
                     description = desc,
-                    availableStreamOptions = listOf(hlsOption),
+                    availableStreamOptions = allOptions,
                     selectedStreamOption = hlsOption,
                     captionOptions = captions,
                     hlsUrl = m3u8Url,

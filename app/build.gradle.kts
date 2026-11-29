@@ -2,6 +2,7 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.google.services)
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
 }
@@ -130,6 +131,14 @@ secrets {
   defaultPropertiesFileName = ".env.example"
 }
 
+configurations.configureEach {
+  resolutionStrategy {
+    // Align protobuf-javalite with firebase-firestore / protolite-well-known-types:18.0.1
+    // (NewPipeExtractor only uses standard protobuf-javalite 3.x lite runtime classes)
+    force("com.google.protobuf:protobuf-javalite:3.25.5")
+  }
+}
+
 dependencies {
   coreLibraryDesugaring(libs.desugar.jdk.libs)
 
@@ -167,6 +176,12 @@ dependencies {
 
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
+  implementation(libs.firebase.ai)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)

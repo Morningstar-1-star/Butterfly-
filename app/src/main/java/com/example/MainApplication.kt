@@ -38,16 +38,6 @@ class MainApplication : Application() {
                 Log.w("MainApplication", "SecureDnsManager init note: ${e.message}")
             }
             try {
-                com.example.supabase.SupabaseAuthManager.init(this@MainApplication)
-            } catch (e: Exception) {
-                Log.w("MainApplication", "SupabaseAuthManager init note: ${e.message}")
-            }
-            try {
-                com.example.supabase.SupabaseSyncManager.init(this@MainApplication)
-            } catch (e: Exception) {
-                Log.w("MainApplication", "SupabaseSyncManager init note: ${e.message}")
-            }
-            try {
                 com.example.util.GoogleDriveSyncManager.init(this@MainApplication)
             } catch (e: Exception) {
                 Log.w("MainApplication", "GoogleDriveSyncManager init note: ${e.message}")
@@ -133,8 +123,11 @@ class MainApplication : Application() {
                     maxRequestsPerHost = 16
                 })
                 .connectionPool(okhttp3.ConnectionPool(24, 3, java.util.concurrent.TimeUnit.MINUTES))
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
                 .applySelectiveEpornerBypass()
         }
             .addInterceptor { chain ->
@@ -177,8 +170,21 @@ class MainApplication : Application() {
                     urlStr.contains("eporner.com") || urlStr.contains("static-cluster") || urlStr.contains("static-sg-cdn") || urlStr.contains("static-ca-cdn") -> {
                         requestBuilder.header("Referer", "https://www.eporner.com/")
                     }
-                    urlStr.contains("rutube.ru") || urlStr.contains("rtbcdn.ru") -> {
+                    urlStr.contains("rutube.ru") || urlStr.contains("rtbcdn.ru") || urlStr.contains("rutubelist.ru") -> {
                         requestBuilder.header("Referer", "https://rutube.ru/")
+                        requestBuilder.removeHeader("Origin")
+                    }
+                    urlStr.contains("qpic.cn") || urlStr.contains("gtimg.cn") || urlStr.contains("gtimg.com") || urlStr.contains("v.qq.com") || urlStr.contains("wetv.vip") || urlStr.contains("myqcloud.com") -> {
+                        requestBuilder.header("Referer", "https://v.qq.com/")
+                        requestBuilder.removeHeader("Origin")
+                    }
+                    urlStr.contains("archive.org") || urlStr.contains("us.archive.org") -> {
+                        requestBuilder.header("Referer", "https://archive.org/")
+                        requestBuilder.removeHeader("Origin")
+                    }
+                    urlStr.contains("vimeocdn.com") || urlStr.contains("vumbnail.com") || urlStr.contains("vimeo.com") -> {
+                        requestBuilder.header("Referer", "https://vimeo.com/")
+                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("txxx") || urlStr.contains("ahcdn") || urlStr.contains("tubecdn") -> {
                         requestBuilder.header("Referer", "https://txxx.com/")
@@ -200,12 +206,14 @@ class MainApplication : Application() {
                     }
                     urlStr.contains("bilibili") || urlStr.contains("bilivideo") || urlStr.contains("biliapi") || urlStr.contains("hdslb") || urlStr.contains("szbdyd") || urlStr.contains("mcdn") || urlStr.contains("acgvideo") || urlStr.contains("upgcxcode") || urlStr.contains("upos") || urlStr.contains("akamaized") || urlStr.contains("bcache") || urlStr.contains("mirrorali") || urlStr.contains("mirrorcos") || urlStr.contains("mirrorhw") || urlStr.contains("mirrorbos") || urlStr.contains("mirror08c") || urlStr.contains("bstar") -> {
                         requestBuilder.header("Referer", "https://www.bilibili.com/")
+                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("hotstar.com") || urlStr.contains("hotstar-cdn") || urlStr.contains("starott.com") -> {
                         requestBuilder.header("Referer", "https://www.hotstar.com/")
                     }
                     urlStr.contains("dailymotion") || urlStr.contains("dmcdn") || urlStr.contains("dai.ly") -> {
                         requestBuilder.header("Referer", "https://www.dailymotion.com/")
+                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("spankbang") || urlStr.contains("sb-cd") || urlStr.contains("spankcdn") -> {
                         requestBuilder.header("Referer", "https://spankbang.com/")

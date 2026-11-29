@@ -98,7 +98,7 @@ object GoogleDriveSyncManager {
 
     suspend fun signInWithCredentialManager(
         context: Context,
-        serverClientId: String = "929962473464-aistudio.apps.googleusercontent.com"
+        serverClientId: String = context.getString(com.example.R.string.default_web_client_id)
     ): Boolean = withContext(Dispatchers.IO) {
         _isSyncing.value = true
         _syncStatus.value = "Initiating Google Sign-In..."

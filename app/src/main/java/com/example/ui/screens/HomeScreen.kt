@@ -98,12 +98,21 @@ fun HomeScreen(
 
     val userProfile by viewModel.userProfile.collectAsState()
     val isSearchExpandedState by viewModel.isSearchExpanded.collectAsState()
+    val firebaseUser by viewModel.firebaseUser.collectAsState()
+    val tasteProfile by viewModel.tasteProfile.collectAsState()
+    val userVideoStates by viewModel.userVideoStates.collectAsState()
+    val forYouFeedState by viewModel.forYouFeedState.collectAsState()
+    val watchLaterList by viewModel.watchLaterList.collectAsState()
+    val likedVideoIds by viewModel.likedVideoIds.collectAsState()
+    val dislikedVideoIds by viewModel.dislikedVideoIds.collectAsState()
+    val watchLaterIds = remember(watchLaterList) { watchLaterList.map { it.id }.toSet() }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     var showPoTokenDialog by remember { mutableStateOf(false) }
     var showSourceSelectorSheet by remember { mutableStateOf(false) }
+    var showFirebaseAccountSheet by remember { mutableStateOf(false) }
     var isSearchExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(isSearchExpandedState) {
@@ -158,7 +167,7 @@ fun HomeScreen(
             val layoutInfo = feedListState.layoutInfo
             val total = layoutInfo.totalItemsCount
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)
+            total >= 6 && lastVisible >= (total - 3).coerceAtLeast(0)
         }
         .distinctUntilChanged()
         .collect { isNearBottom ->
@@ -320,6 +329,19 @@ fun HomeScreen(
         )
     }
 
+    if (showFirebaseAccountSheet) {
+        FirebaseAccountSheet(
+            currentUser = firebaseUser,
+            tasteProfile = tasteProfile,
+            syncedVideosCount = userVideoStates.size,
+            onDismiss = { showFirebaseAccountSheet = false },
+            onSignedIn = { user -> viewModel.onFirebaseSignedIn(user) },
+            onSignOutRequested = { onComplete ->
+                viewModel.signOutFirebase(context, onComplete)
+            }
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -329,43 +351,43 @@ fun HomeScreen(
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
-            if (isSearchExpanded) {
-                SearchScreen(
-                    viewModel = viewModel,
-                    onSelectVideo = { video ->
-                        viewModel.playVideo(video)
-                    },
-                    onCloseSearch = {
-                        viewModel.clearSearch()
-                        isSearchExpanded = false
+            AnimatedContent(
+                targetState = currentTabScreen,
+                transitionSpec = {
+                    fun tabIndex(s: AppScreen): Int = when (s) {
+                        AppScreen.HOME -> 0
+                        AppScreen.EXPLORE -> 1
+                        AppScreen.SUBSCRIPTIONS -> 2
+                        AppScreen.LIBRARY -> 3
+                        AppScreen.ACCOUNT -> 4
+                        AppScreen.CHANNEL -> 5
+                        AppScreen.SETTINGS -> 6
+                        else -> 0
                     }
-                )
-            } else {
-                AnimatedContent(
-                    targetState = currentTabScreen,
-                    transitionSpec = {
-                        (fadeIn(
-                            animationSpec = tween(
-                                durationMillis = 180,
-                                easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1.0f)
-                            )
-                        ) + slideInVertically(
-                            animationSpec = tween(
-                                durationMillis = 180,
-                                easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1.0f)
-                            ),
-                            initialOffsetY = { (it * 0.025f).roundToInt() }
-                        )).togetherWith(
-                            fadeOut(
-                                animationSpec = tween(
-                                    durationMillis = 120,
-                                    easing = FastOutSlowInEasing
-                                )
-                            )
+                    val forward = tabIndex(targetState) >= tabIndex(initialState)
+                    val enterEasing = CubicBezierEasing(0.16f, 0.88f, 0.24f, 1.0f)
+                    (fadeIn(
+                        animationSpec = tween(durationMillis = 210, easing = enterEasing)
+                    ) + slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = enterEasing),
+                        initialOffsetX = { fullWidth ->
+                            val offset = (fullWidth * 0.045f).roundToInt()
+                            if (forward) offset else -offset
+                        }
+                    )).togetherWith(
+                        fadeOut(
+                            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)
+                        ) + slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                            targetOffsetX = { fullWidth ->
+                                val offset = (fullWidth * 0.03f).roundToInt()
+                                if (forward) -offset else offset
+                            }
                         )
-                    },
-                    label = "screen_transition"
-                ) { screen ->
+                    )
+                },
+                label = "screen_transition"
+            ) { screen ->
                     when (screen) {
                         AppScreen.EXPLORE -> {
                             ExploreScreen(
@@ -444,9 +466,6 @@ fun HomeScreen(
                             val feedList = remember(rawFeed, enabledProviderIds) {
                                 rawFeed.filter { viewModel.isItemProviderEnabled(it.providerId, enabledProviderIds) }
                             }
-                            val shortsFeedList = remember(rawFeed, enabledProviderIds) {
-                                rawFeed.filter { viewModel.isItemProviderEnabled(it.providerId, enabledProviderIds) }
-                            }
 
                             LaunchedEffect(feedList) {
                                 if (feedList.isNotEmpty()) {
@@ -456,9 +475,20 @@ fun HomeScreen(
 
                             val onPlayNextInQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.playNextInQueue(v) } }
                             val onAddToQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToQueue(v) } }
-                            val onSaveToWatchLaterAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToWatchLater(v) } }
+                            val onSaveToWatchLaterAction: (VideoItem) -> Unit = remember(viewModel, watchLaterIds) {
+                                { v ->
+                                    if (watchLaterIds.contains(v.id)) {
+                                        viewModel.removeFromWatchLater(v)
+                                    } else {
+                                        viewModel.addToWatchLater(v)
+                                    }
+                                }
+                            }
+                            val onToggleLikeAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.toggleLikeVideo(v.id) } }
+                            val onToggleDislikeAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.toggleDislikeVideo(v.id) } }
                             val onDownloadAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.showDownloadSheet(v) } }
                             val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
+                            val onDontRecommendChannelAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.dontRecommendChannel(v) } }
                             val onChannelClickAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
                             val onSaveToPlaylistAction: (VideoItem) -> Unit = remember(viewModel) {
                                 { v ->
@@ -472,6 +502,13 @@ fun HomeScreen(
                                             viewModel.addToPlaylist(updated.first().id, v)
                                         }
                                     }
+                                }
+                            }
+
+                            val isForYouMode = activeCategory == "For You"
+                            LaunchedEffect(isForYouMode) {
+                                if (isForYouMode) {
+                                    viewModel.refreshForYouRecommendations(forceRefresh = false)
                                 }
                             }
 
@@ -490,7 +527,11 @@ fun HomeScreen(
                                     coroutineScope.launch {
                                         feedListState.scrollToItem(0, 0)
                                     }
-                                    viewModel.refreshFeed()
+                                    if (isForYouMode) {
+                                        viewModel.refreshForYouRecommendations(forceRefresh = true)
+                                    } else {
+                                        viewModel.refreshFeed()
+                                    }
                                 },
                                 state = pullRefreshState,
                                 indicator = {
@@ -513,8 +554,170 @@ fun HomeScreen(
                                         bottom = bottomBarPaddingDp + (if (currentStreamData != null) 72.dp else 16.dp)
                                     )
                                 ) {
-                                    // FEED ERROR / SKELETON / CARDS
-                                    if (feedError != null) {
+                                    if (isForYouMode) {
+                                        // 2-Stage Gemini AI "For You" Header Banner
+                                        item(key = "for_you_header") {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.AutoAwesome,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "For You",
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = "${tasteProfile.tagWeights.size} taste signals • ${tasteProfile.pendingInteractionsCount}/3 updates queued",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    FilledTonalButton(
+                                                        onClick = { viewModel.refreshForYouRecommendations(forceRefresh = true) },
+                                                        enabled = forYouFeedState !is com.example.firebase.AiUiState.Loading,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .height(34.dp)
+                                                            .testTag("refresh_for_you_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Refresh,
+                                                            contentDescription = "Refresh For You",
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Refresh", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        when (val fyState = forYouFeedState) {
+                                            is com.example.firebase.AiUiState.Loading -> {
+                                                item(key = "for_you_loading") {
+                                                    FeedSkeletonLoading(
+                                                        itemCount = 4,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                            is com.example.firebase.AiUiState.Error -> {
+                                                item(key = "for_you_error") {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.errorContainer,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(16.dp)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(16.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = fyState.message,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                                            )
+                                                            Button(
+                                                                onClick = { viewModel.refreshForYouRecommendations(forceRefresh = true) }
+                                                            ) {
+                                                                Text("Try Again")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            is com.example.firebase.AiUiState.Success -> {
+                                                if (fyState.data.isEmpty()) {
+                                                    item(key = "for_you_empty") {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(32.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "Like or save a few videos, then tap Refresh to personalize your For You feed.",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    items(
+                                                        items = fyState.data,
+                                                        key = { "fy_${it.providerId}_${it.id}" },
+                                                        contentType = { "video_card" }
+                                                    ) { video ->
+                                                        val watchProgress by remember(video.id) {
+                                                            viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                                                        }.collectAsState(initial = 0f)
+                                                        val effectiveProgress = maxOf(
+                                                            watchProgress,
+                                                            (userVideoStates[video.id]?.watchProgress ?: 0) / 100f
+                                                        )
+                                                        val reaction = when {
+                                                            likedVideoIds.contains(video.id) || userVideoStates[video.id]?.reaction == "like" -> "like"
+                                                            dislikedVideoIds.contains(video.id) || userVideoStates[video.id]?.reaction == "dislike" -> "dislike"
+                                                            else -> null
+                                                        }
+                                                        VideoCard(
+                                                            video = video,
+                                                            watchProgressFraction = effectiveProgress,
+                                                            showProviderBadge = showThumbnailTags,
+                                                            onClick = { viewModel.playVideo(video) },
+                                                            onClickWithOrigin = { originY -> viewModel.playVideo(video, originY = originY) },
+                                                            onPlayNextInQueue = onPlayNextInQueueAction,
+                                                            onAddToQueue = onAddToQueueAction,
+                                                            onSaveToWatchLater = onSaveToWatchLaterAction,
+                                                            onSaveToPlaylist = onSaveToPlaylistAction,
+                                                            onDownload = onDownloadAction,
+                                                            onNotInterested = onNotInterestedAction,
+                                                            onDontRecommendChannel = onDontRecommendChannelAction,
+                                                            onChannelClick = onChannelClickAction,
+                                                            isWatchLater = watchLaterIds.contains(video.id),
+                                                            reaction = reaction,
+                                                            whyRecommended = video.recommendationReason,
+                                                            onToggleLike = onToggleLikeAction,
+                                                            onToggleDislike = onToggleDislikeAction,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            com.example.firebase.AiUiState.Idle -> {
+                                                item(key = "for_you_idle") {
+                                                    FeedSkeletonLoading(
+                                                        itemCount = 3,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (feedError != null) {
                                         item {
                                             FeedErrorDiagnosticCard(
                                                 errorDetails = feedError!!,
@@ -551,6 +754,15 @@ fun HomeScreen(
                                              val watchProgress by remember(video.id) {
                                                  viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
                                              }.collectAsState(initial = 0f)
+                                             val effectiveProgress = maxOf(
+                                                 watchProgress,
+                                                 (userVideoStates[video.id]?.watchProgress ?: 0) / 100f
+                                             )
+                                             val reaction = when {
+                                                 likedVideoIds.contains(video.id) || userVideoStates[video.id]?.reaction == "like" -> "like"
+                                                 dislikedVideoIds.contains(video.id) || userVideoStates[video.id]?.reaction == "dislike" -> "dislike"
+                                                 else -> null
+                                             }
                                              val cardClick = remember(video.id, video.providerId) {
                                                  { viewModel.playVideo(video) }
                                              }
@@ -559,7 +771,7 @@ fun HomeScreen(
                                              }
                                              VideoCard(
                                                  video = video,
-                                                 watchProgressFraction = watchProgress,
+                                                 watchProgressFraction = effectiveProgress,
                                                  showProviderBadge = showThumbnailTags,
                                                  onClick = cardClick,
                                                  onClickWithOrigin = cardOriginClick,
@@ -569,7 +781,12 @@ fun HomeScreen(
                                                  onSaveToPlaylist = onSaveToPlaylistAction,
                                                  onDownload = onDownloadAction,
                                                  onNotInterested = onNotInterestedAction,
+                                                 onDontRecommendChannel = onDontRecommendChannelAction,
                                                  onChannelClick = onChannelClickAction,
+                                                 isWatchLater = watchLaterIds.contains(video.id),
+                                                 reaction = reaction,
+                                                 onToggleLike = onToggleLikeAction,
+                                                 onToggleDislike = onToggleDislikeAction,
                                                  modifier = Modifier.fillMaxWidth()
                                              )
                                          }
@@ -586,52 +803,40 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-
-                                val showScrollToTop by remember {
-                                    derivedStateOf { feedListState.firstVisibleItemIndex >= 6 }
-                                }
-                                AnimatedVisibility(
-                                    visible = showScrollToTop,
-                                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
-                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140)),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = bottomBarPaddingDp + (if (currentStreamData != null) 78.dp else 18.dp))
-                                        .zIndex(8f)
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            coroutineScope.launch { feedListState.animateScrollToItem(0) }
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
-                                        shadowElevation = 6.dp,
-                                        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.KeyboardArrowUp,
-                                                contentDescription = "Back to Top",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "Top",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
                 }
+
+            // Smooth Search Overlay (keeps underlying Home feed scroll state intact)
+            AnimatedVisibility(
+                visible = isSearchExpanded,
+                enter = fadeIn(
+                    animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing)
+                ) + slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.12f, 0.85f, 0.22f, 1.0f)),
+                    initialOffsetY = { -it / 14 }
+                ),
+                exit = fadeOut(
+                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+                ) + slideOutVertically(
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    targetOffsetY = { -it / 18 }
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(20f)
+            ) {
+                SearchScreen(
+                    viewModel = viewModel,
+                    onSelectVideo = { video ->
+                        viewModel.playVideo(video)
+                    },
+                    onCloseSearch = {
+                        viewModel.clearSearch()
+                        isSearchExpanded = false
+                    }
+                )
             }
         }
 
@@ -752,6 +957,40 @@ fun HomeScreen(
                                     contentDescription = if (isSearchExpanded) "Close Search" else "Search",
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                            IconButton(
+                                onClick = { showFirebaseAccountSheet = true },
+                                modifier = Modifier.testTag("top_bar_account_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    val photoUrl = firebaseUser?.photoUrl?.toString()
+                                    if (!photoUrl.isNullOrBlank()) {
+                                        coil.compose.AsyncImage(
+                                            model = photoUrl,
+                                            contentDescription = "Google Account",
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (firebaseUser != null) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
+                                            contentDescription = if (firebaseUser != null) "Google Account" else "Sign in with Google",
+                                            tint = if (firebaseUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    if (firebaseUser != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF4CAF50))
+                                        )
+                                    }
+                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -979,6 +1218,40 @@ fun HomeScreen(
                             }
                         }
 
+                        // AI "FOR YOU" PERSONALIZED FEED CHIP
+                        item(key = "for_you_chip") {
+                            val isSelected = activeCategory == "For You"
+                            Surface(
+                                onClick = {
+                                    activeCategory = "For You"
+                                    viewModel.refreshForYouRecommendations(forceRefresh = false)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("for_you_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "For You",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
                         // CATEGORY TAG CHIPS (Cleanly filters Home feed without opening Search)
                         items(smartTagsList) { tag ->
                             val isSelected = activeCategory.equals(tag, ignoreCase = true)
@@ -1147,22 +1420,22 @@ fun HomeScreen(
                     if (origin != null && origin > 0f) {
                         origin.roundToInt().coerceIn(0, (fullHeight * 0.85f).roundToInt())
                     } else {
-                        (fullHeight * 0.28f).roundToInt()
+                        (fullHeight * 0.24f).roundToInt()
                     }
                 },
                 animationSpec = tween(
-                    durationMillis = 230,
+                    durationMillis = 250,
                     easing = CubicBezierEasing(0.05f, 0.72f, 0.12f, 1.0f)
                 )
             ) + scaleIn(
-                initialScale = 0.965f,
+                initialScale = 0.95f,
                 transformOrigin = TransformOrigin(0.5f, 0.0f),
                 animationSpec = tween(
-                    durationMillis = 230,
+                    durationMillis = 250,
                     easing = CubicBezierEasing(0.05f, 0.72f, 0.12f, 1.0f)
                 )
             ) + fadeIn(
-                animationSpec = tween(durationMillis = 135, easing = LinearOutSlowInEasing)
+                animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing)
             ),
             exit = fadeOut(
                 animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)

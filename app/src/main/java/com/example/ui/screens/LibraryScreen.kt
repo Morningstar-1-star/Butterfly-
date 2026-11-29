@@ -47,6 +47,11 @@ fun LibraryScreen(
     bottomPadding: androidx.compose.ui.unit.Dp = 80.dp
 ) {
     val savedList by viewModel.watchLaterList.collectAsState()
+    val userVideoStates by viewModel.userVideoStates.collectAsState()
+    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
+    val smartSearchState by viewModel.smartSearchState.collectAsState()
+    val isAiTaggingInProgress by viewModel.isAiTaggingInProgress.collectAsState()
+    val firebaseUser by viewModel.firebaseUser.collectAsState()
     val batchProgress by com.example.util.SavedVideoTagEnricher.batchProgress.collectAsState()
     
     // Resolve real TMDB posters for saved items that have fallback images (Movie/Series only)
@@ -72,31 +77,105 @@ fun LibraryScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var isAiSearchMode by remember { mutableStateOf(false) }
     var selectedTagKey by remember { mutableStateOf("all") }
     var sortOrder by remember { mutableStateOf("Date added (newest)") }
     var showSortMenu by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showBottomSheet by remember { mutableStateOf(false) }
 
-    // Smart Tag Chips calculated from stored classification
-    val tagChips = remember(savedList) {
+    // Feature B: Dynamic Watch-Later Smart Filter Chips computed purely from local cache (0 extra Firestore reads)
+    val dynamicFilterChips = remember(savedList, userVideoStates) {
+        val result = mutableListOf<Triple<String, String, Int>>() // (key, label, count)
+        result.add(Triple("all", "All", savedList.size))
+
+        val quickCount = savedList.count { v ->
+            val mins = if (v.durationSeconds > 0) (v.durationSeconds / 60).toInt()
+            else userVideoStates[v.id]?.tags?.estimatedMinutes ?: 0
+            mins in 1..9
+        }
+        result.add(Triple("duration:quick", "⚡ Quick (<10m)", quickCount))
+
+        val deepDiveCount = savedList.count { v ->
+            val mins = if (v.durationSeconds > 0) (v.durationSeconds / 60).toInt()
+            else userVideoStates[v.id]?.tags?.estimatedMinutes ?: 0
+            mins >= 20
+        }
+        result.add(Triple("duration:deep", "🎯 Deep Dives (>20m)", deepDiveCount))
+
+        // Auto-generated Gemini AI category chips
+        val categoryCounts = mutableMapOf<String, Int>()
+        val subtopicCounts = mutableMapOf<String, Int>()
+        savedList.forEach { v ->
+            val aiTags = userVideoStates[v.id]?.tags
+            if (aiTags != null) {
+                if (aiTags.category.isNotBlank()) {
+                    categoryCounts[aiTags.category.trim()] = (categoryCounts[aiTags.category.trim()] ?: 0) + 1
+                }
+                aiTags.subtopics.forEach { sub ->
+                    val clean = sub.trim()
+                    if (clean.isNotBlank()) {
+                        subtopicCounts[clean] = (subtopicCounts[clean] ?: 0) + 1
+                    }
+                }
+            }
+        }
+        categoryCounts.entries.sortedByDescending { it.value }.take(6).forEach { (cat, count) ->
+            result.add(Triple("ai_cat:${cat.lowercase()}", "✨ $cat", count))
+        }
+        subtopicCounts.entries.sortedByDescending { it.value }.take(5).forEach { (sub, count) ->
+            if (categoryCounts.keys.none { it.equals(sub, ignoreCase = true) }) {
+                result.add(Triple("ai_sub:${sub.lowercase()}", "#$sub", count))
+            }
+        }
+
+        // Merge fallback rule-based chips for videos not yet AI-tagged
         SmartTagExtractor.buildSmartTagChips(savedList)
+            .filter { it.key != "all" }
+            .forEach { chip ->
+                if (result.none { it.second.contains(chip.label, ignoreCase = true) }) {
+                    result.add(Triple(chip.key, "${chip.emoji} ${chip.label}", chip.count))
+                }
+            }
+        result
     }
 
-    // Filtered & Sorted Video List
-    val filteredList = remember(savedList, searchQuery, selectedTagKey, sortOrder) {
+    // Filtered & Sorted Video List (Local-first, or Gemini AI Smart Search results when active)
+    val filteredList = remember(savedList, userVideoStates, searchQuery, selectedTagKey, sortOrder, isAiSearchMode, smartSearchState) {
+        if (isAiSearchMode && searchQuery.isNotBlank() && smartSearchState is com.example.firebase.AiUiState.Success) {
+            return@remember (smartSearchState as com.example.firebase.AiUiState.Success<List<VideoItem>>).data
+        }
+
         val list = savedList.filter { video ->
-            val matchesQuery = searchQuery.isBlank() || 
+            val aiTags = userVideoStates[video.id]?.tags
+            val mins = if (video.durationSeconds > 0) (video.durationSeconds / 60).toInt()
+            else aiTags?.estimatedMinutes ?: 0
+
+            val matchesQuery = searchQuery.isBlank() ||
                 video.title.contains(searchQuery, ignoreCase = true) ||
                 video.uploaderName.contains(searchQuery, ignoreCase = true) ||
                 video.tags.any { it.contains(searchQuery, ignoreCase = true) } ||
+                (aiTags != null && aiTags.allTagKeys().any { it.contains(searchQuery, ignoreCase = true) }) ||
                 SmartTagExtractor.extractTags(video).any {
                     it.displayName.contains(searchQuery, ignoreCase = true) ||
                     it.category.contains(searchQuery, ignoreCase = true)
                 }
-            
-            val matchesTag = SmartTagExtractor.matchesTag(video, selectedTagKey)
-            
+
+            val matchesTag = when {
+                selectedTagKey == "all" -> true
+                selectedTagKey == "duration:quick" -> mins in 1..9
+                selectedTagKey == "duration:deep" -> mins >= 20
+                selectedTagKey.startsWith("ai_cat:") -> {
+                    val target = selectedTagKey.removePrefix("ai_cat:")
+                    aiTags?.category?.equals(target, ignoreCase = true) == true
+                }
+                selectedTagKey.startsWith("ai_sub:") -> {
+                    val target = selectedTagKey.removePrefix("ai_sub:")
+                    aiTags?.subtopics?.any { it.equals(target, ignoreCase = true) } == true
+                }
+                else -> SmartTagExtractor.matchesTag(video, selectedTagKey)
+            }
+
             matchesQuery && matchesTag
         }
 
@@ -408,69 +487,239 @@ fun LibraryScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // YouTube style search bar: [ 🔍 Search Watch later...   x ]
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp),
-                        shape = RoundedCornerShape(21.dp),
-                        color = Color(0xFF222222),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                    // Hybrid Local + Gemini AI Smart Search bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
+                        Surface(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Search",
-                                tint = Color.White.copy(alpha = 0.65f),
-                                modifier = Modifier.size(18.dp)
+                                .weight(1f)
+                                .height(42.dp),
+                            shape = RoundedCornerShape(21.dp),
+                            color = Color(0xFF222222),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isAiSearchMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search in Watch later...",
-                                        fontSize = 13.sp,
-                                        color = Color.White.copy(alpha = 0.45f)
+                                Icon(
+                                    imageVector = if (isAiSearchMode) Icons.Default.AutoAwesome else Icons.Default.Search,
+                                    contentDescription = "Search",
+                                    tint = if (isAiSearchMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = if (isAiSearchMode) "Ask AI (e.g. short Android tutorial)..." else "Search Watch later...",
+                                            fontSize = 13.sp,
+                                            color = Color.White.copy(alpha = 0.45f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = {
+                                            searchQuery = it
+                                            if (it.isBlank()) viewModel.clearSmartLibrarySearch()
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                                        ),
+                                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                            onSearch = {
+                                                if (isAiSearchMode && searchQuery.isNotBlank()) {
+                                                    viewModel.runSmartLibrarySearch(searchQuery)
+                                                }
+                                            }
+                                        ),
+                                        textStyle = androidx.compose.ui.text.TextStyle(
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Normal
+                                        ),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                androidx.compose.foundation.text.BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = androidx.compose.ui.text.TextStyle(
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Normal
-                                    ),
-                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
-                                    modifier = Modifier.fillMaxWidth()
+                                if (searchQuery.isNotBlank()) {
+                                    if (isAiSearchMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .clickable { viewModel.runSmartLibrarySearch(searchQuery) }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Ask",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                            .clickable {
+                                                searchQuery = ""
+                                                viewModel.clearSmartLibrarySearch()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Clear",
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Toggle AI Smart Search across Watch Later + Likes + History
+                        Surface(
+                            onClick = {
+                                isAiSearchMode = !isAiSearchMode
+                                if (isAiSearchMode && searchQuery.isNotBlank()) {
+                                    viewModel.runSmartLibrarySearch(searchQuery)
+                                } else if (!isAiSearchMode) {
+                                    viewModel.clearSmartLibrarySearch()
+                                }
+                            },
+                            shape = RoundedCornerShape(21.dp),
+                            color = if (isAiSearchMode) MaterialTheme.colorScheme.primary else Color(0xFF242424),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isAiSearchMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier.height(42.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Toggle AI Smart Search",
+                                    tint = if (isAiSearchMode) MaterialTheme.colorScheme.onPrimary else Color(0xFFFFD600),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "AI",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAiSearchMode) MaterialTheme.colorScheme.onPrimary else Color.White
                                 )
                             }
-                            if (searchQuery.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { searchQuery = "" },
-                                    contentAlignment = Alignment.Center
+                        }
+                    }
+
+                    // AI Smart Search Loading / Error / Status Banner
+                    if (isAiSearchMode) {
+                        when (val sState = smartSearchState) {
+                            is com.example.firebase.AiUiState.Loading -> {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Clear",
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(14.dp)
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Searching Watch Later, Likes & History with Gemini AI...",
+                                        fontSize = 11.sp,
+                                        color = Color.White.copy(alpha = 0.78f)
                                     )
                                 }
                             }
+                            is com.example.firebase.AiUiState.Error -> {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = sState.message,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { viewModel.runSmartLibrarySearch(searchQuery) }) {
+                                            Text("Retry", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            is com.example.firebase.AiUiState.Success -> {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "✨ AI Smart Search • ${sState.data.size} matches across Watch Later, Likes & History",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                            com.example.firebase.AiUiState.Idle -> {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "✨ AI mode searches Watch Later, Liked videos & History in natural language",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (isAiTaggingInProgress) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Color(0xFFFFD600)
+                            )
+                            Text(
+                                text = "Gemini AI is auto-tagging your saved videos...",
+                                fontSize = 11.sp,
+                                color = Color(0xFFFFD600)
+                            )
                         }
                     }
 
@@ -522,16 +771,16 @@ fun LibraryScreen(
                 }
             }
 
-            // 3. SMART TAG FILTER CHIPS BAR (e.g. [• All] [📺 Series 3] [🎌 Anime 1] [💻 Tech & AI 1])
+            // 3. DYNAMIC WATCH-LATER SMART FILTER CHIPS BAR (All, Quick <10m, Deep Dives >20m, AI Categories & Subtopics)
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(tagChips, key = { it.key }) { chip ->
-                        val isSelected = selectedTagKey.equals(chip.key, ignoreCase = true)
-                        
+                    items(dynamicFilterChips, key = { it.first }) { (chipKey, chipLabel, chipCount) ->
+                        val isSelected = selectedTagKey.equals(chipKey, ignoreCase = true)
+
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (isSelected) Color.White else Color(0xFF242424),
@@ -539,7 +788,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .height(32.dp)
                                 .clickable {
-                                    selectedTagKey = if (isSelected && chip.key != "all") "all" else chip.key
+                                    selectedTagKey = if (isSelected && chipKey != "all") "all" else chipKey
                                 }
                         ) {
                             Row(
@@ -547,12 +796,12 @@ fun LibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (chip.key == "all") "All" else "${chip.emoji} ${chip.label}",
+                                    text = chipLabel,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) Color.Black else Color.White
                                 )
-                                if (chip.key != "all" && chip.count > 0) {
+                                if (chipKey != "all" && chipCount > 0) {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Box(
                                         modifier = Modifier
@@ -564,7 +813,7 @@ fun LibraryScreen(
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text(
-                                            text = "${chip.count}",
+                                            text = "$chipCount",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isSelected) Color.Black else Color.White.copy(alpha = 0.9f)
@@ -626,8 +875,15 @@ fun LibraryScreen(
                     filteredList.distinctBy { "${it.providerId}_${it.id}" },
                     key = { "${it.providerId}_${it.id}" }
                 ) { video ->
+                    val videoState = userVideoStates[video.id]
+                    val progressFrac = maxOf(
+                        (videoState?.watchProgress ?: 0) / 100f,
+                        watchProgressMap[video.id] ?: 0f
+                    )
                     YouTubePlaylistListItem(
                         video = video,
+                        watchProgressFraction = progressFrac,
+                        aiTags = videoState?.tags,
                         onClick = { onSelectVideo(video) },
                         onDelete = { viewModel.removeFromWatchLater(video) },
                         onTagClick = { tagKey ->
@@ -777,6 +1033,8 @@ fun LibraryScreen(
 @Composable
 private fun YouTubePlaylistListItem(
     video: VideoItem,
+    watchProgressFraction: Float = 0f,
+    aiTags: com.example.firebase.AiVideoTags? = null,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onTagClick: ((String) -> Unit)? = null
@@ -860,6 +1118,24 @@ private fun YouTubePlaylistListItem(
                     )
                 }
             }
+
+            // Subtle resume progress bar on thumbnail
+            if (watchProgressFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(watchProgressFraction.coerceIn(0.02f, 1f))
+                            .background(Color(0xFFFF1744))
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -892,8 +1168,61 @@ private fun YouTubePlaylistListItem(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Smart Tag Pills attached to video item (Clean YouTube-style tag pills)
-            if (tags.isNotEmpty()) {
+            // Gemini AI Auto-Tags (category + subtopics + vibe)
+            if (aiTags != null && (aiTags.category.isNotBlank() || aiTags.subtopics.isNotEmpty())) {
+                Spacer(modifier = Modifier.height(5.dp))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (aiTags.category.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            modifier = Modifier.clickable {
+                                onTagClick?.invoke("ai_cat:${aiTags.category.lowercase()}")
+                            }
+                        ) {
+                            Text(
+                                text = "✨ ${aiTags.category}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    aiTags.subtopics.take(2).forEach { sub ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.clickable {
+                                onTagClick?.invoke("ai_sub:${sub.lowercase()}")
+                            }
+                        ) {
+                            Text(
+                                text = sub,
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (aiTags.vibe.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.White.copy(alpha = 0.08f)
+                        ) {
+                            Text(
+                                text = aiTags.vibe,
+                                fontSize = 10.sp,
+                                color = Color(0xFFFFD600),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (tags.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),

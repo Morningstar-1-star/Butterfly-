@@ -189,8 +189,7 @@ object YouTubeExtractorHelper {
                         else -> item.url.substringAfterLast("/").takeIf { it.length == 11 }
                     }
                     if (vId.isNullOrBlank()) return@mapNotNull null
-                    val rawThumb = item.thumbnails?.firstOrNull()?.url
-                    val thumb = if (!rawThumb.isNullOrBlank()) rawThumb else "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
+                    val thumb = "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
                     val uploaderAvatar = try {
                         item.uploaderAvatars?.firstOrNull()?.url
                     } catch (e: Exception) {

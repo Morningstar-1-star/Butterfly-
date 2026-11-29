@@ -111,6 +111,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("app_user_prefs", android.content.Context.MODE_PRIVATE)
     private val settingsPrefs = application.getSharedPreferences("app_settings_prefs", android.content.Context.MODE_PRIVATE)
 
+    // --- Firebase Auth, Cloud Firestore (Offline Cache) & Gemini AI Coordinator ---
+    private val firebaseCoordinator = com.example.firebase.FirebaseAiCoordinator(
+        appContext = application.applicationContext,
+        scope = viewModelScope
+    )
+    val firebaseUser: StateFlow<com.google.firebase.auth.FirebaseUser?> = firebaseCoordinator.firebaseUser
+    val tasteProfile: StateFlow<com.example.firebase.TasteProfile> = firebaseCoordinator.tasteProfile
+    val userVideoStates: StateFlow<Map<String, com.example.firebase.UserVideoState>> = firebaseCoordinator.userVideoStates
+    val forYouFeedState: StateFlow<com.example.firebase.AiUiState<List<VideoItem>>> = firebaseCoordinator.forYouFeedState
+    val smartSearchState: StateFlow<com.example.firebase.AiUiState<List<VideoItem>>> = firebaseCoordinator.smartSearchState
+    val firebaseSyncError: StateFlow<String?> = firebaseCoordinator.firebaseSyncError
+    val isAiTaggingInProgress: StateFlow<Boolean> = firebaseCoordinator.isTaggingInProgress
+
+    fun onFirebaseSignedIn(user: com.google.firebase.auth.FirebaseUser) {
+        firebaseCoordinator.onSignedIn(user)
+    }
+
+    fun signOutFirebase(context: android.content.Context, onComplete: () -> Unit = {}) {
+        firebaseCoordinator.signOut(context, onComplete)
+    }
+
+    fun clearFirebaseSyncError() {
+        firebaseCoordinator.clearSyncError()
+    }
+
+    fun refreshForYouRecommendations(forceRefresh: Boolean = true) {
+        firebaseCoordinator.refreshForYouRecommendations(
+            forceRefresh = forceRefresh,
+            allowInitialGeneration = true
+        )
+    }
+
+    fun runSmartLibrarySearch(query: String) {
+        val combinedSaved = buildList {
+            addAll(_watchLaterList.value)
+            addAll(_likedVideos.value)
+            addAll(_watchHistory.value)
+        }.distinctBy { it.id }
+        firebaseCoordinator.runSmartLibrarySearch(query, combinedSaved)
+    }
+
+    fun clearSmartLibrarySearch() {
+        firebaseCoordinator.clearSmartLibrarySearch()
+    }
+
+    fun syncAppPreferencesToFirebase() {
+        val playbackPrefs = com.example.util.PlaybackPreferences.getInstance(getApplication())
+        firebaseCoordinator.onAppPreferencesChanged(
+            theme = _themeMode.value.name,
+            autoplay = playbackPrefs.autoplayNextVideo.value,
+            playbackSpeed = playbackPrefs.defaultSpeed.value.toDouble(),
+            defaultQuality = playbackPrefs.defaultResolution.value
+        )
+    }
+
     private val _failedSourceLogs = MutableStateFlow<List<com.example.model.FailedSourceLog>>(emptyList())
     val failedSourceLogs: StateFlow<List<com.example.model.FailedSourceLog>> = _failedSourceLogs.asStateFlow()
 
@@ -321,6 +376,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         settingsPrefs.edit().putString("theme_mode", mode.name).apply()
+        syncAppPreferencesToFirebase()
     }
 
     fun setAccentColor(accent: AppAccentColor) {
@@ -1290,7 +1346,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val likedVideos: StateFlow<List<VideoItem>> = _likedVideos.asStateFlow()
 
     fun markNotInterested(video: VideoItem) {
-        markNotInterested(video.id, video.uploaderName)
+        val cleanVid = video.id.trim()
+        if (cleanVid.isEmpty()) return
+
+        val updatedIds = _hiddenVideoIds.value + cleanVid
+        _hiddenVideoIds.value = updatedIds
+        _notInterestedVideoIds.value = _notInterestedVideoIds.value + cleanVid
+        prefs.edit().putStringSet("hidden_video_ids", updatedIds).apply()
+
+        _trendingVideos.value = _trendingVideos.value.filterNot { it.id == cleanVid }
+        _searchResults.value = _searchResults.value.filterNot { it.id == cleanVid }
+        _recommendedVideos.value = _recommendedVideos.value.filterNot { it.id == cleanVid }
+        _playbackQueue.value = _playbackQueue.value.filterNot { it.id == cleanVid }
+        _watchLaterList.value = _watchLaterList.value.filterNot { it.id == cleanVid }
+        _watchHistory.value = _watchHistory.value.filterNot { it.id == cleanVid }
+
+        firebaseCoordinator.onNotInterested(video)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                userDataDao.deleteBookmark(cleanVid)
+                userDataDao.deleteWatchHistory(cleanVid)
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Error deleting bookmark/history for not-interested item", e)
+            }
+        }
+        if (_activeVideoId.value == cleanVid) {
+            playNextInQueue()
+        }
+        updateRecommendedVideosAsync()
+    }
+
+    fun dontRecommendChannel(video: VideoItem) {
+        val cleanChannel = video.uploaderName.trim()
+        if (cleanChannel.isBlank()) {
+            markNotInterested(video)
+            return
+        }
+        val updatedChans = _notInterestedChannels.value + cleanChannel.lowercase()
+        _notInterestedChannels.value = updatedChans
+        prefs.edit().putStringSet("blocked_channels", updatedChans).apply()
+
+        _trendingVideos.value = _trendingVideos.value.filterNot { isBlockedVideo(it) }
+        _searchResults.value = _searchResults.value.filterNot { isBlockedVideo(it) }
+        _recommendedVideos.value = _recommendedVideos.value.filterNot { isBlockedVideo(it) }
+        _playbackQueue.value = _playbackQueue.value.filterNot { isBlockedVideo(it) }
+        _watchLaterList.value = _watchLaterList.value.filterNot { isBlockedVideo(it) }
+        _watchHistory.value = _watchHistory.value.filterNot { isBlockedVideo(it) }
+
+        firebaseCoordinator.onBlockChannel(video)
+
+        if (_activeVideoItem.value?.uploaderName.equals(cleanChannel, ignoreCase = true)) {
+            playNextInQueue()
+        }
+        updateRecommendedVideosAsync()
     }
 
     fun markNotInterested(videoId: String, channelName: String? = null) {
@@ -1320,6 +1429,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _playbackQueue.value = _playbackQueue.value.filterNot { isBlockedVideo(it) }
         _watchLaterList.value = _watchLaterList.value.filterNot { isBlockedVideo(it) }
         _watchHistory.value = _watchHistory.value.filterNot { isBlockedVideo(it) }
+
+        val match = (_trendingVideos.value + _searchResults.value + _recommendedVideos.value + _watchHistory.value + listOfNotNull(_activeVideoItem.value))
+            .firstOrNull { it.id == cleanVid }
+            ?: VideoItem(id = cleanVid, title = cleanVid, uploaderName = cleanChannel)
+        firebaseCoordinator.onNotInterested(match)
 
         // 4. Remove from Room DB bookmarks & history asynchronously
         viewModelScope.launch(Dispatchers.IO) {
@@ -1633,20 +1747,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingProgressUpdates.clear()
         for ((vid, pair) in updates) {
             val frac = pair.first
-            val item = pair.second
-            try {
-                val payload = org.json.JSONObject().apply {
-                    put("video_id", vid)
-                    put("title", item?.title ?: vid)
-                    put("channel_name", item?.uploaderName ?: "")
-                    put("thumbnail_url", item?.thumbnailUrl ?: "")
-                    put("duration", item?.formattedDuration ?: "")
-                    put("progress_fraction", frac)
-                    put("provider_id", item?.providerId ?: "youtube")
-                    put("timestamp", System.currentTimeMillis())
-                }.toString()
-                com.example.supabase.SupabaseSyncManager.enqueueSync("WATCH_HISTORY", vid, "UPSERT", payload)
-            } catch (_: Exception) {}
+            val item = pair.second ?: VideoItem(id = vid, title = vid, uploaderName = "")
+            val percent = (frac * 100f).toInt().coerceIn(0, 100)
+            firebaseCoordinator.onWatchProgressUpdated(item, percent, updateLastWatched = true)
         }
     }
 
@@ -1674,37 +1777,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Defer heavy disk DB writes, remote sync and recommendation recalculations
             // by 400ms so they do not compete with the video player enter transition and first frame decoding
             delay(400L)
+            val effectiveFraction = _watchProgressMap.value[video.id] ?: savedFraction
             val historyEntity = WatchHistoryEntity(
                 videoId = video.id,
                 title = video.title ?: video.id,
                 channelName = video.uploaderName ?: "",
                 thumbnailUrl = video.thumbnailUrl,
                 providerId = video.providerId,
-                progressFraction = _watchProgressMap.value[video.id] ?: savedFraction
+                progressFraction = effectiveFraction
             )
             try {
                 userDataDao.insertWatchHistory(historyEntity)
-                val syncPayload = org.json.JSONObject().apply {
-                    put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
-                    put("video_id", enriched.id)
-                    put("title", enriched.title ?: enriched.id)
-                    put("channel_name", enriched.uploaderName ?: "")
-                    put("thumbnail_url", enriched.thumbnailUrl ?: "")
-                    put("duration", enriched.formattedDuration)
-                    put("progress_fraction", _watchProgressMap.value[video.id] ?: savedFraction)
-                    put("provider_id", enriched.providerId ?: "youtube")
-                    put("timestamp", System.currentTimeMillis())
-                }.toString()
-                com.example.supabase.SupabaseSyncManager.enqueueSync("WATCH_HISTORY", enriched.id, "UPSERT", syncPayload)
-                com.example.supabase.SupabaseSyncManager.recordBehaviorSignal(
-                    videoId = enriched.id,
-                    eventType = if (savedFraction >= 0.9f) "completed" else "watched",
-                    watchTimeMs = savedPos,
-                    progressFraction = _watchProgressMap.value[video.id] ?: savedFraction,
-                    category = enriched.providerId ?: "general",
-                    channelName = enriched.uploaderName ?: "",
-                    providerId = enriched.providerId ?: "youtube"
-                )
+                val pct = (effectiveFraction * 100f).toInt().coerceIn(0, 100)
+                firebaseCoordinator.onWatchProgressUpdated(enriched, pct, updateLastWatched = true)
             } catch (t: Throwable) {
                 Log.e("MainViewModel", "Error saving watch history", t)
             }
@@ -1717,7 +1802,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _watchHistory.value = _watchHistory.value.filterNot { it.id == video.id }
         viewModelScope.launch(Dispatchers.IO) {
             userDataDao.deleteWatchHistory(video.id)
-            com.example.supabase.SupabaseSyncManager.enqueueSync("WATCH_HISTORY", video.id, "DELETE", "{}")
         }
     }
 
@@ -1730,14 +1814,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleLikeVideo(videoId: String) {
         val current = _likedVideoIds.value
-        val matchingItem = (_searchResults.value + _trendingVideos.value + _watchHistory.value + _playerRecommendations.value + listOfNotNull(_activeVideoItem.value)).firstOrNull { it.id == videoId }
+        val matchingItem = (_searchResults.value + _trendingVideos.value + _watchHistory.value + _watchLaterList.value + _playerRecommendations.value + listOfNotNull(_activeVideoItem.value)).firstOrNull { it.id == videoId }
+        val itemToSave = matchingItem ?: VideoItem(id = videoId, title = videoId, uploaderName = "")
         if (current.contains(videoId)) {
             _likedVideoIds.value = current - videoId
+            _likedVideos.value = _likedVideos.value.filterNot { it.id == videoId }
             com.example.recommendation.UserActivityMemory.removeLike(videoId, getApplication())
+            firebaseCoordinator.onReactionChanged(itemToSave, null)
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     userDataDao.deleteLikedVideo(videoId)
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("LIKED_VIDEO", videoId, "DELETE", "{}")
                 } catch (t: Throwable) {
                     Log.e("MainViewModel", "Error deleting liked video", t)
                 }
@@ -1745,9 +1831,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _likedVideoIds.value = current + videoId
             _dislikedVideoIds.value = _dislikedVideoIds.value - videoId
+            _likedVideos.value = listOf(itemToSave) + _likedVideos.value.filterNot { it.id == videoId }
             com.example.recommendation.UserActivityMemory.removeDislike(videoId, getApplication())
-            val itemToSave = matchingItem ?: VideoItem(id = videoId, title = videoId, uploaderName = "")
             com.example.recommendation.UserActivityMemory.recordLike(itemToSave, getApplication())
+            firebaseCoordinator.onReactionChanged(itemToSave, "like")
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     userDataDao.insertLikedVideo(
@@ -1758,22 +1845,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             thumbnailUrl = itemToSave.thumbnailUrl,
                             providerId = itemToSave.providerId
                         )
-                    )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
-                        put("video_id", videoId)
-                        put("title", itemToSave.title ?: videoId)
-                        put("channel_name", itemToSave.uploaderName ?: "")
-                        put("thumbnail_url", itemToSave.thumbnailUrl ?: "")
-                        put("provider_id", itemToSave.providerId ?: "youtube")
-                        put("timestamp", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("LIKED_VIDEO", videoId, "UPSERT", syncPayload)
-                    com.example.supabase.SupabaseSyncManager.recordBehaviorSignal(
-                        videoId = videoId,
-                        eventType = "liked",
-                        channelName = itemToSave.uploaderName ?: "",
-                        providerId = itemToSave.providerId ?: "youtube"
                     )
                 } catch (t: Throwable) {
                     Log.e("MainViewModel", "Error inserting liked video", t)
@@ -1786,26 +1857,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleDislikeVideo(videoId: String) {
         val current = _dislikedVideoIds.value
-        val matchingItem = (_searchResults.value + _trendingVideos.value + _watchHistory.value + _playerRecommendations.value + listOfNotNull(_activeVideoItem.value)).firstOrNull { it.id == videoId }
+        val matchingItem = (_searchResults.value + _trendingVideos.value + _watchHistory.value + _watchLaterList.value + _playerRecommendations.value + listOfNotNull(_activeVideoItem.value)).firstOrNull { it.id == videoId }
+        val itemToDislike = matchingItem ?: VideoItem(id = videoId, title = videoId, uploaderName = "")
         if (current.contains(videoId)) {
             _dislikedVideoIds.value = current - videoId
             com.example.recommendation.UserActivityMemory.removeDislike(videoId, getApplication())
+            firebaseCoordinator.onReactionChanged(itemToDislike, null)
         } else {
             _dislikedVideoIds.value = current + videoId
             _likedVideoIds.value = _likedVideoIds.value - videoId
+            _likedVideos.value = _likedVideos.value.filterNot { it.id == videoId }
             com.example.recommendation.UserActivityMemory.removeLike(videoId, getApplication())
-            val itemToDislike = matchingItem ?: VideoItem(id = videoId, title = videoId, uploaderName = "")
             com.example.recommendation.UserActivityMemory.recordDislike(itemToDislike, getApplication())
+            firebaseCoordinator.onReactionChanged(itemToDislike, "dislike")
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     userDataDao.deleteLikedVideo(videoId)
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("LIKED_VIDEO", videoId, "DELETE", "{}")
-                    com.example.supabase.SupabaseSyncManager.recordBehaviorSignal(
-                        videoId = videoId,
-                        eventType = "disliked",
-                        channelName = itemToDislike.uploaderName ?: "",
-                        providerId = itemToDislike.providerId ?: "youtube"
-                    )
                 } catch (t: Throwable) {
                     Log.e("MainViewModel", "Error deleting liked video", t)
                 }
@@ -2226,22 +2293,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         context = getApplication(),
                         video = enriched
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
-                        put("video_id", enriched.id)
-                        put("title", enriched.title ?: enriched.id)
-                        put("channel_name", enriched.uploaderName ?: "")
-                        put("thumbnail_url", enriched.thumbnailUrl ?: "")
-                        put("provider_id", enriched.providerId ?: "youtube")
-                        put("timestamp", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("BOOKMARK", enriched.id, "UPSERT", syncPayload)
-                    com.example.supabase.SupabaseSyncManager.recordBehaviorSignal(
-                        videoId = enriched.id,
-                        eventType = "bookmark",
-                        channelName = enriched.uploaderName ?: "",
-                        providerId = enriched.providerId ?: "youtube"
-                    )
+                    firebaseCoordinator.onWatchLaterChanged(enriched, isAdded = true)
                 } catch (t: Throwable) {
                     Log.e("MainViewModel", "Error adding to Watch Later", t)
                 }
@@ -2261,6 +2313,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             existingTimestamp = existing?.timestamp
                         )
                     )
+                    firebaseCoordinator.onWatchLaterChanged(enriched, isAdded = true)
                 } catch (_: Throwable) {}
             }
         }
@@ -2273,10 +2326,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSaveExploreMedia(item: com.example.model.ExploreMediaItem) {
         val isAlreadySaved = isExploreMediaSaved(item.id)
         if (isAlreadySaved) {
+            val existingItem = _watchLaterList.value.firstOrNull { it.id == item.id }
+                ?: VideoItem(id = item.id, title = item.title, uploaderName = item.mediaType.label)
             _watchLaterList.value = _watchLaterList.value.filterNot { it.id == item.id }
             viewModelScope.launch(Dispatchers.IO) {
                 userDataDao.deleteBookmark(item.id)
-                com.example.supabase.SupabaseSyncManager.enqueueSync("BOOKMARK", item.id, "DELETE", "{}")
+                firebaseCoordinator.onWatchLaterChanged(existingItem, isAdded = false)
             }
         } else {
             val baseItem = VideoItem(
@@ -2294,16 +2349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 userDataDao.insertBookmark(
                     com.example.util.SavedVideoTagEnricher.videoItemToBookmarkEntity(videoItem)
                 )
-                val syncPayload = org.json.JSONObject().apply {
-                    put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
-                    put("video_id", videoItem.id)
-                    put("title", videoItem.title)
-                    put("channel_name", videoItem.uploaderName)
-                    put("thumbnail_url", videoItem.thumbnailUrl ?: "")
-                    put("provider_id", videoItem.providerId ?: "explore")
-                    put("timestamp", System.currentTimeMillis())
-                }.toString()
-                com.example.supabase.SupabaseSyncManager.enqueueSync("BOOKMARK", videoItem.id, "UPSERT", syncPayload)
+                firebaseCoordinator.onWatchLaterChanged(videoItem, isAdded = true)
             }
         }
     }
@@ -2312,7 +2358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _watchLaterList.value = _watchLaterList.value.filter { it.id != video.id }
         viewModelScope.launch(Dispatchers.IO) {
             userDataDao.deleteBookmark(video.id)
-            com.example.supabase.SupabaseSyncManager.enqueueSync("BOOKMARK", video.id, "DELETE", "{}")
+            firebaseCoordinator.onWatchLaterChanged(video, isAdded = false)
         }
     }
 
@@ -2327,7 +2373,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val toRemoveIds = toRemove.map { it.id }.toSet()
             _watchLaterList.value = _watchLaterList.value.filterNot { toRemoveIds.contains(it.id) }
             viewModelScope.launch(Dispatchers.IO) {
-                toRemove.forEach { userDataDao.deleteBookmark(it.id) }
+                toRemove.forEach {
+                    userDataDao.deleteBookmark(it.id)
+                    firebaseCoordinator.onWatchLaterChanged(it, isAdded = false)
+                }
             }
         }
     }
@@ -2340,15 +2389,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val toRemoveIds = toRemove.map { it.id }.toSet()
             _watchLaterList.value = _watchLaterList.value.filterNot { toRemoveIds.contains(it.id) }
             viewModelScope.launch(Dispatchers.IO) {
-                toRemove.forEach { userDataDao.deleteBookmark(it.id) }
+                toRemove.forEach {
+                    userDataDao.deleteBookmark(it.id)
+                    firebaseCoordinator.onWatchLaterChanged(it, isAdded = false)
+                }
             }
         }
     }
 
     fun clearWatchLater() {
+        val prev = _watchLaterList.value
         _watchLaterList.value = emptyList()
         viewModelScope.launch(Dispatchers.IO) {
             userDataDao.clearBookmarks()
+            prev.forEach { firebaseCoordinator.onWatchLaterChanged(it, isAdded = false) }
         }
     }
 
@@ -2371,13 +2425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = vJson)
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", pl.title)
-                        put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", updated.videos.map { it.id })
                 }
                 updated
             } else pl
@@ -2396,13 +2444,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = vJson)
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", pl.title)
-                        put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", updated.videos.map { it.id })
                 }
                 updated
             } else pl
@@ -2417,13 +2459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = "[]")
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", pl.title)
-                        put("videos_json", org.json.JSONArray())
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", emptyList())
                 }
                 updated
             } else pl
@@ -2439,13 +2475,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = vJson)
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", pl.title)
-                        put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", updated.videos.map { it.id })
                 }
                 updated
             } else pl
@@ -2460,13 +2490,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userDataDao.insertOrUpdatePlaylist(
                 UserPlaylistEntity(id = newId, title = title, videosJson = "[]")
             )
-            val syncPayload = org.json.JSONObject().apply {
-                put("playlist_id", newId)
-                put("title", title)
-                put("videos_json", org.json.JSONArray())
-                put("created_at", System.currentTimeMillis())
-            }.toString()
-            com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", newId, "UPSERT", syncPayload)
+            firebaseCoordinator.onPlaylistUpserted(newId, title, "", emptyList())
         }
     }
 
@@ -2490,13 +2514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             playlistId = playlistId,
                             video = enriched
                         )
-                        val syncPayload = org.json.JSONObject().apply {
-                            put("playlist_id", playlistId)
-                            put("title", pl.title)
-                            put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                            put("created_at", System.currentTimeMillis())
-                        }.toString()
-                        com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                        firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", updated.videos.map { it.id })
                     }
                     updated
                 } else pl
@@ -2515,13 +2533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = pl.title, videosJson = vJson)
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", pl.title)
-                        put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, pl.title, "", updated.videos.map { it.id })
                 }
                 updated
             } else pl
@@ -2532,7 +2544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _userPlaylists.value = _userPlaylists.value.filter { it.id != playlistId }
         viewModelScope.launch(Dispatchers.IO) {
             userDataDao.deletePlaylist(playlistId)
-            com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "DELETE", "{}")
+            firebaseCoordinator.onPlaylistDeleted(playlistId)
         }
     }
 
@@ -2545,13 +2557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userDataDao.insertOrUpdatePlaylist(
                         UserPlaylistEntity(id = playlistId, title = newTitle, videosJson = vJson)
                     )
-                    val syncPayload = org.json.JSONObject().apply {
-                        put("playlist_id", playlistId)
-                        put("title", newTitle)
-                        put("videos_json", try { org.json.JSONArray(vJson) } catch (_: Exception) { org.json.JSONArray() })
-                        put("created_at", System.currentTimeMillis())
-                    }.toString()
-                    com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PLAYLIST", playlistId, "UPSERT", syncPayload)
+                    firebaseCoordinator.onPlaylistUpserted(playlistId, newTitle, "", updated.videos.map { it.id })
                 }
                 updated
             } else pl
@@ -2660,27 +2666,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (current.name.equals(clean, ignoreCase = true)) {
                 _channelDetails.value = current.copy(isSubscribed = isNowSub)
             }
-        }
-
-        // Supabase channel subscriptions sync
-        if (isNowSub) {
-            val subChan = updatedList.firstOrNull { it.name.equals(clean, ignoreCase = true) }
-            if (subChan != null) {
-                val payload = org.json.JSONObject().apply {
-                    put("channel_id", subChan.id)
-                    put("channel_name", subChan.name)
-                    put("handle", subChan.handle)
-                    put("avatar_url", subChan.avatarUrl ?: "")
-                    put("subscriber_count", subChan.subscriberCount)
-                    put("notification_enabled", subChan.notificationEnabled)
-                    put("description", subChan.description ?: "")
-                    put("created_at", System.currentTimeMillis())
-                    put("updated_at", System.currentTimeMillis())
-                }.toString()
-                com.example.supabase.SupabaseSyncManager.enqueueSync("USER_SUBSCRIPTION", subChan.id, "UPSERT", payload)
-            }
-        } else if (existing != null) {
-            com.example.supabase.SupabaseSyncManager.enqueueSync("USER_SUBSCRIPTION", existing.id, "DELETE", "{}")
         }
 
         loadSubscriptionFeed()
@@ -2805,15 +2790,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putString("user_avatar_url", updated.avatarUrl)
             .putString("user_avatar_preset", updated.avatarPreset)
             .apply()
-
-        val syncPayload = org.json.JSONObject().apply {
-            put("name", updated.name)
-            put("handle", updated.handle)
-            put("bio", updated.bio)
-            put("avatar_url", updated.avatarUrl ?: org.json.JSONObject.NULL)
-            put("avatar_preset", updated.avatarPreset)
-        }.toString()
-        com.example.supabase.SupabaseSyncManager.enqueueSync("USER_PROFILE", "profile", "UPSERT", syncPayload)
     }
 
     // Session Greeting state (plays only on app launch / restart)
@@ -3008,6 +2984,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var backgroundSourceDiscoveryJob: Job? = null
 
     fun closeVideo() {
+        val closingVideo = _activeVideoItem.value
+        val closingId = _activeVideoId.value
+        if (closingVideo != null && closingId != null) {
+            val frac = _watchProgressMap.value[closingId] ?: 0f
+            val pct = (frac * 100f).toInt().coerceIn(0, 100)
+            if (pct in 1..9) {
+                firebaseCoordinator.onQuickSkipDetected(closingVideo, pct)
+            }
+        }
         activePlaybackJob?.cancel()
         activePlaybackJob = null
         selectStreamJob?.cancel()
@@ -3030,32 +3015,116 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        com.example.supabase.SupabaseSyncManager.onSubscriptionsUpdated = {
-            reloadSubscriptions()
-        }
-        com.example.supabase.SupabaseSyncManager.onProfileUpdated = {
-            _userProfile.value = UserProfile(
-                name = profilePrefs.getString("user_name", "Lucifer") ?: "Lucifer",
-                handle = profilePrefs.getString("user_handle", "@lucifer") ?: "@lucifer",
-                bio = profilePrefs.getString("user_bio", "Passionate video lover & content curator.") ?: "Passionate video lover & content curator.",
-                avatarUrl = profilePrefs.getString("user_avatar_url", null),
-                avatarPreset = profilePrefs.getString("user_avatar_preset", "purple") ?: "purple"
-            )
-        }
-        com.example.supabase.SupabaseSyncManager.onPlaylistsUpdated = {
-            viewModelScope.launch(Dispatchers.IO) {
-                val lists = userDataDao.getAllPlaylistsList()
-                withContext(Dispatchers.Main) {
-                    _userPlaylists.value = lists.map { entity ->
-                        UserPlaylist(
-                            id = entity.id,
-                            title = entity.title,
-                            videos = deserializeVideos(entity.videosJson)
-                        )
+        firebaseCoordinator.start(
+            candidatesProvider = {
+                buildList {
+                    addAll(_trendingVideos.value)
+                    addAll(_recommendedVideos.value)
+                    addAll(_searchResults.value)
+                    addAll(_subscriptionVideos.value)
+                }.distinctBy { it.id }
+            },
+            onRemotePreferences = { remotePrefs ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    try {
+                        val parsedTheme = ThemeMode.valueOf(remotePrefs.theme)
+                        if (_themeMode.value != parsedTheme) {
+                            _themeMode.value = parsedTheme
+                            settingsPrefs.edit().putString("theme_mode", parsedTheme.name).apply()
+                        }
+                    } catch (_: Exception) {}
+                    try {
+                        val playbackPrefs = com.example.util.PlaybackPreferences.getInstance(getApplication())
+                        playbackPrefs.setAutoplayNextVideo(remotePrefs.autoplay)
+                        playbackPrefs.setDefaultSpeed(remotePrefs.defaultPlaybackSpeed.toFloat())
+                        if (remotePrefs.defaultQuality.isNotBlank()) {
+                            playbackPrefs.setDefaultResolution(remotePrefs.defaultQuality)
+                        }
+                    } catch (_: Exception) {}
+                }
+            },
+            onRemoteSearchHistory = { remoteQueries ->
+                if (remoteQueries.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.Main) {
+                        val merged = (remoteQueries + _recentSearches.value)
+                            .distinctBy { it.lowercase() }
+                            .take(30)
+                        _recentSearches.value = merged
+                        saveRecentSearches(merged)
+                    }
+                }
+            },
+            onRemoteUserVideos = { remoteStates ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    if (remoteStates.isEmpty()) return@launch
+                    val watchLaterFromCloud = remoteStates
+                        .filter { it.watchLater && !it.notInterested }
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                        .map { it.toVideoItem() }
+                    if (watchLaterFromCloud.isNotEmpty()) {
+                        val mergedWl = (watchLaterFromCloud + _watchLaterList.value).distinctBy { it.id }
+                        _watchLaterList.value = mergedWl
+                    }
+                    val likedFromCloud = remoteStates
+                        .filter { it.reaction == "like" }
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                    if (likedFromCloud.isNotEmpty()) {
+                        _likedVideoIds.value = _likedVideoIds.value + likedFromCloud.map { it.videoId }.toSet()
+                        _likedVideos.value = (likedFromCloud.map { it.toVideoItem() } + _likedVideos.value).distinctBy { it.id }
+                    }
+                    val dislikedIds = remoteStates.filter { it.reaction == "dislike" }.map { it.videoId }.toSet()
+                    if (dislikedIds.isNotEmpty()) {
+                        _dislikedVideoIds.value = _dislikedVideoIds.value + dislikedIds
+                    }
+                    val notIntIds = remoteStates.filter { it.notInterested }.map { it.videoId }.toSet()
+                    if (notIntIds.isNotEmpty()) {
+                        _notInterestedVideoIds.value = _notInterestedVideoIds.value + notIntIds
+                        _hiddenVideoIds.value = _hiddenVideoIds.value + notIntIds
+                    }
+                    val progressAdditions = remoteStates
+                        .filter { it.watchProgress > 0 }
+                        .associate { it.videoId to (it.watchProgress / 100f).coerceIn(0f, 1f) }
+                    if (progressAdditions.isNotEmpty()) {
+                        _watchProgressMap.value = _watchProgressMap.value + progressAdditions
+                    }
+                    val historyFromCloud = remoteStates
+                        .filter { it.lastWatchedAt != null }
+                        .sortedByDescending { it.lastWatchedAt?.seconds ?: 0L }
+                        .map { it.toVideoItem() }
+                    if (historyFromCloud.isNotEmpty()) {
+                        _watchHistory.value = (historyFromCloud + _watchHistory.value).distinctBy { it.id }
+                    }
+                }
+            },
+            onRemotePlaylists = { remotePlaylists ->
+                if (remotePlaylists.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.Main) {
+                        val videoLookup = (
+                            _watchLaterList.value +
+                            _likedVideos.value +
+                            _watchHistory.value +
+                            firebaseCoordinator.userVideoStates.value.values.map { it.toVideoItem() }
+                        ).associateBy { it.id }
+                        val existingById = _userPlaylists.value.associateBy { it.id }
+                        val mergedPlaylists = remotePlaylists.map { doc ->
+                            val localPl = existingById[doc.id]
+                            val localVideosById = localPl?.videos?.associateBy { it.id }.orEmpty()
+                            val videos = doc.videoIds.mapNotNull { vid ->
+                                localVideosById[vid] ?: videoLookup[vid]
+                            }
+                            UserPlaylist(
+                                id = doc.id,
+                                title = doc.title.ifBlank { localPl?.title ?: "Playlist" },
+                                videos = if (videos.isNotEmpty()) videos else (localPl?.videos ?: emptyList())
+                            )
+                        }
+                        val remoteIds = mergedPlaylists.map { it.id }.toSet()
+                        val localOnly = _userPlaylists.value.filterNot { it.id in remoteIds }
+                        _userPlaylists.value = mergedPlaylists + localOnly
                     }
                 }
             }
-        }
+        )
         refreshProvidersList()
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
         val lastDate = settingsPrefs.getString("last_app_open_date", null)
@@ -3924,18 +3993,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshSearchDrivenRecommendations()
         viewModelScope.launch {
             videoCacheRepo.addSearchQuery(q)
-            val syncPayload = org.json.JSONObject().apply {
-                put("user_id", com.example.supabase.SupabaseAuthManager.currentUser.value?.id ?: "")
-                put("query", q)
-                put("timestamp", System.currentTimeMillis())
-            }.toString()
-            com.example.supabase.SupabaseSyncManager.enqueueSync("SEARCH_HISTORY", q, "UPSERT", syncPayload)
-            com.example.supabase.SupabaseSyncManager.recordBehaviorSignal(
-                videoId = q,
-                eventType = "search",
-                channelName = q,
-                providerId = "search"
-            )
+            firebaseCoordinator.onSearchQueryRecorded(q)
         }
     }
 
@@ -3946,7 +4004,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshSearchDrivenRecommendations()
         viewModelScope.launch {
             videoCacheRepo.removeSearchQuery(query)
-            com.example.supabase.SupabaseSyncManager.enqueueSync("SEARCH_HISTORY", query, "DELETE", "{}")
+            firebaseCoordinator.onSearchQueryRemoved(query)
         }
     }
 
@@ -4443,8 +4501,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (e: Exception) {
                         Log.w("MainViewModel", "Direct URL match extraction note: ${e.message}")
                     }
-                } else if (correctedTarget == null && rawCleanQuery.length >= 3) {
-                    // Smart async typo correction (Google / DDG suggest)
+                } else if (rawCleanQuery.length >= 3 && com.example.util.SmartSearchSanitizer.findFuzzyMatch(rawCleanQuery) == null) {
+                    // Smart async typo correction (YouTube / Google / DDG suggest)
                     try {
                         val smart = com.example.util.SmartSearchSanitizer.resolveSmartQuery(rawCleanQuery)
                         if (smart.didYouMean != null && !smart.cleanQuery.equals(searchTarget, ignoreCase = true)) {
@@ -4969,11 +5027,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val adultEnabled = _adultContentEnabled.value || isProvAdult
                 val enabledSet = _enabledProviderIds.value
 
-                val collectedFeed = mutableListOf<VideoItem>()
+                val feedLock = Any()
+                val pendingItems = mutableListOf<VideoItem>()
+                val committedKeys = HashSet<String>()
+                val initialExistingFeed = if (!forceRefresh) _trendingVideos.value else emptyList()
+                var hasCommittedHead = initialExistingFeed.isNotEmpty()
+                if (hasCommittedHead) {
+                    initialExistingFeed.forEach { committedKeys.add((it.providerId ?: "") + "_" + it.id) }
+                }
                 val feedSeed = System.currentTimeMillis()
 
-                // Helper to produce a YouTube-prioritized, randomly interleaved feed without contiguous provider blocks
-                fun buildBalancedFeed(items: List<VideoItem>): List<VideoItem> {
+                // Helper to produce a clean, YouTube-prioritized balanced batch without contiguous provider blocks
+                fun buildBalancedFeed(items: List<VideoItem>, applyPersonalization: Boolean): List<VideoItem> {
                     val filtered = items
                         .distinctBy { (it.providerId ?: "") + "_" + it.id }
                         .filter {
@@ -5065,7 +5130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (balancedList.isNotEmpty()) balancedList else filtered
                     }
 
-                    if (activeProv == "all") {
+                    if (applyPersonalization && activeProv == "all") {
                         val taste = getLiveTasteVector(candidatePool = baseList)
                         if (taste.totalInteractions > 0 || taste.searchTokens.isNotEmpty() || _subscribedChannels.value.isNotEmpty() || _likedVideoIds.value.isNotEmpty()) {
                             val blendedCandidates = (baseList + _subscriptionVideos.value.take(12) + _searchDrivenRecommendations.value.take(8))
@@ -5093,36 +5158,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provLimit = if (activeProv == "all") 16 else 50
                 val globalLimiter = kotlinx.coroutines.sync.Semaphore(12)
 
-                var lastUiUpdateTime = 0L
                 var pendingBatchJob: kotlinx.coroutines.Job? = null
 
+                // STRICT APPEND-ONLY COMMIT:
+                // Once initial items are on screen, NEVER re-sort or insert above existing items.
+                // Any later provider arrivals are strictly appended to the tail so scrolling never jumps or swaps videos.
                 fun commitFeedUpdate() {
-                    val currentSnapshot = synchronized(collectedFeed) { ArrayList(collectedFeed) }
-                    val balanced = buildBalancedFeed(currentSnapshot)
-                    if (balanced.isNotEmpty()) {
-                        _trendingVideos.value = balanced
-                        _isLoadingTrending.value = false
-                        _isFeedRefreshing.value = false
-                        lastUiUpdateTime = System.currentTimeMillis()
+                    val batchToProcess: List<VideoItem>
+                    val isHeadCommit: Boolean
+                    synchronized(feedLock) {
+                        if (pendingItems.isEmpty()) return
+                        batchToProcess = ArrayList(pendingItems)
+                        pendingItems.clear()
+                        isHeadCommit = !hasCommittedHead
+                    }
+
+                    val balancedBatch = buildBalancedFeed(
+                        items = batchToProcess,
+                        applyPersonalization = isHeadCommit
+                    )
+                    if (balancedBatch.isEmpty()) return
+
+                    synchronized(feedLock) {
+                        if (!hasCommittedHead) {
+                            val freshHead = balancedBatch.filter { item ->
+                                committedKeys.add((item.providerId ?: "") + "_" + item.id)
+                            }
+                            if (freshHead.isNotEmpty()) {
+                                _trendingVideos.value = freshHead
+                                hasCommittedHead = true
+                                _isLoadingTrending.value = false
+                                _isFeedRefreshing.value = false
+                            }
+                        } else {
+                            val currentList = _trendingVideos.value
+                            val tailOnly = balancedBatch.filter { item ->
+                                committedKeys.add((item.providerId ?: "") + "_" + item.id)
+                            }
+                            if (tailOnly.isNotEmpty()) {
+                                _trendingVideos.value = currentList + tailOnly
+                                _isLoadingTrending.value = false
+                                _isFeedRefreshing.value = false
+                            }
+                        }
                     }
                 }
 
-                // Progressive updater that merges new batches smoothly and updates UI immediately
+                // Coalesces fast arrivals briefly (~220ms for initial batch, ~450ms for tail batches) to prevent UI churn
                 fun updateFeedProgressively(newItems: List<VideoItem>) {
                     if (newItems.isEmpty()) return
-                    synchronized(collectedFeed) {
-                        collectedFeed.addAll(newItems)
+                    val shouldCommitImmediately: Boolean
+                    synchronized(feedLock) {
+                        val unseen = newItems.filter { !committedKeys.contains((it.providerId ?: "") + "_" + it.id) }
+                        if (unseen.isEmpty()) return
+                        pendingItems.addAll(unseen)
+                        shouldCommitImmediately = !hasCommittedHead && pendingItems.size >= 10
                     }
-                    val now = System.currentTimeMillis()
-                    if (_trendingVideos.value.isEmpty() || now - lastUiUpdateTime > 120L) {
+                    if (shouldCommitImmediately) {
                         pendingBatchJob?.cancel()
                         commitFeedUpdate()
-                    } else {
-                        if (pendingBatchJob == null || pendingBatchJob?.isCompleted == true) {
-                            pendingBatchJob = launch(Dispatchers.IO) {
-                                kotlinx.coroutines.delay(80L)
-                                commitFeedUpdate()
-                            }
+                    } else if (pendingBatchJob == null || pendingBatchJob?.isCompleted == true) {
+                        val debounceMs = if (hasCommittedHead) 450L else 220L
+                        pendingBatchJob = launch(Dispatchers.IO) {
+                            kotlinx.coroutines.delay(debounceMs)
+                            commitFeedUpdate()
                         }
                     }
                 }
@@ -5398,59 +5497,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    // Vega Providers (for "all" aggregated feed; specific vega_ tabs are already dispatched in Priority 1)
-                    val installedVega = vegaRepository.getInstalledProviders().filter { it.isEnabled }
-                    val targetVega = when {
-                        activeProv == "all" -> installedVega.take(3)
-                        else -> emptyList()
-                    }
-                    val currentVegaServer = vegaRepository.getServerUrl()
-
-                    targetVega.forEach { vegaProv ->
+                    // Torrent Trending Feed (only when dedicated torrent tab is selected, keeping Home fast & minimal)
+                    if (activeProv == "torrent" && enabledSet.contains("torrent")) {
                         launch(Dispatchers.IO) {
-                            val vResults = fetchSafely("vega_${vegaProv.id}", 15000L) {
-                                val list = com.example.vega.VegaProviderClient.getHomeContent(vegaProv.id, currentVegaServer)
-                                list.map { vItem ->
-                                    val isTv = vItem.title.contains("season", ignoreCase = true) || vItem.title.contains("series", ignoreCase = true) || vItem.title.contains("s0", ignoreCase = true)
-                                    val studio = com.example.util.StudioDetector.detectStudio(vItem.title, isTv)
-                                    val studioLogo = com.example.util.ChannelLogoHelper.getBrandInfo(studio, null, vItem.title).logoUrls.firstOrNull()
-                                    VideoItem(
-                                        id = "vega_${vegaProv.id}::${vItem.link}",
-                                        title = vItem.title,
-                                        uploaderName = studio,
-                                        uploaderAvatarUrl = studioLogo,
-                                        thumbnailUrl = vItem.imageUrl ?: "",
-                                        durationSeconds = -1L,
-                                        providerId = "vega_${vegaProv.id}"
-                                    )
-                                }
-                            }
-                            if (vResults.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") vResults.shuffled().take(5) else vResults)
-                            }
-                        }
-                    }
-
-                    // Torrent Trending Feed
-                    if ((activeProv == "all" || activeProv == "torrent") && enabledSet.contains("torrent")) {
-                        launch(Dispatchers.IO) {
-                            val torrentItems = fetchSafely("torrent", 3000L) {
+                            val torrentItems = fetchSafely("torrent", 3500L) {
                                 fetchTorrentTrendingFeed()
                             }
                             if (torrentItems.isNotEmpty()) {
-                                updateFeedProgressively(if (activeProv == "all") torrentItems.shuffled().take(5) else torrentItems)
+                                updateFeedProgressively(torrentItems)
                             }
                         }
                     }
                 }
 
                 // Final commit of any pending throttled items
+                pendingBatchJob?.cancel()
                 commitFeedUpdate()
 
-                // Final cache check
+                // Final cache save (single consolidated write)
                 if (_trendingVideos.value.isNotEmpty()) {
                     com.example.util.HomeFeedCacheManager.saveCachedFeed(getApplication(), _trendingVideos.value)
-                    com.example.util.HomeFeedCache.saveFeed(getApplication(), _trendingVideos.value)
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -5478,34 +5544,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (isSearchMode && q.isNotBlank()) {
                     currentSearchPage++
-                    if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
-                        newItems.addAll(com.example.extractor.YouTubeExtractorHelper.searchYouTube(q, getApplication()))
-                    }
-                    if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
-                        newItems.addAll(com.example.extractor.ArchiveOrgProvider.search(q, currentSearchPage))
-                    }
-                    if (((activeProv == "all" && adultEnabled) || activeProv == "eporner") && enabledSet.contains("eporner")) {
-                        newItems.addAll(com.example.extractor.EpornerProvider.search(q, 25, currentSearchPage))
-                    }
-                    if (activeProv == "all") {
-                        val multiProvs = if (adultEnabled) listOf(
-                            "sextb", "123av", "javtiful", "jav_all",
-                            "hanime1", "pornhub", "xvideos", "xhamster", "youporn", "redtube", "beeg", "4tube", "rule34video",
-                            "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
-                            "spankbang", "playvid", "txxx"
-                        ) else listOf(
-                            "rutube", "olamovies", "tencent", "dailymotion", "bilibili"
-                        )
-                        multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
-                            try {
-                                newItems.addAll(com.example.extractor.MultiSourceProvider.search(getApplication(), p, q, 10, currentSearchPage))
-                            } catch (_: Exception) {}
+                    val effectiveSearchQuery = _activeSearchSanitizedResult.value?.cleanQuery?.takeIf { it.isNotBlank() } ?: q
+                    val parallelSearchFetched = kotlinx.coroutines.supervisorScope {
+                        val tasks = mutableListOf<kotlinx.coroutines.Deferred<List<VideoItem>>>()
+                        if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                    com.example.extractor.YouTubeExtractorHelper.searchYouTube(effectiveSearchQuery, getApplication())
+                                } ?: emptyList()
+                            })
                         }
-                    } else if (activeProv != "youtube" && activeProv != "archive_org" && activeProv != "eporner" && enabledSet.contains(activeProv)) {
-                        if (adultEnabled || !isAdultProviderId(activeProv)) {
-                            newItems.addAll(com.example.extractor.MultiSourceProvider.search(getApplication(), activeProv, q, 20, currentSearchPage))
+                        if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                    com.example.extractor.ArchiveOrgProvider.search(effectiveSearchQuery, currentSearchPage)
+                                } ?: emptyList()
+                            })
+                        }
+                        if (((activeProv == "all" && adultEnabled) || activeProv == "eporner") && enabledSet.contains("eporner")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                    com.example.extractor.EpornerProvider.search(effectiveSearchQuery, 25, currentSearchPage)
+                                } ?: emptyList()
+                            })
+                        }
+                        if (activeProv == "all") {
+                            val multiProvs = if (adultEnabled) listOf(
+                                "sextb", "123av", "javtiful", "pornhub", "xvideos", "xnxx", "hellporno"
+                            ) else listOf(
+                                "rutube", "tencent", "dailymotion", "bilibili"
+                            )
+                            multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
+                                tasks.add(async {
+                                    kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                        com.example.extractor.MultiSourceProvider.search(getApplication(), p, effectiveSearchQuery, 10, currentSearchPage)
+                                    } ?: emptyList()
+                                })
+                            }
+                        } else if (activeProv != "youtube" && activeProv != "archive_org" && activeProv != "eporner" && enabledSet.contains(activeProv)) {
+                            if (adultEnabled || !isAdultProviderId(activeProv)) {
+                                tasks.add(async {
+                                    kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                        com.example.extractor.MultiSourceProvider.search(getApplication(), activeProv, effectiveSearchQuery, 20, currentSearchPage)
+                                    } ?: emptyList()
+                                })
+                            }
+                        }
+                        tasks.flatMap {
+                            try { it.await() } catch (_: Exception) { emptyList() }
                         }
                     }
+                    newItems.addAll(parallelSearchFetched)
                     val filtered = newItems.filter {
                         if (!isItemProviderEnabled(it.providerId, enabledSet)) return@filter false
                         if (activeProv != "all") {
@@ -5523,47 +5612,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
+                    val rankedPage = com.example.util.SearchRelevanceScorer.rankSearchResults(
+                        items = filtered,
+                        query = q,
+                        correctedQuery = effectiveSearchQuery,
+                        userTasteVector = getLiveTasteVector(filtered)
+                    )
                     val currentList = _searchResults.value
                     val currentIds = currentList.mapTo(HashSet()) { (it.providerId ?: "") + "_" + it.id }
-                    val uniqueNew = filtered.filter { !currentIds.contains((it.providerId ?: "") + "_" + it.id) }
+                    val uniqueNew = rankedPage.filter { !currentIds.contains((it.providerId ?: "") + "_" + it.id) }
                     _searchResults.value = currentList + uniqueNew
                     com.example.util.ThumbnailOptimizer.preloadThumbnails(getApplication(), uniqueNew)
                 } else {
                     currentTrendingPage++
-                    if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
-                        val ytMore = com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication(), currentTrendingPage)
-                        newItems.addAll(if (activeProv == "all") ytMore.take(24) else ytMore)
-                    }
-                    if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
-                        val arcMore = com.example.extractor.ArchiveOrgProvider.getHome(currentTrendingPage)
-                        newItems.addAll(if (activeProv == "all") arcMore.shuffled().take(4) else arcMore)
-                    }
-                    if (((activeProv == "all" && adultEnabled) || activeProv == "eporner") && enabledSet.contains("eporner")) {
-                        newItems.addAll(com.example.extractor.EpornerProvider.getHome(if (activeProv == "all") 20 else 40, currentTrendingPage))
-                    }
-                    if (((activeProv == "all" && adultEnabled) || activeProv == "spankbang") && enabledSet.contains("spankbang")) {
-                        newItems.addAll(com.example.extractor.SpankBangProvider.getHome(if (activeProv == "all") 15 else 30, currentTrendingPage))
-                    }
-                    if (activeProv == "all") {
-                        val multiProvs = if (adultEnabled) listOf(
-                            "sextb", "123av", "javtiful", "jav_all",
-                            "hanime1", "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "xhamster", "youporn", "redtube", "beeg", "4tube", "rule34video",
-                            "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
-                            "playvid", "txxx"
-                        ) else listOf(
-                            "rutube", "olamovies", "tencent", "dailymotion", "bilibili"
-                        )
-                        multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
-                            try {
-                                val moreItems = com.example.extractor.MultiSourceProvider.getHome(getApplication(), p, 12, currentTrendingPage)
-                                newItems.addAll(if (!adultEnabled) moreItems.shuffled().take(4) else moreItems)
-                            } catch (_: Exception) {}
+                    val parallelFetched = kotlinx.coroutines.supervisorScope {
+                        val tasks = mutableListOf<kotlinx.coroutines.Deferred<List<VideoItem>>>()
+                        if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                    val ytMore = com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication(), currentTrendingPage)
+                                    if (activeProv == "all") ytMore.take(20) else ytMore
+                                } ?: emptyList()
+                            })
                         }
-                    } else if (activeProv != "youtube" && activeProv != "archive_org" && activeProv != "eporner" && activeProv != "spankbang" && enabledSet.contains(activeProv)) {
-                        if (adultEnabled || !isAdultProviderId(activeProv)) {
-                            newItems.addAll(com.example.extractor.MultiSourceProvider.getHome(getApplication(), activeProv, 40, currentTrendingPage))
+                        if (!adultEnabled && (activeProv == "all" || activeProv == "archive_org") && enabledSet.contains("archive_org")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                    val arcMore = com.example.extractor.ArchiveOrgProvider.getHome(currentTrendingPage)
+                                    if (activeProv == "all") arcMore.shuffled().take(4) else arcMore
+                                } ?: emptyList()
+                            })
+                        }
+                        if (((activeProv == "all" && adultEnabled) || activeProv == "eporner") && enabledSet.contains("eporner")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                    com.example.extractor.EpornerProvider.getHome(if (activeProv == "all") 16 else 40, currentTrendingPage)
+                                } ?: emptyList()
+                            })
+                        }
+                        if (((activeProv == "all" && adultEnabled) || activeProv == "spankbang") && enabledSet.contains("spankbang")) {
+                            tasks.add(async {
+                                kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                    com.example.extractor.SpankBangProvider.getHome(if (activeProv == "all") 12 else 30, currentTrendingPage)
+                                } ?: emptyList()
+                            })
+                        }
+                        if (activeProv == "all") {
+                            val multiProvs = if (adultEnabled) listOf(
+                                "sextb", "123av", "javtiful", "pornhub", "xvideos", "xnxx", "hellporno"
+                            ) else listOf(
+                                "rutube", "tencent", "dailymotion", "bilibili"
+                            )
+                            multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
+                                tasks.add(async {
+                                    kotlinx.coroutines.withTimeoutOrNull(4500L) {
+                                        val moreItems = com.example.extractor.MultiSourceProvider.getHome(getApplication(), p, 10, currentTrendingPage)
+                                        if (!adultEnabled) moreItems.shuffled().take(4) else moreItems
+                                    } ?: emptyList()
+                                })
+                            }
+                        } else if (activeProv != "youtube" && activeProv != "archive_org" && activeProv != "eporner" && activeProv != "spankbang" && enabledSet.contains(activeProv)) {
+                            if (adultEnabled || !isAdultProviderId(activeProv)) {
+                                tasks.add(async {
+                                    kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                        com.example.extractor.MultiSourceProvider.getHome(getApplication(), activeProv, 40, currentTrendingPage)
+                                    } ?: emptyList()
+                                })
+                            }
+                        }
+                        tasks.flatMap {
+                            try { it.await() } catch (_: Exception) { emptyList() }
                         }
                     }
+                    newItems.addAll(parallelFetched)
                     val filtered = newItems.filter {
                         if (!isItemProviderEnabled(it.providerId, enabledSet)) return@filter false
                         if (activeProv != "all") {

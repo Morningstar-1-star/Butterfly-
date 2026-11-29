@@ -84,11 +84,11 @@ fun AccountScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showAccountsDialog by remember { mutableStateOf(false) }
     var showAccountsAndSourcesSheet by remember { mutableStateOf(false) }
-    var showSupabaseDialog by remember { mutableStateOf(false) }
+    var showFirebaseAccountSheet by remember { mutableStateOf(false) }
 
-    val supabaseLoggedIn by com.example.supabase.SupabaseAuthManager.isLoggedIn.collectAsState()
-    val supabaseUser by com.example.supabase.SupabaseAuthManager.currentUser.collectAsState()
-    val supabaseSyncState by com.example.supabase.SupabaseSyncManager.syncState.collectAsState()
+    val firebaseUser by viewModel.firebaseUser.collectAsState()
+    val tasteProfile by viewModel.tasteProfile.collectAsState()
+    val userVideoStates by viewModel.userVideoStates.collectAsState()
 
     val coroutineScope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -198,9 +198,9 @@ fun AccountScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (supabaseLoggedIn) Color(0xFF1E3A5F) else MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (firebaseUser != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable {
-                                    showSupabaseDialog = true
+                                    showFirebaseAccountSheet = true
                                 }
                             ) {
                                 Row(
@@ -208,16 +208,20 @@ fun AccountScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.CloudSync,
-                                        contentDescription = "Supabase Sync",
-                                        tint = if (supabaseLoggedIn) Color(0xFF3ECF8E) else MaterialTheme.colorScheme.primary,
+                                        imageVector = if (firebaseUser != null) Icons.Default.CloudDone else Icons.Default.CloudSync,
+                                        contentDescription = "Firebase Cloud Sync",
+                                        tint = if (firebaseUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (supabaseLoggedIn) "Supabase: ${(supabaseUser?.email ?: "").take(18)}..." else "Sign in to Supabase",
+                                        text = if (firebaseUser != null) {
+                                            "Cloud Sync: ${(firebaseUser?.email ?: firebaseUser?.displayName ?: "Signed in").take(22)}"
+                                        } else {
+                                            "Sign in with Google"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (supabaseLoggedIn) Color(0xFF3ECF8E) else MaterialTheme.colorScheme.onSurface,
+                                        color = if (firebaseUser != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -564,10 +568,17 @@ fun AccountScreen(
             )
         }
 
-        // SUPABASE CLOUD SYNC DIALOG
-        if (showSupabaseDialog) {
-            com.example.ui.components.SupabaseAuthDialog(
-                onDismiss = { showSupabaseDialog = false }
+        // FIREBASE GOOGLE ACCOUNT & CLOUD SYNC SHEET
+        if (showFirebaseAccountSheet) {
+            com.example.ui.components.FirebaseAccountSheet(
+                currentUser = firebaseUser,
+                tasteProfile = tasteProfile,
+                syncedVideosCount = userVideoStates.size,
+                onDismiss = { showFirebaseAccountSheet = false },
+                onSignedIn = { user -> viewModel.onFirebaseSignedIn(user) },
+                onSignOutRequested = { onComplete ->
+                    viewModel.signOutFirebase(context, onComplete)
+                }
             )
         }
 

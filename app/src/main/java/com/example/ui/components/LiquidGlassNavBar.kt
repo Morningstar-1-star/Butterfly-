@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -129,12 +131,25 @@ private fun NavItem(
         label = "nav_item_scale"
     )
 
-    // Dynamic contrast icon colors matching YouTube theme
-    val iconColor = if (isSelected) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-    }
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "nav_pill_alpha"
+    )
+    val pillScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.72f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        label = "nav_pill_scale"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "nav_icon_color"
+    )
 
     Box(
         modifier = modifier
@@ -145,6 +160,18 @@ private fun NavItem(
             ) { onClick() },
         contentAlignment = Alignment.Center
     ) {
+        Box(
+            modifier = Modifier
+                .width(52.dp)
+                .height(30.dp)
+                .graphicsLayer {
+                    alpha = pillAlpha
+                    scaleX = pillScale
+                    scaleY = pillScale
+                }
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.11f))
+        )
         Icon(
             imageVector = if (isSelected) selectedIcon else unselectedIcon,
             contentDescription = label,

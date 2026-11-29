@@ -26,7 +26,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import android.content.Intent
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
-import com.example.supabase.SupabaseAuthManager
+import com.example.firebase.FirebaseAuthManager
+import com.example.firebase.configureAppCheck
 import com.example.ui.MainViewModel
 import com.example.ui.animation.ButterflyOpeningAnimation
 import com.example.ui.components.WhatsNewDialog
@@ -61,6 +62,8 @@ class MainActivity : ComponentActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        FirebaseAuthManager.attemptAutoSignIn(this, lifecycleScope)
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.app_open_enter, R.anim.app_open_exit)
         } else {
@@ -69,8 +72,6 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setupHighRefreshRate()
-
-        handleDeepLinkIntent(intent)
 
         // Register PiP action receiver for headphone (audio-only), play/pause, next
         val pipFilter = android.content.IntentFilter().apply {
@@ -369,24 +370,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLinkIntent(intent)
-    }
-
-    private fun handleDeepLinkIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (uri.scheme == "butterfly") {
-            lifecycleScope.launch {
-                val result = SupabaseAuthManager.handleAuthCallback(uri)
-                if (result.isSuccess) {
-                    val email = result.getOrNull()?.user?.email
-                    val msg = if (!email.isNullOrBlank()) "Account confirmed! Logged in as $email" else "Email confirmed! You are now logged in."
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                } else {
-                    val errorMsg = result.exceptionOrNull()?.message ?: "Authentication failed"
-                    Toast.makeText(this@MainActivity, errorMsg, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
     }
 
     override fun finish() {

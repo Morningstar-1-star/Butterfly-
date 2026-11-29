@@ -1,9 +1,14 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,14 +17,19 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,8 +81,14 @@ fun VideoCard(
     onDownload: ((VideoItem) -> Unit)? = null,
     onShare: ((VideoItem) -> Unit)? = null,
     onNotInterested: ((VideoItem) -> Unit)? = null,
+    onDontRecommendChannel: ((VideoItem) -> Unit)? = null,
     onReport: ((VideoItem) -> Unit)? = null,
-    onChannelClick: ((String) -> Unit)? = null
+    onChannelClick: ((String) -> Unit)? = null,
+    isWatchLater: Boolean = false,
+    reaction: String? = null,
+    whyRecommended: String? = video.recommendationReason,
+    onToggleLike: ((VideoItem) -> Unit)? = null,
+    onToggleDislike: ((VideoItem) -> Unit)? = null
 ) {
     var showBottomSheet by remember { mutableStateOf(false) }
     var localShowOriginal by remember(video.id) { mutableStateOf(false) }
@@ -217,26 +233,55 @@ fun VideoCard(
         }
     }
 
+    val fallbackThumbnailUrls = remember(video.id, effectiveThumbnailUrl) {
+        com.example.util.ThumbnailOptimizer.getFallbackThumbnailUrls(video, effectiveThumbnailUrl)
+    }
+    var fallbackAttempt by remember(video.id, effectiveThumbnailUrl) { mutableIntStateOf(0) }
+    var allThumbnailsFailed by remember(video.id, effectiveThumbnailUrl) { mutableStateOf(false) }
+
+    val resolvedThumbnailUrl = remember(effectiveThumbnailUrl, fallbackThumbnailUrls, fallbackAttempt) {
+        if (fallbackAttempt == 0) {
+            effectiveThumbnailUrl ?: fallbackThumbnailUrls.firstOrNull()
+        } else {
+            fallbackThumbnailUrls.getOrNull(fallbackAttempt - 1)
+        }
+    }
+
     val activeImageUrl = if (isPreviewActive && currentFrameIndex in previewFrames.indices) {
         previewFrames[currentFrameIndex]
     } else {
-        effectiveThumbnailUrl
+        resolvedThumbnailUrl
     }
 
-    val thumbnailImageRequest = remember(activeImageUrl, context) {
+    val thumbnailImageRequest = remember(activeImageUrl, isPreviewActive, context) {
         com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
             context = context,
             url = activeImageUrl,
-            crossfadeMillis = 0,
+            crossfadeMillis = if (isPreviewActive) 0 else 160,
             preferCompact = true
         )
     }
 
+    val cardInteractionSource = remember { MutableInteractionSource() }
+    val isCardPressed by cardInteractionSource.collectIsPressedAsState()
+    val cardPressScale by animateFloatAsState(
+        targetValue = if (isCardPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "video_card_press_scale"
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardPressScale
+                scaleY = cardPressScale
+            }
             .background(MaterialTheme.colorScheme.surface)
-            .clickable {
+            .clickable(
+                interactionSource = cardInteractionSource,
+                indication = androidx.compose.material3.ripple()
+            ) {
                 if (onClickWithOrigin != null) {
                     onClickWithOrigin(cardYPosition[0])
                 } else {
@@ -251,7 +296,7 @@ fun VideoCard(
                 .aspectRatio(16f / 9f)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            if (thumbnailImageRequest != null) {
+            if (thumbnailImageRequest != null && !allThumbnailsFailed) {
                 val isStandardVideoTube = remember(video.providerId) {
                     val pid = (video.providerId ?: "").lowercase()
                     pid in STANDARD_VIDEO_TUBES
@@ -267,6 +312,17 @@ fun VideoCard(
                     )
                 }
 
+                val handleImageError: () -> Unit = {
+                    if (!isPreviewActive) {
+                        val nextIdx = fallbackAttempt + 1
+                        if (nextIdx <= fallbackThumbnailUrls.size) {
+                            fallbackAttempt = nextIdx
+                        } else {
+                            allThumbnailsFailed = true
+                        }
+                    }
+                }
+
                 if (isKnownPosterSource) {
                     Box(
                         modifier = Modifier
@@ -277,6 +333,7 @@ fun VideoCard(
                         model = thumbnailImageRequest,
                         contentDescription = video.title,
                         contentScale = ContentScale.Fit,
+                        onError = { handleImageError() },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -284,6 +341,7 @@ fun VideoCard(
                         model = thumbnailImageRequest,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
+                        onError = { handleImageError() },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -296,15 +354,32 @@ fun VideoCard(
                 )
             } else {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                )
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        shape = CircleShape,
                         modifier = Modifier.size(48.dp)
-                    )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -633,18 +708,99 @@ fun VideoCard(
                         }
                     }
                 }
+
+                // Gemini "Why Recommended" pill badge
+                if (!whyRecommended.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.testTag("why_recommended_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = whyRecommended,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             // THREE-DOTS CONTEXT MENU BUTTON
             IconButton(
                 onClick = { showBottomSheet = true },
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("video_options_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
                     contentDescription = "Video options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Quick action row (Watch Later, Like, Dislike, Add to Playlist)
+        if (onToggleLike != null || onToggleDislike != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 62.dp, end = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onSaveToWatchLater != null) {
+                    QuickActionPill(
+                        icon = if (isWatchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
+                        label = if (isWatchLater) "Saved" else "Watch Later",
+                        active = isWatchLater,
+                        onClick = { onSaveToWatchLater(video) },
+                        modifier = Modifier.testTag("quick_watch_later_btn")
+                    )
+                }
+                if (onToggleLike != null) {
+                    QuickActionPill(
+                        icon = if (reaction == "like") Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                        label = "Like",
+                        active = reaction == "like",
+                        onClick = { onToggleLike(video) },
+                        modifier = Modifier.testTag("quick_like_btn")
+                    )
+                }
+                if (onToggleDislike != null) {
+                    QuickActionPill(
+                        icon = if (reaction == "dislike") Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                        label = "",
+                        active = reaction == "dislike",
+                        onClick = { onToggleDislike(video) },
+                        modifier = Modifier.testTag("quick_dislike_btn")
+                    )
+                }
+                if (onSaveToPlaylist != null) {
+                    QuickActionPill(
+                        icon = Icons.Outlined.PlaylistAdd,
+                        label = "Playlist",
+                        active = false,
+                        onClick = { onSaveToPlaylist(video) },
+                        modifier = Modifier.testTag("quick_playlist_btn")
+                    )
+                }
             }
         }
     }
@@ -775,6 +931,20 @@ fun VideoCard(
                     }
                 )
 
+                if (onDontRecommendChannel != null && video.uploaderName.isNotBlank()) {
+                    VideoOptionMenuItem(
+                        icon = Icons.Outlined.DoNotDisturbOn,
+                        label = "Don't recommend channel",
+                        onClick = {
+                            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                                showBottomSheet = false
+                                onDontRecommendChannel.invoke(video)
+                                Toast.makeText(context, "Channel hidden from recommendations", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
+
                 VideoOptionMenuItem(
                     icon = Icons.Outlined.Flag,
                     label = "Report",
@@ -821,3 +991,42 @@ private fun VideoOptionMenuItem(
         )
     }
 }
+
+@Composable
+private fun QuickActionPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.heightIn(min = 32.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (label.isBlank()) 8.dp else 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label.ifBlank { "Dislike" },
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+            if (label.isNotBlank()) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+

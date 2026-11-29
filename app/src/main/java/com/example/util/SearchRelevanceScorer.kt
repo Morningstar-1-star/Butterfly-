@@ -89,67 +89,92 @@ object SearchRelevanceScorer {
             score += 1500.0
         }
 
-        // 4. Token-level matching (Supporting Multi-Language / CJK Unicode Characters & 1-char tokens if single query)
+        // 4. Token-level & Fuzzy matching (Supporting Multi-Language / CJK + Damerau-Levenshtein)
+        val stopWords = setOf("the", "a", "an", "of", "in", "on", "to", "for", "and", "or", "with", "by", "at", "from")
         val rawTokens = qClean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-        val queryTokens = rawTokens.filter { it.length >= 2 }.ifEmpty { rawTokens }
+        val queryTokens = rawTokens.filter { it.length >= 2 && it !in stopWords }.ifEmpty { rawTokens }
         val cRaw = cClean?.split(Regex("[^\\p{L}\\p{N}]+"))?.filter { it.isNotEmpty() } ?: emptyList()
-        val correctedTokens = cRaw.filter { it.length >= 2 }.ifEmpty { cRaw }
+        val correctedTokens = cRaw.filter { it.length >= 2 && it !in stopWords }.ifEmpty { cRaw }
+        val activeTargetTokens = if (correctedTokens.isNotEmpty()) correctedTokens else queryTokens
         val allTokens = (queryTokens + correctedTokens).distinct()
 
+        var hasDirectQueryMatch = score > 0.0
+        var matchedCoreTokens = 0
+
         if (allTokens.isNotEmpty()) {
-            var matchedTokens = 0
-            val titleWords = title.split(Regex("[^\\p{L}\\p{N}]+")).toSet()
+            val titleWords = title.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
+            val channelWords = channel.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
 
             for (token in allTokens) {
+                val isCore = activeTargetTokens.contains(token)
+                var tokenMatched = false
                 if (titleWords.contains(token)) {
-                    matchedTokens++
-                    score += 320.0
+                    score += 420.0
+                    tokenMatched = true
+                } else if (titleWords.any { it.startsWith(token) && token.length >= 3 }) {
+                    score += 340.0
+                    tokenMatched = true
                 } else if (title.contains(token)) {
-                    matchedTokens++
+                    score += 260.0
+                    tokenMatched = true
+                } else if (channelWords.contains(token) || channel.contains(token)) {
                     score += 220.0
-                } else if (channel.contains(token)) {
-                    matchedTokens++
-                    score += 150.0
+                    tokenMatched = true
                 } else if (desc.contains(token)) {
-                    matchedTokens++
-                    score += 60.0
-                } else {
+                    score += 80.0
+                    tokenMatched = true
+                } else if (token.length >= 4) {
                     val hasFuzzy = titleWords.any { w ->
-                        if (w.length >= 4 && token.length >= 4) {
-                            val dist = SmartSearchSanitizer.levenshteinDistance(w, token)
+                        if (w.length >= 4 && kotlin.math.abs(w.length - token.length) <= 2) {
+                            val dist = SmartSearchSanitizer.damerauLevenshteinDistance(w, token)
                             dist <= 1 || (dist <= 2 && (w.length >= 7 || token.length >= 7))
+                        } else false
+                    } || channelWords.any { w ->
+                        if (w.length >= 4 && kotlin.math.abs(w.length - token.length) <= 1) {
+                            SmartSearchSanitizer.damerauLevenshteinDistance(w, token) <= 1
                         } else false
                     }
                     if (hasFuzzy) {
-                        matchedTokens++
-                        score += 110.0
+                        score += 180.0
+                        tokenMatched = true
                     }
+                }
+                if (tokenMatched) {
+                    hasDirectQueryMatch = true
+                    if (isCore) matchedCoreTokens++
                 }
             }
 
-            val qTokensCount = queryTokens.size.coerceAtLeast(1)
-            val cTokensCount = correctedTokens.size.coerceAtLeast(1)
-            if (matchedTokens >= qTokensCount || matchedTokens >= cTokensCount) {
-                score += 900.0
-            } else if (matchedTokens == 0 && javCode == null && detectedModel == null) {
-                // Demote zero-token matches below direct matches without erasing valid synonym/localized provider results
-                score -= 200.0
+            // Coverage ratio bonus: videos matching ALL or MOST query words strongly outrank partial matches
+            val targetCount = activeTargetTokens.size.coerceAtLeast(1)
+            val coverage = (matchedCoreTokens.toDouble() / targetCount.toDouble()).coerceIn(0.0, 1.0)
+            if (coverage >= 0.999) {
+                score += 1400.0
+            } else if (coverage >= 0.65) {
+                score += 650.0 * coverage
+            } else if (matchedCoreTokens == 0 && !hasDirectQueryMatch && javCode == null && detectedModel == null) {
+                // Zero query match: strictly penalize so taste/thumbnail/views NEVER promote unrelated spam
+                score -= 900.0
             }
         }
 
-        // 5. Popularity tie-breaker
-        val views = item.viewCount
-        if (views > 0) {
-            val viewBonus = kotlin.math.log10(views.toDouble().coerceAtLeast(1.0)) * 5.0
-            score += viewBonus.coerceIn(0.0, 50.0)
+        // 5. Popularity & thumbnail tie-breaker (ONLY for items that actually matched the query)
+        if (hasDirectQueryMatch) {
+            val views = item.viewCount
+            if (views > 0) {
+                val viewBonus = kotlin.math.log10(views.toDouble().coerceAtLeast(1.0)) * 6.0
+                score += viewBonus.coerceIn(0.0, 55.0)
+            }
+            if (!item.thumbnailUrl.isNullOrBlank()) {
+                score += 20.0
+            }
+            // Prefer YouTube & primary clean results slightly on identical lexical ties
+            if (item.providerId.isNullOrBlank() || item.providerId.equals("youtube", ignoreCase = true)) {
+                score += 35.0
+            }
         }
 
-        // 6. Prefer videos with thumbnail
-        if (!item.thumbnailUrl.isNullOrBlank()) {
-            score += 15.0
-        }
-
-        // 7. Personalized Intelligence Boost (Viewing habits, language, creators, timeline)
+        // 6. Disliked check (always respected) & modest taste tie-breaker ONLY for matching results
         if (userTasteVector != null) {
             val vid = item.id.trim()
             if (userTasteVector.dislikedVideoIds.contains(vid) || com.example.recommendation.UserActivityMemory.isDisliked(vid)) {
@@ -159,40 +184,18 @@ object SearchRelevanceScorer {
                 return -99999.0
             }
 
-            // Creator affinity
-            if (channel.isNotBlank()) {
-                val chanAff = userTasteVector.channelScores[channel] ?: 0f
-                if (chanAff > 0f) {
-                    score += (chanAff * 8.0).coerceIn(0.0, 350.0)
+            if (hasDirectQueryMatch) {
+                var tasteBonus = 0.0
+                if (channel.isNotBlank()) {
+                    val chanAff = userTasteVector.channelScores[channel] ?: 0f
+                    if (chanAff > 0f) tasteBonus += (chanAff * 3.0).coerceIn(0.0, 65.0)
                 }
-            }
-
-            // Language affinity
-            val lang = com.example.recommendation.SmartRecommendationEngine.detectLanguage(item)
-            val langAff = userTasteVector.languageScores[lang.code] ?: 0f
-            if (langAff > 10.0f) {
-                score += ((langAff - 8.0f) * 6.0).coerceIn(0.0, 200.0)
-            }
-
-            // Category & Tag affinity
-            val catTags = SmartTagExtractor.extractTags(item, maxTags = 2)
-            for (tag in catTags) {
-                val catAff = userTasteVector.categoryScores[tag.category] ?: 0f
-                if (catAff > 0f) {
-                    score += (catAff * 6.0).coerceIn(0.0, 200.0)
+                val lang = com.example.recommendation.SmartRecommendationEngine.detectLanguage(item)
+                val langAff = userTasteVector.languageScores[lang.code] ?: 0f
+                if (langAff > 10.0f) {
+                    tasteBonus += ((langAff - 8.0f) * 2.0).coerceIn(0.0, 35.0)
                 }
-                // Time of day affinity
-                val hourAff = userTasteVector.hourlyCategoryAffinities[tag.category] ?: 0f
-                if (hourAff > 0f) {
-                    score += (hourAff * 10.0).coerceIn(0.0, 250.0)
-                }
-            }
-
-            // Provider affinity
-            val prov = (item.providerId ?: "").lowercase(Locale.ROOT)
-            val provAff = userTasteVector.providerScores[prov] ?: 0f
-            if (provAff > 0f) {
-                score += (provAff * 4.0).coerceIn(0.0, 150.0)
+                score += tasteBonus.coerceIn(0.0, 100.0)
             }
         }
 
@@ -200,9 +203,8 @@ object SearchRelevanceScorer {
     }
 
     /**
-     * Rank search results strictly by relevance and personalized taste vector.
-     * Only relevant videos matching query tokens, model, or JAV code are returned.
-     * Completely unrelated videos are strictly omitted.
+     * Rank search results strictly by lexical + fuzzy accuracy.
+     * Drops irrelevant zero-match spam whenever genuine relevant results exist.
      */
     fun rankSearchResults(
         items: List<VideoItem>,
@@ -217,17 +219,17 @@ object SearchRelevanceScorer {
         }
 
         val relevant = scored
-            .filter { it.second > 0.0 }
+            .filter { it.second >= 100.0 }
             .sortedByDescending { it.second }
             .map { it.first }
 
-        if (relevant.size >= 5) {
-            return relevant
+        if (relevant.size >= 3) {
+            return relevant.distinctBy { "${it.providerId}_${it.id}" }
         }
 
-        // Fall back smoothly to remaining non-disliked/non-mismatched results so searches never return blank
+        // Fall back smoothly to remaining non-disliked results only when very few direct matches exist
         val secondary = scored
-            .filter { it.second <= 0.0 && it.second > -500.0 }
+            .filter { it.second < 100.0 && it.second > -2000.0 }
             .sortedByDescending { it.second }
             .map { it.first }
 

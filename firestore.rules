@@ -1,0 +1,265 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || isValidTimestamp(data[field]);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['displayName', 'email', 'photoURL', 'createdAt', 'updatedAt']) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isValidOptionalString(data, 'email', 254) &&
+             isValidOptionalString(data, 'photoURL', 2048) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll(['theme', 'autoplay', 'defaultPlaybackSpeed', 'defaultQuality', 'updatedAt']) &&
+             data.keys().hasOnly(['theme', 'autoplay', 'defaultPlaybackSpeed', 'defaultQuality', 'updatedAt']) &&
+             data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 40 &&
+             data.autoplay is bool &&
+             data.defaultPlaybackSpeed is number && data.defaultPlaybackSpeed >= 0.25 && data.defaultPlaybackSpeed <= 4.0 &&
+             data.defaultQuality is string && data.defaultQuality.size() >= 1 && data.defaultQuality.size() <= 40 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTasteCache(data) {
+      return data.keys().hasAll(['tagWeights', 'blockedChannels', 'pendingInteractionsCount', 'cachedFeed', 'updatedAt']) &&
+             data.keys().hasOnly(['tagWeights', 'blockedChannels', 'pendingInteractionsCount', 'cachedFeed', 'lastGeneratedAt', 'updatedAt']) &&
+             data.tagWeights is map && data.tagWeights.size() <= 200 &&
+             data.blockedChannels is list && data.blockedChannels.size() <= 200 &&
+             (data.blockedChannels.size() == 0 || data.blockedChannels[0] is string) &&
+             data.pendingInteractionsCount is int && data.pendingInteractionsCount >= 0 && data.pendingInteractionsCount <= 10000 &&
+             data.cachedFeed is list && data.cachedFeed.size() <= 20 &&
+             (data.cachedFeed.size() == 0 || data.cachedFeed[0] is map) &&
+             isValidOptionalTimestamp(data, 'lastGeneratedAt') &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiTagsMap(tags) {
+      return tags is map &&
+             tags.keys().hasAll(['category', 'subtopics', 'format', 'vibe', 'estimatedMinutes']) &&
+             tags.keys().hasOnly(['category', 'subtopics', 'format', 'vibe', 'estimatedMinutes']) &&
+             tags.category is string && tags.category.size() >= 1 && tags.category.size() <= 60 &&
+             tags.subtopics is list && tags.subtopics.size() <= 5 &&
+             (tags.subtopics.size() == 0 || tags.subtopics[0] is string) &&
+             tags.format is string && tags.format.size() >= 1 && tags.format.size() <= 60 &&
+             tags.vibe is string && tags.vibe.size() >= 1 && tags.vibe.size() <= 60 &&
+             tags.estimatedMinutes is int && tags.estimatedMinutes >= 0 && tags.estimatedMinutes <= 1440;
+    }
+
+    function isValidVideoState(data) {
+      return data.keys().hasAll(['videoId', 'title', 'channel', 'watchLater', 'notInterested', 'watchProgress', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'videoId', 'title', 'channel', 'channelId', 'providerId',
+               'durationSeconds', 'thumbnail', 'watchLater', 'reaction',
+               'notInterested', 'watchProgress', 'lastWatchedAt', 'tags', 'updatedAt'
+             ]) &&
+             data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 256 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 500 &&
+             data.channel is string && data.channel.size() >= 1 && data.channel.size() <= 200 &&
+             isValidOptionalString(data, 'channelId', 300) &&
+             isValidOptionalString(data, 'providerId', 64) &&
+             (!('durationSeconds' in data) || data.durationSeconds == null || (data.durationSeconds is int && data.durationSeconds >= -1 && data.durationSeconds <= 864000)) &&
+             isValidOptionalString(data, 'thumbnail', 2048) &&
+             data.watchLater is bool &&
+             (!('reaction' in data) || data.reaction == null || data.reaction in ['like', 'dislike']) &&
+             data.notInterested is bool &&
+             data.watchProgress is int && data.watchProgress >= 0 && data.watchProgress <= 100 &&
+             isValidOptionalTimestamp(data, 'lastWatchedAt') &&
+             (!('tags' in data) || data.tags == null || isValidAiTagsMap(data.tags)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlaylist(data) {
+      return data.keys().hasAll(['title', 'videoIds', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'description', 'videoIds', 'updatedAt']) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             isValidOptionalString(data, 'description', 500) &&
+             data.videoIds is list && data.videoIds.size() <= 500 &&
+             (data.videoIds.size() == 0 || data.videoIds[0] is string) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSearchHistory(data) {
+      return data.keys().hasAll(['query', 'timestamp']) &&
+             data.keys().hasOnly(['query', 'timestamp']) &&
+             data.query is string && data.query.size() >= 1 && data.query.size() <= 300 &&
+             isValidTimestamp(data.timestamp);
+    }
+
+    function isValidSignal(data) {
+      return data.keys().hasAll(['type', 'videoId', 'timestamp']) &&
+             data.keys().hasOnly(['type', 'videoId', 'channel', 'tags', 'timestamp']) &&
+             data.type in ['not_interested', 'block_channel', 'quick_skip'] &&
+             data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 256 &&
+             isValidOptionalString(data, 'channel', 200) &&
+             (!('tags' in data) || data.tags == null || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
+             isValidTimestamp(data.timestamp);
+    }
+
+    // --- USER ROOT & OWNER-ISOLATED SUBCOLLECTIONS ---
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+
+      allow create: if isOwner(uid) &&
+                       isValidId(uid) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(uid) &&
+                       isValidId(uid) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+
+      allow delete: if isOwner(uid) && isValidId(uid);
+
+      // Singleton: App Preferences
+      match /settings/app {
+        allow get: if isOwner(uid) && isValidId(uid);
+        allow list: if false;
+
+        allow create: if isOwner(uid) &&
+                         isValidId(uid) &&
+                         isValidAppSettings(incoming());
+
+        allow update: if isOwner(uid) &&
+                         isValidId(uid) &&
+                         isValidAppSettings(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'autoplay', 'defaultPlaybackSpeed', 'defaultQuality', 'updatedAt']);
+
+        allow delete: if isOwner(uid) && isValidId(uid);
+      }
+
+      // Singleton: Taste Weights & Cached Recommendation Feed
+      match /settings/taste {
+        allow get: if isOwner(uid) && isValidId(uid);
+        allow list: if false;
+
+        allow create: if isOwner(uid) &&
+                         isValidId(uid) &&
+                         isValidTasteCache(incoming());
+
+        allow update: if isOwner(uid) &&
+                         isValidId(uid) &&
+                         isValidTasteCache(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'tagWeights', 'blockedChannels', 'pendingInteractionsCount',
+                           'cachedFeed', 'lastGeneratedAt', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(uid) && isValidId(uid);
+      }
+
+      // Unified Per-Video State Collection
+      match /videos/{videoDocId} {
+        allow get: if isOwner(uid) && isValidId(videoDocId);
+        allow list: if isOwner(uid);
+
+        allow create: if isOwner(uid) &&
+                         isValidId(videoDocId) &&
+                         isValidVideoState(incoming());
+
+        allow update: if isOwner(uid) &&
+                         isValidId(videoDocId) &&
+                         isValidVideoState(incoming()) &&
+                         incoming().videoId == existing().videoId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'channel', 'channelId', 'providerId',
+                           'durationSeconds', 'thumbnail', 'watchLater', 'reaction',
+                           'notInterested', 'watchProgress', 'lastWatchedAt', 'tags', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(uid) && isValidId(videoDocId);
+      }
+
+      // Playlists Collection
+      match /playlists/{playlistId} {
+        allow get: if isOwner(uid) && isValidId(playlistId);
+        allow list: if isOwner(uid);
+
+        allow create: if isOwner(uid) &&
+                         isValidId(playlistId) &&
+                         isValidPlaylist(incoming());
+
+        allow update: if isOwner(uid) &&
+                         isValidId(playlistId) &&
+                         isValidPlaylist(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'videoIds', 'updatedAt']);
+
+        allow delete: if isOwner(uid) && isValidId(playlistId);
+      }
+
+      // Search History Collection
+      match /search_history/{queryId} {
+        allow get: if isOwner(uid) && isValidId(queryId);
+        allow list: if isOwner(uid);
+
+        allow create: if isOwner(uid) &&
+                         isValidId(queryId) &&
+                         isValidSearchHistory(incoming());
+
+        allow update: if isOwner(uid) &&
+                         isValidId(queryId) &&
+                         isValidSearchHistory(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['query', 'timestamp']);
+
+        allow delete: if isOwner(uid) && isValidId(queryId);
+      }
+
+      // Behavioral Signals Log Collection
+      match /signals/{signalId} {
+        allow get: if isOwner(uid) && isValidId(signalId);
+        allow list: if isOwner(uid);
+
+        allow create: if isOwner(uid) &&
+                         isValidId(signalId) &&
+                         isValidSignal(incoming());
+
+        allow update: if false;
+
+        allow delete: if isOwner(uid) && isValidId(signalId);
+      }
+    }
+  }
+}

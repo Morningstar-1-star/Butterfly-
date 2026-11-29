@@ -37,6 +37,13 @@ object MediaSourceFactoryHelper {
             .build()
     }
 
+    val standardOkHttpClient: OkHttpClient by lazy {
+        NetworkManager.standardMediaClient.newBuilder()
+            .addInterceptor(MediaHeaderHelper.mediaHeaderInterceptor)
+            .addNetworkInterceptor(MediaHeaderHelper.networkHeaderInterceptor)
+            .build()
+    }
+
     val bilibiliMediaClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(com.example.util.SecureDnsManager.bilibiliDns)
@@ -358,7 +365,10 @@ object MediaSourceFactoryHelper {
      * Builds an OkHttpDataSource.Factory configured with custom User-Agent and per-request headers.
      */
     fun createHttpDataSourceFactory(targetUrl: String, streamData: StreamData?, specificHeaders: Map<String, String> = emptyMap()): OkHttpDataSource.Factory {
-        val (userAgent, reqHeaders) = resolveRequestHeaders(targetUrl, streamData, specificHeaders)
+        val tlsMode = specificHeaders.entries.firstOrNull { it.key.equals("X-Butterfly-Tls-Mode", ignoreCase = true) }?.value
+            ?: streamData?.headers?.entries?.firstOrNull { it.key.equals("X-Butterfly-Tls-Mode", ignoreCase = true) }?.value
+        val (userAgent, rawReqHeaders) = resolveRequestHeaders(targetUrl, streamData, specificHeaders)
+        val reqHeaders = rawReqHeaders.filterKeys { !it.equals("X-Butterfly-Tls-Mode", ignoreCase = true) }
         val lowerTarget = targetUrl.lowercase()
         val isBili = lowerTarget.contains("bilibili") || lowerTarget.contains("bilivideo") ||
                 lowerTarget.contains("biliapi") || lowerTarget.contains("hdslb") ||
@@ -378,6 +388,7 @@ object MediaSourceFactoryHelper {
         val client = when {
             isBili -> bilibiliMediaClient
             isTencent -> tencentMediaClient
+            tlsMode.equals("standard", ignoreCase = true) -> standardOkHttpClient
             else -> okHttpClient
         }
         val dsFactory = OkHttpDataSource.Factory(client)
@@ -411,7 +422,9 @@ object MediaSourceFactoryHelper {
                 lowerTarget.contains("/hls/") ||
                 lowerTarget.contains(".mpd") ||
                 lowerTarget.contains(".mkv") ||
+                lowerTarget.contains("eporner") ||
                 streamData?.providerId == "youtube" ||
+                streamData?.providerId == "eporner" ||
                 streamData?.providerId == "olamovies"
         val isBiliStream = lowerTarget.contains("bilibili") || lowerTarget.contains("bilivideo") ||
                 lowerTarget.contains("biliapi") || lowerTarget.contains("hdslb") ||

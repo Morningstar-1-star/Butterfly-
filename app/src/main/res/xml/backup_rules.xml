@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <include domain="sharedpref" path="." />
-    <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
     <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
     <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
 </full-backup-content>

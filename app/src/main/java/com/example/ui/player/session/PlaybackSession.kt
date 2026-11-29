@@ -309,6 +309,28 @@ class PlaybackSession(private val appContext: Context) {
                 return
             }
 
+            val isEporner = activeProvider == "eporner" ||
+                    activeData?.providerId == "eporner" ||
+                    failedUrl?.contains("eporner", ignoreCase = true) == true
+
+            // For Eporner: immediately retry once with the alternate TLS SNI mode ("standard" <-> "nosni") before giving up on this stream URL
+            if (isEporner && activeData != null && currentOption != null && !failedUrl.isNullOrBlank()) {
+                val curMode = currentOption.headers.entries.firstOrNull { it.key.equals("X-Butterfly-Tls-Mode", ignoreCase = true) }?.value ?: "nosni"
+                val altMode = if (curMode.equals("standard", ignoreCase = true)) "nosni" else "standard"
+                val flipKey = "eporner_tls_flip:$failedUrl:$altMode"
+                if (!recoveryManager.isStreamFailed(flipKey)) {
+                    recoveryManager.markStreamFailed(flipKey)
+                    val flippedHeaders = currentOption.headers.toMutableMap().apply {
+                        put("X-Butterfly-Tls-Mode", altMode)
+                    }
+                    val flippedOption = currentOption.copy(headers = flippedHeaders)
+                    Log.i("PlaybackSession", "Eporner stream error (${error.errorCodeName}); retrying with TLS mode=$altMode")
+                    _playerError.value = null
+                    prepareAndPlay(appContext, activeData.copy(selectedStreamOption = flippedOption), flippedOption)
+                    return
+                }
+            }
+
             // Exhausted retries for this URL: mark failed so we advance to the next candidate
             urlRetryCountMap.remove(retryKey)
             recoveryManager.markStreamFailed(failedUrl)
@@ -349,6 +371,51 @@ class PlaybackSession(private val appContext: Context) {
                 val updatedData = activeData.copy(selectedStreamOption = nextOption)
                 prepareAndPlay(appContext, updatedData, nextOption)
                 return
+            }
+
+            // Fallback for Eporner: If all native direct streams failed, try YtDlpResolver emergency fallback
+            if (isEporner && activeData != null) {
+                val epVidOrUrl = activeData.videoId
+                val ytdlKey = "ytdlp_eporner_fallback:$epVidOrUrl"
+                if (!recoveryManager.isStreamFailed(ytdlKey)) {
+                    recoveryManager.markStreamFailed(ytdlKey)
+                    Log.i("PlaybackSession", "All direct Eporner streams failed. Initiating YtDlpResolver emergency fallback for $epVidOrUrl")
+                    _playerError.value = null
+                    _isBuffering.value = true
+                    fallbackJob?.cancel()
+                    fallbackJob = scope.launch(Dispatchers.IO) {
+                        try {
+                            val epShortId = com.example.extractor.EpornerProvider.extractVideoId(epVidOrUrl)
+                            val fullUrl = if (epVidOrUrl.startsWith("http", ignoreCase = true)) epVidOrUrl else "https://www.eporner.com/video-$epShortId/"
+                            val ytRes = YtDlpResolver.extractStreamInfo(appContext, fullUrl)
+                            if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.availableStreamOptions.isNotEmpty()) {
+                                withContext(Dispatchers.Main) {
+                                    if (_activeStreamData.value?.videoId != epVidOrUrl) return@withContext
+                                    _playerError.value = null
+                                    val ytData = ytRes.streamData.copy(
+                                        videoId = epVidOrUrl,
+                                        providerId = "eporner",
+                                        title = if (ytRes.streamData.title != "Video") ytRes.streamData.title else activeData.title,
+                                        channelName = if (ytRes.streamData.channelName.isNotBlank()) ytRes.streamData.channelName else activeData.channelName,
+                                        thumbnailUrl = if (!ytRes.streamData.thumbnailUrl.isNullOrBlank()) ytRes.streamData.thumbnailUrl else activeData.thumbnailUrl
+                                    )
+                                    val chosen = ytData.selectedStreamOption ?: ytData.availableStreamOptions.first()
+                                    prepareAndPlay(appContext, ytData, chosen)
+                                }
+                                return@launch
+                            }
+                        } catch (e: Exception) {
+                            Log.w("PlaybackSession", "Eporner YtDlp fallback failed: ${e.message}")
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (_activeStreamData.value?.videoId != epVidOrUrl) return@withContext
+                            _playerError.value = "Eporner stream unavailable ($diagnostics)"
+                            _isPlaying.value = false
+                            _isBuffering.value = false
+                        }
+                    }
+                    return
+                }
             }
 
             // Fallback for Bilibili: If all direct stream options failed, try YtDlpResolver emergency fallback
@@ -694,11 +761,17 @@ class PlaybackSession(private val appContext: Context) {
                     scope.launch(Dispatchers.IO) {
                         try {
                             val videoRepo = VideoCacheRepository(appContext)
+                            val resolvedThumb = streamData.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                ?: if (streamData.videoId.length == 11 && !streamData.videoId.contains("/")) {
+                                    "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg"
+                                } else {
+                                    ""
+                                }
                             videoRepo.cacheVideoMetadata(
                                 videoId = streamData.videoId,
                                 title = streamData.title,
                                 channelName = streamData.channelName,
-                                thumbnailUrl = "https://i.ytimg.com/vi/${streamData.videoId}/hqdefault.jpg",
+                                thumbnailUrl = resolvedThumb,
                                 description = streamData.description,
                                 duration = "",
                                 providerId = streamData.providerId

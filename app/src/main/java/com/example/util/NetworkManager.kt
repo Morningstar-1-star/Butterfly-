@@ -288,6 +288,24 @@ object NetworkManager {
     }
 
     /**
+     * 4b. Standard TLS Media Client: Uses SecureDnsManager.appDns with standard TLS SNI enabled.
+     * Used when edge video CDNs (such as Eporner gvideo/CDN nodes) require SNI during TLS handshake.
+     */
+    val standardMediaClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(SecureDnsManager.appDns)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .dispatcher(sharedDispatcher)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /**
      * Helper to execute a simple HTTP GET request and return the body string.
      */
     fun get(

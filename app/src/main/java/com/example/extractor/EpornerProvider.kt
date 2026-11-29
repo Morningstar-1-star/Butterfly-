@@ -208,12 +208,143 @@ object EpornerProvider {
         )
     }
 
+    private fun normalizeEpornerUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "https://www.eporner.com$trimmed"
+            else -> trimmed
+        }
+    }
+
+    private data class ProbedStream(
+        val resolvedUrl: String,
+        val tlsMode: String
+    )
+
+    private fun probeStreamWithClient(
+        client: OkHttpClient,
+        url: String,
+        headers: Map<String, String>,
+        isHls: Boolean,
+        tlsMode: String
+    ): ProbedStream? {
+        return try {
+            val reqBuilder = Request.Builder().url(url)
+            headers.forEach { (k, v) ->
+                if (!k.equals("X-Butterfly-Tls-Mode", ignoreCase = true) && v.isNotBlank()) {
+                    reqBuilder.header(k, v)
+                }
+            }
+            if (!isHls) {
+                reqBuilder.header("Range", "bytes=0-65535")
+            }
+            reqBuilder.header("Accept", "*/*")
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code !in 200..299) {
+                    Log.w(TAG, "Probe ($tlsMode) rejected HTTP ${resp.code} for ${url.take(80)}")
+                    return null
+                }
+                val contentType = (resp.header("Content-Type") ?: "").lowercase()
+                if (contentType.contains("text/html") || contentType.contains("application/json")) {
+                    Log.w(TAG, "Probe ($tlsMode) returned non-media Content-Type=$contentType for ${url.take(80)}")
+                    return null
+                }
+                if (isHls) {
+                    val sample = resp.body?.string()?.take(256) ?: ""
+                    if (!sample.contains("#EXTM3U", ignoreCase = true)) {
+                        Log.w(TAG, "Probe ($tlsMode) HLS response missing #EXTM3U for ${url.take(80)}")
+                        return null
+                    }
+                } else {
+                    val stream = resp.body?.byteStream()
+                    val buf = ByteArray(16)
+                    val read = stream?.read(buf) ?: -1
+                    if (read <= 0) return null
+                    val headText = String(buf, 0, read, Charsets.UTF_8).trimStart()
+                    if (headText.startsWith("<!DOCTYPE", ignoreCase = true) || headText.startsWith("<html", ignoreCase = true)) {
+                        Log.w(TAG, "Probe ($tlsMode) body started with HTML for ${url.take(80)}")
+                        return null
+                    }
+                }
+                val finalUrl = resp.request.url.toString()
+                ProbedStream(resolvedUrl = finalUrl, tlsMode = tlsMode)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Probe ($tlsMode) failed for ${url.take(80)}: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
+
+    private fun probePlayableStream(
+        url: String,
+        headers: Map<String, String>,
+        isHls: Boolean,
+        noSniProbeClient: OkHttpClient,
+        standardProbeClient: OkHttpClient
+    ): ProbedStream? {
+        // Try standard TLS SNI first (many Eporner video edge CDNs require SNI for vhost cert matching),
+        // then fall back to No-SNI DPI bypass if ISP resets standard TLS connections.
+        return probeStreamWithClient(standardProbeClient, url, headers, isHls, "standard")
+            ?: probeStreamWithClient(noSniProbeClient, url, headers, isHls, "nosni")
+    }
+
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(urlOrId)
-        val defaultHeaders = mapOf(
-            "User-Agent" to DEFAULT_USER_AGENT,
-            "Referer" to "https://www.eporner.com/embed/$videoId/"
-        )
+        val canonicalVideoId = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else videoId
+        val sessionCookies = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val sessionCookieJar = object : okhttp3.CookieJar {
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                cookies.forEach { c ->
+                    if (c.name.isNotBlank()) sessionCookies[c.name] = c.value
+                }
+            }
+
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+                return sessionCookies.map { (k, v) ->
+                    okhttp3.Cookie.Builder()
+                        .name(k)
+                        .value(v)
+                        .domain(url.host)
+                        .path("/")
+                        .build()
+                }
+            }
+        }
+
+        val sessionClient = httpClient.newBuilder()
+            .cookieJar(sessionCookieJar)
+            .build()
+
+        val noSniProbeClient = com.example.util.NetworkManager.mediaClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        val standardProbeClient = com.example.util.NetworkManager.standardMediaClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        fun buildStreamHeaders(referer: String, tlsMode: String? = null): Map<String, String> {
+            val map = linkedMapOf(
+                "User-Agent" to DEFAULT_USER_AGENT,
+                "Referer" to referer,
+                "Accept" to "*/*"
+            )
+            if (sessionCookies.isNotEmpty()) {
+                map["Cookie"] = sessionCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            }
+            if (!tlsMode.isNullOrBlank()) {
+                map["X-Butterfly-Tls-Mode"] = tlsMode
+            }
+            return map
+        }
 
         try {
             Log.i(TAG, "Starting fast native Eporner extraction for video ID: $videoId")
@@ -229,7 +360,7 @@ object EpornerProvider {
             var posterUrl = ""
 
             try {
-                httpClient.newCall(embedReq).execute().use { resp ->
+                sessionClient.newCall(embedReq).execute().use { resp ->
                     if (resp.isSuccessful) {
                         pageHtml = resp.body?.string() ?: ""
                     }
@@ -246,7 +377,7 @@ object EpornerProvider {
                     .header("Referer", "https://www.eporner.com/")
                     .build()
                 try {
-                    httpClient.newCall(pageReq).execute().use { resp ->
+                    sessionClient.newCall(pageReq).execute().use { resp ->
                         if (resp.isSuccessful) {
                             pageHtml = resp.body?.string() ?: ""
                         }
@@ -273,7 +404,7 @@ object EpornerProvider {
                 val calcHash = calculateEpornerHash(rawHash)
                 Log.i(TAG, "Calculated Eporner hash for $videoId: $calcHash (raw: $rawHash)")
 
-                val xhrUrl = "https://www.eporner.com/xhr/video/$videoId?hash=$calcHash&domain=www.eporner.com&fallback=false&embed=true&supportedFormats=dash,mp4"
+                val xhrUrl = "https://www.eporner.com/xhr/video/$videoId?hash=$calcHash&domain=www.eporner.com&fallback=false&embed=true&supportedFormats=hls,dash,mp4"
                 val xhrReq = Request.Builder()
                     .url(xhrUrl)
                     .header("User-Agent", DEFAULT_USER_AGENT)
@@ -283,7 +414,7 @@ object EpornerProvider {
                     .header("Accept", "application/json, text/javascript, */*; q=0.01")
                     .build()
 
-                val xhrResponseStr = httpClient.newCall(xhrReq).execute().use { resp ->
+                val xhrResponseStr = sessionClient.newCall(xhrReq).execute().use { resp ->
                     if (resp.isSuccessful) resp.body?.string() else null
                 }
 
@@ -292,80 +423,176 @@ object EpornerProvider {
                     val isAvailable = xhrJson.optBoolean("available", true)
                     val sourcesObj = xhrJson.optJSONObject("sources")
                     val mp4Obj = sourcesObj?.optJSONObject("mp4")
+                    val hlsObj = sourcesObj?.optJSONObject("hls")
 
-                    if (mp4Obj != null && isAvailable) {
-                        val parsedOptions = mutableListOf<Pair<Int, PlayableStreamOption>>()
+                    if (isAvailable && (mp4Obj != null || hlsObj != null)) {
+                        val baseHeaders = buildStreamHeaders(embedUrl)
+                        val rawCandidates = mutableListOf<Triple<Int, Boolean, PlayableStreamOption>>()
 
-                        val keys = mp4Obj.keys()
-                        while (keys.hasNext()) {
-                            val key = keys.next()
-                            val streamObj = mp4Obj.optJSONObject(key) ?: continue
-                            val src = streamObj.optString("src", "").trim()
-                            if (src.isBlank() || src.contains("na.mp4") || src.contains("404.mp4")) continue
-
-                            val labelShort = streamObj.optString("labelShort", key)
-                            val (height, label) = when {
-                                key.contains("2160", ignoreCase = true) || labelShort.contains("4k", ignoreCase = true) || labelShort.contains("2160", ignoreCase = true) -> 2160 to "4K Ultra HD (MP4)"
-                                key.contains("1080", ignoreCase = true) || labelShort.contains("1080", ignoreCase = true) -> 1080 to "1080p Full HD (MP4)"
-                                key.contains("720", ignoreCase = true) || labelShort.contains("720", ignoreCase = true) -> 720 to "720p HD (MP4)"
-                                key.contains("480", ignoreCase = true) || labelShort.contains("480", ignoreCase = true) -> 480 to "480p SD (MP4)"
-                                key.contains("360", ignoreCase = true) || labelShort.contains("360", ignoreCase = true) -> 360 to "360p (MP4)"
-                                else -> 480 to "MP4 Stream ($labelShort)"
-                            }
-
-                            parsedOptions.add(
-                                height to PlayableStreamOption(
-                                    qualityLabel = label,
-                                    format = "mp4",
-                                    isMuxed = true,
-                                    videoUrl = src,
-                                    providerType = ProviderType.DIRECT,
-                                    headers = defaultHeaders
-                                )
-                            )
-                        }
-
-                        if (parsedOptions.isNotEmpty()) {
-                            val sortedOptions = parsedOptions
-                                .sortedByDescending { it.first }
-                                .map { it.second }
-                                .distinctBy { it.videoUrl }
-
-                            val bestOption = sortedOptions.first()
-                            val uploader = parseStudioOrModel(title, "", emptyList())
-                            val brand = com.example.util.ChannelLogoHelper.getBrandInfo(uploader, null, title)
-                            val encName = try { java.net.URLEncoder.encode(uploader.take(30), "UTF-8") } catch (_: Exception) { uploader.take(30) }
-                            val avatarUrl = brand.logoUrls.firstOrNull()
-                                ?: "https://ui-avatars.com/api/?name=$encName&background=00897B&color=fff&size=256&bold=true"
-                            val previewFrames = if (posterUrl.isNotBlank()) {
-                                com.example.util.PreviewFrameResolver.resolvePreviewFrames(
-                                    VideoItem(
-                                        id = videoId,
-                                        title = title,
-                                        uploaderName = uploader,
-                                        thumbnailUrl = posterUrl,
-                                        providerId = PROVIDER_ID
+                        if (hlsObj != null) {
+                            val hlsKeys = hlsObj.keys()
+                            while (hlsKeys.hasNext()) {
+                                val key = hlsKeys.next()
+                                val streamObj = hlsObj.optJSONObject(key) ?: continue
+                                val src = normalizeEpornerUrl(streamObj.optString("src", ""))
+                                if (src.isBlank() || src.contains("na.mp4") || src.contains("404.mp4")) continue
+                                val labelShort = streamObj.optString("labelShort", key)
+                                rawCandidates.add(
+                                    Triple(
+                                        9999,
+                                        true,
+                                        PlayableStreamOption(
+                                            qualityLabel = if (labelShort.equals("auto", true)) "Auto HD (HLS)" else "$labelShort (HLS)",
+                                            format = "hls",
+                                            isMuxed = true,
+                                            videoUrl = src,
+                                            providerType = ProviderType.DIRECT,
+                                            headers = baseHeaders
+                                        )
                                     )
                                 )
-                            } else emptyList()
+                            }
+                        }
 
-                            return@withContext StreamData(
-                                videoId = videoId,
-                                videoUrl = bestOption.videoUrl ?: "",
-                                title = title,
-                                channelName = uploader,
-                                channelAvatarUrl = avatarUrl,
-                                subscriberCountText = "Verified Eporner Studio • 4K/HD Release",
-                                description = "Studio: $uploader\nQuality: 4K Ultra HD / 1080p Full HD\nOfficial Eporner Verified Release",
-                                availableStreamOptions = sortedOptions,
-                                selectedStreamOption = bestOption,
-                                relatedVideos = emptyList(),
-                                previewThumbnails = previewFrames,
-                                providerId = PROVIDER_ID,
-                                providerType = ProviderType.DIRECT,
-                                thumbnailUrl = if (posterUrl.isNotBlank()) posterUrl else "https://static-sg-cdn.eporner.com/thumbs/static4/1/17/178/17873827/14_360.jpg",
-                                headers = defaultHeaders
+                        if (mp4Obj != null) {
+                            val keys = mp4Obj.keys()
+                            while (keys.hasNext()) {
+                                val key = keys.next()
+                                val streamObj = mp4Obj.optJSONObject(key) ?: continue
+                                val src = normalizeEpornerUrl(streamObj.optString("src", ""))
+                                if (src.isBlank() || src.contains("na.mp4") || src.contains("404.mp4")) continue
+
+                                val labelShort = streamObj.optString("labelShort", key)
+                                val (height, label) = when {
+                                    key.contains("2160", ignoreCase = true) || labelShort.contains("4k", ignoreCase = true) || labelShort.contains("2160", ignoreCase = true) -> 2160 to "4K Ultra HD (MP4)"
+                                    key.contains("1440", ignoreCase = true) || labelShort.contains("1440", ignoreCase = true) -> 1440 to "1440p QHD (MP4)"
+                                    key.contains("1080", ignoreCase = true) || labelShort.contains("1080", ignoreCase = true) -> 1080 to "1080p Full HD (MP4)"
+                                    key.contains("720", ignoreCase = true) || labelShort.contains("720", ignoreCase = true) -> 720 to "720p HD (MP4)"
+                                    key.contains("480", ignoreCase = true) || labelShort.contains("480", ignoreCase = true) -> 480 to "480p SD (MP4)"
+                                    key.contains("360", ignoreCase = true) || labelShort.contains("360", ignoreCase = true) -> 360 to "360p (MP4)"
+                                    key.contains("240", ignoreCase = true) || labelShort.contains("240", ignoreCase = true) -> 240 to "240p (MP4)"
+                                    else -> 480 to "MP4 Stream ($labelShort)"
+                                }
+
+                                rawCandidates.add(
+                                    Triple(
+                                        height,
+                                        false,
+                                        PlayableStreamOption(
+                                            qualityLabel = label,
+                                            format = "mp4",
+                                            isMuxed = true,
+                                            videoUrl = src,
+                                            providerType = ProviderType.DIRECT,
+                                            headers = baseHeaders
+                                        )
+                                    )
+                                )
+                            }
+                        }
+
+                        if (rawCandidates.isNotEmpty()) {
+                            // Prefer 720p/1080p/HLS first for fast start; probe the primary candidate to discover the working TLS mode & final CDN URL
+                            val orderedCandidates = rawCandidates
+                                .sortedWith(
+                                    compareByDescending<Triple<Int, Boolean, PlayableStreamOption>> { it.second }
+                                        .thenByDescending { if (it.first in 720..1080) it.first + 5000 else it.first }
+                                )
+
+                            var detectedTlsMode: String? = null
+                            val verifiedOptions = mutableListOf<PlayableStreamOption>()
+                            val firstToProbe = orderedCandidates.first()
+                            val probeResult = probePlayableStream(
+                                url = firstToProbe.third.videoUrl ?: "",
+                                headers = baseHeaders,
+                                isHls = firstToProbe.second,
+                                noSniProbeClient = noSniProbeClient,
+                                standardProbeClient = standardProbeClient
                             )
+
+                            if (probeResult != null) {
+                                detectedTlsMode = probeResult.tlsMode
+                                Log.i(TAG, "Eporner probe succeeded via tlsMode=${probeResult.tlsMode} -> ${probeResult.resolvedUrl.take(80)}")
+                                verifiedOptions.add(
+                                    firstToProbe.third.copy(
+                                        videoUrl = probeResult.resolvedUrl,
+                                        headers = buildStreamHeaders(embedUrl, detectedTlsMode)
+                                    )
+                                )
+                            } else {
+                                // Try probing one MP4 fallback if HLS failed (or vice versa)
+                                val altCandidate = orderedCandidates.firstOrNull { it.second != firstToProbe.second }
+                                if (altCandidate != null) {
+                                    val altProbe = probePlayableStream(
+                                        url = altCandidate.third.videoUrl ?: "",
+                                        headers = baseHeaders,
+                                        isHls = altCandidate.second,
+                                        noSniProbeClient = noSniProbeClient,
+                                        standardProbeClient = standardProbeClient
+                                    )
+                                    if (altProbe != null) {
+                                        detectedTlsMode = altProbe.tlsMode
+                                        Log.i(TAG, "Eporner alt probe succeeded via tlsMode=${altProbe.tlsMode} -> ${altProbe.resolvedUrl.take(80)}")
+                                        verifiedOptions.add(
+                                            altCandidate.third.copy(
+                                                videoUrl = altProbe.resolvedUrl,
+                                                headers = buildStreamHeaders(embedUrl, detectedTlsMode)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            val effectiveTlsMode = detectedTlsMode ?: "standard"
+                            val finalHeaders = buildStreamHeaders(embedUrl, effectiveTlsMode)
+                            for ((_, _, opt) in orderedCandidates) {
+                                if (verifiedOptions.none { it.qualityLabel == opt.qualityLabel }) {
+                                    verifiedOptions.add(opt.copy(headers = finalHeaders))
+                                }
+                            }
+
+                            val distinctOptions = verifiedOptions.distinctBy { it.videoUrl }
+                            if (distinctOptions.isNotEmpty() && (detectedTlsMode != null || context == null)) {
+                                val bestOption = distinctOptions.first()
+                                val bestHlsUrl = distinctOptions.firstOrNull { it.format.equals("hls", true) }?.videoUrl
+                                val uploader = parseStudioOrModel(title, "", emptyList())
+                                val brand = com.example.util.ChannelLogoHelper.getBrandInfo(uploader, null, title)
+                                val encName = try { java.net.URLEncoder.encode(uploader.take(30), "UTF-8") } catch (_: Exception) { uploader.take(30) }
+                                val avatarUrl = brand.logoUrls.firstOrNull()
+                                    ?: "https://ui-avatars.com/api/?name=$encName&background=00897B&color=fff&size=256&bold=true"
+                                val previewFrames = if (posterUrl.isNotBlank()) {
+                                    com.example.util.PreviewFrameResolver.resolvePreviewFrames(
+                                        VideoItem(
+                                            id = canonicalVideoId,
+                                            title = title,
+                                            uploaderName = uploader,
+                                            thumbnailUrl = posterUrl,
+                                            providerId = PROVIDER_ID
+                                        )
+                                    )
+                                } else emptyList()
+
+                                return@withContext StreamData(
+                                    videoId = canonicalVideoId,
+                                    videoUrl = bestOption.videoUrl ?: "",
+                                    hlsUrl = bestHlsUrl,
+                                    title = title,
+                                    channelName = uploader,
+                                    channelAvatarUrl = avatarUrl,
+                                    subscriberCountText = "Verified Eporner Studio • 4K/HD Release",
+                                    description = "Studio: $uploader\nQuality: 4K Ultra HD / 1080p Full HD\nOfficial Eporner Verified Release",
+                                    availableStreamOptions = distinctOptions,
+                                    selectedStreamOption = bestOption,
+                                    relatedVideos = emptyList(),
+                                    previewThumbnails = previewFrames,
+                                    providerId = PROVIDER_ID,
+                                    providerType = ProviderType.DIRECT,
+                                    thumbnailUrl = if (posterUrl.isNotBlank()) posterUrl else "https://static-sg-cdn.eporner.com/thumbs/static4/1/17/178/17873827/14_360.jpg",
+                                    headers = finalHeaders
+                                )
+                            } else {
+                                Log.w(TAG, "Eporner native probes failed for $videoId; falling through to direct HTML5/yt-dlp fallback")
+                            }
                         }
                     }
                 }
@@ -375,15 +602,20 @@ object EpornerProvider {
             val html5Src = Regex("""<source[^>]+src\s*=\s*['"](https?://[^'"]+\.mp4[^'"]*)['"]""", RegexOption.IGNORE_CASE)
                 .find(pageHtml)?.groupValues?.get(1)
             val gvideoMatch = Regex("""["']contentUrl["']\s*:\s*["']([^"']+\.mp4[^"']*)["']""", RegexOption.IGNORE_CASE).find(pageHtml)
-            val gvideoUrl = html5Src ?: gvideoMatch?.groupValues?.get(1)
+            val rawDirect = html5Src ?: gvideoMatch?.groupValues?.get(1)
+            val gvideoUrl = rawDirect?.let { normalizeEpornerUrl(it) }
             if (!gvideoUrl.isNullOrBlank()) {
+                val baseHeaders = buildStreamHeaders(embedUrl)
+                val probe = probePlayableStream(gvideoUrl, baseHeaders, false, noSniProbeClient, standardProbeClient)
+                val finalUrl = probe?.resolvedUrl ?: gvideoUrl
+                val finalHeaders = buildStreamHeaders(embedUrl, probe?.tlsMode ?: "standard")
                 val directOption = PlayableStreamOption(
                     qualityLabel = "720p HD (Direct)",
                     format = "mp4",
                     isMuxed = true,
-                    videoUrl = gvideoUrl,
+                    videoUrl = finalUrl,
                     providerType = ProviderType.DIRECT,
-                    headers = defaultHeaders
+                    headers = finalHeaders
                 )
                 val uploader = parseStudioOrModel(title, "", emptyList())
                 val brand = com.example.util.ChannelLogoHelper.getBrandInfo(uploader, null, title)
@@ -392,8 +624,8 @@ object EpornerProvider {
                     ?: "https://ui-avatars.com/api/?name=$encName&background=00897B&color=fff&size=256&bold=true"
 
                 return@withContext StreamData(
-                    videoId = videoId,
-                    videoUrl = gvideoUrl,
+                    videoId = canonicalVideoId,
+                    videoUrl = finalUrl,
                     title = title,
                     channelName = uploader,
                     channelAvatarUrl = avatarUrl,
@@ -403,7 +635,8 @@ object EpornerProvider {
                     selectedStreamOption = directOption,
                     providerId = PROVIDER_ID,
                     providerType = ProviderType.DIRECT,
-                    headers = defaultHeaders
+                    thumbnailUrl = posterUrl.takeIf { it.isNotBlank() },
+                    headers = finalHeaders
                 )
             }
         } catch (e: Exception) {
@@ -417,6 +650,7 @@ object EpornerProvider {
                 val res = YtDlpResolver.extractStreamInfo(context, targetUrl)
                 if (res is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext res.streamData.copy(
+                        videoId = canonicalVideoId,
                         providerId = PROVIDER_ID
                     )
                 }

@@ -1382,22 +1382,27 @@ fun UniversalVideoPlayer(
                                 }
 
                                 // Quick Quality Chip on top of progress bar
-                                val qLabel = streamOption?.qualityLabel?.takeIf { it.isNotBlank() && it != "Direct Video Stream" } ?: "Auto"
+                                val rawQLabel = streamOption?.qualityLabel?.takeIf { it.isNotBlank() && it != "Direct Video Stream" } ?: "Auto"
+                                val qLabel = remember(rawQLabel) {
+                                    formatCleanQualityLabel(rawQLabel).ifBlank { "Auto" }
+                                }
                                 Surface(
                                     onClick = {
                                         GlobalPlayerManager.showControls()
                                         showQualitySubMenu = true
                                         showSettingsSheet = true
                                     },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
                                     contentColor = Color.White
                                 ) {
                                     Text(
                                         text = qLabel,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
 

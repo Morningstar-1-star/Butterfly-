@@ -24,4 +24,5 @@ debug.keystore
 app/build
 *.apk
 *.aab
+*-debug.log
 

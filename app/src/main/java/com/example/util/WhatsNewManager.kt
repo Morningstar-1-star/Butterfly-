@@ -101,7 +101,7 @@ object WhatsNewManager {
             versionName = "0.0.3-alpha",
             versionCode = 3,
             releaseDate = "September 2026",
-            headline = "Stream Source Overhauls, Supabase Sync & Performance",
+            headline = "Stream Source Overhauls, Cloud Sync & Performance",
             categories = listOf(
                 ChangelogCategory(
                     title = "Source Fixes & Native Streams",
@@ -118,7 +118,7 @@ object WhatsNewManager {
                     title = "Cloud Sync & Account",
                     icon = Icons.Default.CloudSync,
                     items = listOf(
-                        "Supabase Bidirectional Sync: Real-time synchronization of watch history, bookmarks, liked videos, playlists, and settings across all devices.",
+                        "Firebase Cloud Sync: Offline-first Firestore synchronization of watch history, watch later, liked videos, playlists, and AI taste profile across devices.",
                         "Instant Login Sync: Automatic data pull and offline change upload upon sign-in."
                     )
                 ),
