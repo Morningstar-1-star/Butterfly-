@@ -260,8 +260,8 @@ object SecureDnsManager {
             }
 
             // Fast path for mainstream unblocked CDNs (YouTube/GoogleVideo/RuTube/Archive):
-            // Only bypass System DNS if the user explicitly enabled DoH or System DNS fails/returns sinkholed IPs.
-            if (isFastUnblockedMediaHost(lowerHost) && delegateDns == Dns.SYSTEM) {
+            // Resolve via System DNS first (validated against sinkhole IPs) so cold-start feed loads in milliseconds.
+            if (isFastUnblockedMediaHost(lowerHost)) {
                 val sysFast = try {
                     prioritizeIpv4(Dns.SYSTEM.lookup(hostname).filter { isValidPublicIp(it) })
                 } catch (_: Exception) {

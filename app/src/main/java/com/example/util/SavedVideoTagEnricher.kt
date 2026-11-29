@@ -30,6 +30,7 @@ object SavedVideoTagEnricher {
     private const val TAG = "SavedVideoTagEnricher"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isBatchRunning = AtomicBoolean(false)
+    private val hasAutoRunThisSession = AtomicBoolean(false)
 
     data class BatchTagProgress(
         val isRunning: Boolean = false,
@@ -135,7 +136,7 @@ object SavedVideoTagEnricher {
             thumbnailUrl = classified.thumbnailUrl,
             duration = classified.formattedDuration,
             durationSeconds = classified.durationSeconds.coerceAtLeast(0L),
-            description = classified.description,
+            description = classified.description?.take(600),
             category = classified.category,
             tagsJson = tagsToJson(classified.tags),
             primaryCategory = classified.primaryCategory,
@@ -170,7 +171,7 @@ object SavedVideoTagEnricher {
             obj.put("thumbnailUrl", classified.thumbnailUrl)
             obj.put("providerId", classified.providerId)
             obj.put("durationSeconds", classified.durationSeconds)
-            obj.put("description", classified.description)
+            obj.put("description", classified.description?.take(600))
             obj.put("category", classified.category)
             obj.put("primaryCategory", classified.primaryCategory)
             obj.put("subcategory", classified.subcategory)
@@ -249,7 +250,7 @@ object SavedVideoTagEnricher {
             val merged = video.copy(
                 title = video.title.ifBlank { meta.title },
                 uploaderName = video.uploaderName.ifBlank { meta.uploaderName },
-                description = meta.description?.takeIf { it.isNotBlank() } ?: video.description,
+                description = (meta.description?.takeIf { it.isNotBlank() } ?: video.description)?.take(600),
                 category = meta.category?.takeIf { it.isNotBlank() } ?: video.category,
                 durationSeconds = if (video.durationSeconds > 0L) video.durationSeconds else meta.durationSeconds,
                 thumbnailUrl = video.thumbnailUrl?.takeIf { it.isNotBlank() } ?: meta.thumbnailUrl,
@@ -257,7 +258,7 @@ object SavedVideoTagEnricher {
             )
             SmartTagExtractor.applyClassification(merged, source = "enriched")
         } else {
-            SmartTagExtractor.applyClassification(video, source = "rule")
+            SmartTagExtractor.applyClassification(video, source = "enriched_rule")
         }
     }
 
@@ -284,7 +285,8 @@ object SavedVideoTagEnricher {
                     )
                 }
                 onUpdated?.invoke(enriched)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Bookmark enrichment note for ${video.id}: ${e.message}")
             }
         }
@@ -314,7 +316,8 @@ object SavedVideoTagEnricher {
                     target.copy(videosJson = serializePlaylistVideos(updatedVideos))
                 )
                 onUpdated?.invoke(enriched)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Playlist enrichment note for ${video.id}: ${e.message}")
             }
         }
@@ -328,19 +331,23 @@ object SavedVideoTagEnricher {
         context: Context,
         forceRescan: Boolean = false
     ) {
+        if (!forceRescan && !hasAutoRunThisSession.compareAndSet(false, true)) return
         if (!isBatchRunning.compareAndSet(false, true)) return
         scope.launch {
             try {
+                if (!forceRescan) {
+                    // Defer automatic background enrichment so app startup and Home feed loading are never contended
+                    kotlinx.coroutines.delay(14_000L)
+                }
                 val dao = AppDatabase.getInstance(context).userDataDao()
                 val allBookmarks = dao.getAllBookmarksList()
                 val bookmarksToEnrich = allBookmarks.filter { b ->
                     b.tagSource != "manual" && (
                         forceRescan ||
                         b.schemaVersion < SmartTagExtractor.CURRENT_SCHEMA_VERSION ||
-                        b.tagSource != "enriched" ||
+                        (b.tagSource != "enriched" && b.tagSource != "enriched_rule") ||
                         b.primaryCategory.isNullOrBlank() ||
-                        b.primaryCategory == "trending" ||
-                        b.primaryCategory == "entertainment"
+                        b.primaryCategory == "trending"
                     )
                 }
 
@@ -352,10 +359,9 @@ object SavedVideoTagEnricher {
                         if (v.tagSource != "manual" && (
                                 forceRescan ||
                                 v.tagSchemaVersion < SmartTagExtractor.CURRENT_SCHEMA_VERSION ||
-                                v.tagSource != "enriched" ||
+                                (v.tagSource != "enriched" && v.tagSource != "enriched_rule") ||
                                 v.primaryCategory.isNullOrBlank() ||
-                                v.primaryCategory == "trending" ||
-                                v.primaryCategory == "entertainment"
+                                v.primaryCategory == "trending"
                             )
                         ) {
                             playlistItemsToEnrich.add(pl.id to v)
@@ -445,7 +451,8 @@ object SavedVideoTagEnricher {
                         )
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Batch tag enrichment error: ${e.message}")
             } finally {
                 _batchProgress.value = BatchTagProgress(isRunning = false)

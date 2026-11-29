@@ -4,6 +4,4 @@
     <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
     <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
     <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
-    <exclude domain="database" path="webview.db" />
-    <exclude domain="database" path="webviewCache.db" />
 </full-backup-content>

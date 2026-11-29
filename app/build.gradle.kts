@@ -54,6 +54,8 @@ android {
         "/META-INF/**/module-info.class",
         "META-INF/*.kotlin_module",
         "META-INF/*.version",
+        "/META-INF/services/javax.script.ScriptEngineFactory",
+        "META-INF/services/javax.script.ScriptEngineFactory",
         "DebugProbesKt.bin"
       )
     }

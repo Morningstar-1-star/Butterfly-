@@ -19,6 +19,7 @@
 -keep class org.mozilla.javascript.v8dtoa.** { *; }
 -keep class org.mozilla.classfile.** { *; }
 -dontwarn org.mozilla.javascript.**
+-dontwarn javax.script.**
 
 # Strip verbose debug logs in release builds for lighter & faster execution
 -assumenosideeffects class android.util.Log {

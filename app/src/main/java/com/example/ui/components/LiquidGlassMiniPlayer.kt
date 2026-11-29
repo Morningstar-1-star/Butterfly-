@@ -305,10 +305,10 @@ fun LiquidGlassMiniPlayer(
                             val activeW = animWidth.value
                             val activeH = activeW / activeAspectRatio
 
-                            // Swipe to close: right, left, or downwards
-                            val isDismissRight = (vx > 500f && abs(vx) > abs(vy) * 0.8f) || (animX.value > (parentWidthPx - activeW * 0.40f) && totalPanX > 30f)
-                            val isDismissLeft = (vx < -500f && abs(vx) > abs(vy) * 0.8f) || (animX.value < (-activeW * 0.40f) && totalPanX < -30f)
-                            val isDismissDown = (vy > 750f && vy > abs(vx) * 1.2f) || (animY.value > (parentHeightPx - activeH * 0.35f) && totalPanY > 50f)
+                            // Only dismiss on drag if the user explicitly drags the mini-player well off the screen edge (>60% past left/right edge)
+                            val isDismissRight = (animX.value > (parentWidthPx - activeW * 0.35f) && totalPanX > activeW * 0.60f && vx >= -100f)
+                            val isDismissLeft = (animX.value < (-activeW * 0.65f) && totalPanX < -activeW * 0.60f && vx <= 100f)
+                            val isDismissDown = false
 
                             when {
                                 isDismissRight -> {

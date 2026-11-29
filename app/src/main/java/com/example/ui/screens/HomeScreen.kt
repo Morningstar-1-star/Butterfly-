@@ -1012,7 +1012,7 @@ fun HomeScreen(
         // LAYER 3: PERSISTENT FLOATING PIP MINI PLAYER OVERLAY (YouTube Style)
         val activeStreamData by com.example.ui.player.GlobalPlayerManager.activeStreamData.collectAsState()
         val playingStreamData = if (activeVideoId != null) {
-            (activeStreamData?.takeIf { it.videoId == activeVideoId }) ?: (currentStreamData?.takeIf { it.videoId == activeVideoId })
+            activeStreamData ?: currentStreamData
         } else {
             null
         }
@@ -1020,17 +1020,14 @@ fun HomeScreen(
 
         AnimatedVisibility(
             visible = (playingStreamData != null && currentScreen != AppScreen.PLAYER),
-            enter = scaleIn(
-                initialScale = 0.92f,
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
-            ) + fadeIn(
-                animationSpec = tween(160, delayMillis = 30, easing = LinearOutSlowInEasing)
+            enter = fadeIn(
+                animationSpec = tween(durationMillis = 90, easing = LinearOutSlowInEasing)
+            ) + scaleIn(
+                initialScale = 0.96f,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)
             ),
-            exit = scaleOut(
-                targetScale = 0.94f,
-                animationSpec = tween(120, easing = FastOutSlowInEasing)
-            ) + fadeOut(
-                animationSpec = tween(100, easing = FastOutSlowInEasing)
+            exit = fadeOut(
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
             ),
             modifier = Modifier
                 .fillMaxSize()
@@ -1167,21 +1164,8 @@ fun HomeScreen(
             ) + fadeIn(
                 animationSpec = tween(durationMillis = 135, easing = LinearOutSlowInEasing)
             ),
-            exit = slideOutVertically(
-                targetOffsetY = { fullHeight -> (fullHeight * 0.24f).roundToInt() },
-                animationSpec = tween(
-                    durationMillis = 175,
-                    easing = FastOutSlowInEasing
-                )
-            ) + scaleOut(
-                targetScale = 0.88f,
-                transformOrigin = TransformOrigin(0.82f, 0.88f),
-                animationSpec = tween(
-                    durationMillis = 175,
-                    easing = FastOutSlowInEasing
-                )
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = 145, easing = FastOutSlowInEasing)
+            exit = fadeOut(
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
             ),
             modifier = Modifier.fillMaxSize().zIndex(100f)
         ) {

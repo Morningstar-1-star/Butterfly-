@@ -195,7 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "xhamster", "beeg", "4tube", "rule34video", "youporn"
     )
     private val normalIdsList = listOf(
-        "youtube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent"
+        "youtube", "rutube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent"
     )
     val defaultDisabledProviderIds = emptySet<String>()
     val defaultEnabledNormalIdsList = normalIdsList
@@ -258,6 +258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "tencent", "vqq", "qq", "wetv" -> listOf("tencent", "vqq", "qq", "wetv")
             "bilibili", "bili" -> listOf("bilibili", "bili")
             "youtube", "yt" -> listOf("youtube", "yt")
+            "rutube", "rt" -> listOf("rutube", "rt")
             "dailymotion", "dm" -> listOf("dailymotion", "dm")
             "disney", "disneyplus" -> listOf("disney", "disneyplus")
             "hotstar", "jiohotstar", "hotstarseries" -> listOf("hotstar", "jiohotstar", "hotstarseries")
@@ -851,7 +852,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "decryptor", "tmdb_embed", "vidsrc", "nuvio",
             "bun-tel-meg", "bunkr", "telegram", "mega"
         )
-        val baseSet = (setOf("all", "youtube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent") + defaultEnabledNormalIdsList).toMutableSet()
+        val baseSet = (setOf("all", "youtube", "rutube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent") + defaultEnabledNormalIdsList).toMutableSet()
         if (!settingsPrefs.getBoolean("clean_sources_v4", false)) {
             settingsPrefs.edit()
                 .putStringSet("enabled_provider_ids", baseSet)
@@ -883,6 +884,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .putStringSet("enabled_provider_ids", resolved)
                 .putStringSet("normal_enabled_provider_ids", resolved)
                 .putBoolean("olamovies_enabled_v1", true)
+                .apply()
+        }
+        if (!settingsPrefs.getBoolean("rutube_enabled_v1", false)) {
+            resolved.add("rutube")
+            settingsPrefs.edit()
+                .putStringSet("enabled_provider_ids", resolved)
+                .putStringSet("normal_enabled_provider_ids", resolved)
+                .putBoolean("rutube_enabled_v1", true)
                 .apply()
         }
         resolved
@@ -3122,15 +3131,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             launch {
-                val cached = com.example.util.HomeFeedCache.loadFeed(getApplication())
+                val cached = com.example.util.HomeFeedCacheManager.loadCachedFeed(getApplication())
+                    .ifEmpty { com.example.util.HomeFeedCache.loadFeed(getApplication()) }
                 if (cached.isNotEmpty() && _trendingVideos.value.isEmpty()) {
                     _trendingVideos.value = cached
                     _isLoadingTrending.value = false
                 }
-            }
-            launch {
-                refreshProvidersList()
-                setActiveProvider("all")
             }
             launch {
                 com.example.ui.player.GlobalPlayerManager.setPlaybackFailedListener {
@@ -3151,6 +3157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncWithGlobalPlayer() {
         val stream = com.example.ui.player.GlobalPlayerManager.activeStreamData.value
         if (stream != null) {
+            val hadActiveVideo = _activeVideoId.value != null
             if (_activeVideoId.value == null || _activeVideoId.value != stream.videoId) {
                 _activeVideoId.value = stream.videoId
                 _activeVideoItem.value = VideoItem(
@@ -3165,7 +3172,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedStreamOption.value = stream.selectedStreamOption
             }
             _isPlaying.value = com.example.ui.player.GlobalPlayerManager.isPlaying.value
-            _currentScreen.value = AppScreen.PLAYER
+            if (!hadActiveVideo) {
+                _currentScreen.value = AppScreen.PLAYER
+            }
         }
     }
 
@@ -3524,7 +3533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Keep persistent pref as false so app always launches in normal mode after close/reopen
                 settingsPrefs.edit().putBoolean("adult_content_enabled", false).apply()
             } catch (_: Exception) {}
-        } else if (providerId == "olamovies" || providerId == "tencent" || providerId == "youtube" || providerId == "sonyliv" || providerId == "hotstar" || providerId == "bilibili" || providerId == "amazonminitv" || providerId == "crunchyroll" || providerId.startsWith("vega_")) {
+        } else if (providerId == "rutube" || providerId == "olamovies" || providerId == "tencent" || providerId == "youtube" || providerId == "dailymotion" || providerId == "archive_org" || providerId == "torrent" || providerId == "sonyliv" || providerId == "hotstar" || providerId == "bilibili" || providerId == "amazonminitv" || providerId == "crunchyroll" || providerId.startsWith("vega_")) {
             _adultContentEnabled.value = false
             try {
                 settingsPrefs.edit().putBoolean("adult_content_enabled", false).apply()
@@ -3628,6 +3637,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     category = "Video",
                     isEnabled = enabledSet.contains("youtube"),
                     isDefault = (activeId == "youtube")
+                )
+            )
+            uiList.add(
+                ProviderUiItem(
+                    id = "rutube",
+                    name = "RuTube",
+                    description = "Global videos, movies, gaming & creator channels",
+                    category = "Video",
+                    isEnabled = enabledSet.contains("rutube"),
+                    isDefault = (activeId == "rutube")
                 )
             )
             uiList.add(
@@ -3872,7 +3891,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         com.example.ui.player.GlobalPlayerManager.setPlaybackFailedListener {
-            tryNextFallbackStream()
+            viewModelScope.launch(Dispatchers.Main) {
+                tryNextFallbackStream()
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             // Defer prefetching and search recommendations so app startup is instant, lightweight, and butter-smooth
@@ -4313,6 +4334,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (res.isNotEmpty()) synchronized(collected) { collected.addAll(res) }
                             }
                         }
+                        if ((activeProv == "all" || activeProv == "rutube") && enabledSet.contains("rutube")) {
+                            launch(Dispatchers.IO) {
+                                val res = kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                    com.example.extractor.RutubeProvider.search(cleanTag, 20, 1)
+                                } ?: emptyList()
+                                if (res.isNotEmpty()) synchronized(collected) { collected.addAll(res) }
+                            }
+                        }
                     }
                 }
                 val items = synchronized(collected) { collected.toList() }
@@ -4494,6 +4523,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     "dailymotion", "dm" -> {
                                         kotlinx.coroutines.withTimeoutOrNull(8000L) {
                                             com.example.extractor.DailymotionProvider.search(searchTarget, 30)
+                                        } ?: emptyList()
+                                    }
+                                    "rutube", "rt" -> {
+                                        kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                                            com.example.extractor.RutubeProvider.search(searchTarget, 30, 1)
                                         } ?: emptyList()
                                     }
                                     "archive_org", "archive", "ia" -> {
@@ -4738,6 +4772,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     } ?: emptyList()
                                     if (olaResults.isNotEmpty()) {
                                         synchronized(collectedList) { collectedList.addAll(olaResults) }
+                                        updateUiResults()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        // 3c. RuTube
+                        if (enabledSet.contains("rutube") || activeProv == "all") {
+                            launch(Dispatchers.IO) {
+                                try {
+                                    val rtResults = kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                        com.example.extractor.RutubeProvider.search(searchTarget, 20, 1)
+                                    } ?: emptyList()
+                                    if (rtResults.isNotEmpty()) {
+                                        synchronized(collectedList) { collectedList.addAll(rtResults) }
                                         updateUiResults()
                                     }
                                 } catch (_: Exception) {}
@@ -5153,11 +5202,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // 1. YouTube (Instant dispatch - Mainstream top priority)
                     if (!adultEnabled && (activeProv == "all" || activeProv == "youtube") && enabledSet.contains("youtube")) {
                         launch(Dispatchers.IO) {
-                            val ytItems = fetchSafely("youtube", 4500L) {
+                            val ytItems = fetchSafely("youtube", 8000L) {
                                 com.example.extractor.YouTubeExtractorHelper.fetchYouTubeTrending(getApplication(), targetPage, forceRefresh)
                             }
                             if (ytItems.isNotEmpty()) {
                                 updateFeedProgressively(if (activeProv == "all") ytItems.take(36) else ytItems)
+                            }
+                        }
+                    }
+
+                    // 1b. RuTube (Mainstream only)
+                    if (!adultEnabled && (activeProv == "all" || activeProv == "rutube") && enabledSet.contains("rutube")) {
+                        launch(Dispatchers.IO) {
+                            val rtItems = fetchSafely("rutube", if (activeProv == "rutube") 10000L else 4500L) {
+                                com.example.extractor.RutubeProvider.getHome(provLimit, targetPage)
+                            }
+                            if (rtItems.isNotEmpty()) {
+                                updateFeedProgressively(if (activeProv == "all") rtItems.shuffled().take(5) else rtItems)
                             }
                         }
                     }
@@ -5391,7 +5452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.util.HomeFeedCacheManager.saveCachedFeed(getApplication(), _trendingVideos.value)
                     com.example.util.HomeFeedCache.saveFeed(getApplication(), _trendingVideos.value)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e("MainViewModel", "loadTrending failed", e)
             } finally {
@@ -5433,7 +5494,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
                             "spankbang", "playvid", "txxx"
                         ) else listOf(
-                            "olamovies", "tencent", "dailymotion", "bilibili"
+                            "rutube", "olamovies", "tencent", "dailymotion", "bilibili"
                         )
                         multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
                             try {
@@ -5490,7 +5551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix",
                             "playvid", "txxx"
                         ) else listOf(
-                            "olamovies", "tencent", "dailymotion", "bilibili"
+                            "rutube", "olamovies", "tencent", "dailymotion", "bilibili"
                         )
                         multiProvs.filter { enabledSet.contains(it) }.forEach { p ->
                             try {
@@ -5905,6 +5966,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cleanIdOrUrl.contains("mega.nz", ignoreCase = true) || cleanIdOrUrl.contains("mega.io", ignoreCase = true) || cleanIdOrUrl.contains("mega.co.nz", ignoreCase = true) || cleanIdOrUrl.contains("#F!") || cleanIdOrUrl.contains("#!") || cleanIdOrUrl.startsWith("mega_") -> "mega"
                 cleanIdOrUrl.startsWith("tg_") || cleanIdOrUrl.contains("t.me/") -> "telegram"
                 cleanIdOrUrl.contains("youtube.com", ignoreCase = true) || cleanIdOrUrl.contains("youtu.be", ignoreCase = true) -> "youtube"
+                cleanIdOrUrl.contains("rutube.ru", ignoreCase = true) || cleanIdOrUrl.startsWith("rutube:", ignoreCase = true) -> "rutube"
                 cleanIdOrUrl.contains("dailymotion.com", ignoreCase = true) || cleanIdOrUrl.contains("dai.ly", ignoreCase = true) -> "dailymotion"
                 cleanIdOrUrl.contains("eporner.com", ignoreCase = true) -> "eporner"
                 cleanIdOrUrl.contains("archive.org", ignoreCase = true) -> "archive_org"
@@ -6486,7 +6548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) return@launch
                 if (!isActive || _activeVideoId.value != cleanIdOrUrl) return@launch
                 Log.e("MainViewModel", "playVideo caught exception: ${e.localizedMessage}", e)

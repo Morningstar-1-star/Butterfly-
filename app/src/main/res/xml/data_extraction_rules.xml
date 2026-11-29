@@ -5,15 +5,11 @@
         <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
         <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
         <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
-        <exclude domain="database" path="webview.db" />
-        <exclude domain="database" path="webviewCache.db" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
         <exclude domain="sharedpref" path="supabase_auth_prefs.xml" />
         <exclude domain="sharedpref" path="butterfly_vault_prefs.xml" />
         <exclude domain="sharedpref" path="WebViewChromiumPrefs.xml" />
-        <exclude domain="database" path="webview.db" />
-        <exclude domain="database" path="webviewCache.db" />
     </device-transfer>
 </data-extraction-rules>

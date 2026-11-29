@@ -336,13 +336,21 @@ fun VideoPlayerScreen(
 
     val dragOffsetY = remember { Animatable(0f) }
     val density = LocalDensity.current
-    val maxDockDistancePx = with(density) { 380.dp.toPx() }
-    val minimizeThresholdPx = with(density) { 70.dp.toPx() }
 
     val screenHeightDp = configuration.screenHeightDp.dp
     val screenWidthDp = configuration.screenWidthDp.dp
     val standardPlayerHeightDp = screenWidthDp * 9f / 16f
     val maxExpandPx = with(density) { (screenHeightDp - standardPlayerHeightDp).toPx().coerceAtLeast(100f) }
+
+    val screenWidthPx = with(density) { screenWidthDp.toPx().coerceAtLeast(1f) }
+    val screenHeightPx = with(density) { screenHeightDp.toPx().coerceAtLeast(1f) }
+    val standardPlayerHeightPx = screenWidthPx * 9f / 16f
+    val miniWidthPx = with(density) { 182.dp.toPx() }
+    val targetScale = (miniWidthPx / screenWidthPx).coerceIn(0.35f, 0.55f)
+    val targetDockX = (screenWidthPx - (screenWidthPx * targetScale) - with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
+    val targetDockY = (screenHeightPx - (standardPlayerHeightPx * targetScale) - with(density) { 96.dp.toPx() }).coerceAtLeast(with(density) { 260.dp.toPx() })
+    val maxDockDistancePx = targetDockY
+    val minimizeThresholdPx = with(density) { 58.dp.toPx() }
 
     val portraitExpandProgress = remember { Animatable(0f) }
     var isPortraitExpanded by rememberSaveable { mutableStateOf(false) }
@@ -351,17 +359,31 @@ fun VideoPlayerScreen(
     val dragFraction = (currentDragY / maxDockDistancePx).coerceIn(0f, 1f)
 
     // Details sheet fades out smoothly during vertical drag
-    val detailsAlpha = (1.0f - dragFraction * 2.2f).coerceIn(0f, 1f)
-    val detailsTranslationY = currentDragY * 0.7f
+    val detailsAlpha = (1.0f - dragFraction * 2.5f).coerceIn(0f, 1f)
+    val detailsTranslationY = currentDragY * 0.85f
 
-    // 16:9 video player scales and translates down cleanly towards mini-player position
-    val playerScale = 1.0f - (dragFraction * 0.45f)
-    val playerTranslationX = dragFraction * (with(density) { 65.dp.toPx() })
-    val playerTranslationY = currentDragY
-    val bgOverlayAlpha = (1.0f - dragFraction * 1.3f).coerceIn(0f, 1f)
+    // 16:9 video player scales and glides directly into the bottom-right mini-player dock
+    val playerScale = 1.0f - (dragFraction * (1.0f - targetScale))
+    val playerTranslationX = dragFraction * targetDockX
+    val playerTranslationY = dragFraction * targetDockY
+    val bgOverlayAlpha = (1.0f - dragFraction * 1.35f).coerceIn(0f, 1f)
 
+    var isMinimizingTransition by remember { mutableStateOf(false) }
     val minimizePlayerAction: () -> Unit = {
-        onBackClick()
+        if (!isMinimizingTransition) {
+            isMinimizingTransition = true
+            coroutineScope.launch {
+                try {
+                    dragOffsetY.animateTo(
+                        targetValue = maxDockDistancePx,
+                        animationSpec = tween(durationMillis = 195, easing = FastOutSlowInEasing)
+                    )
+                } finally {
+                    onBackClick()
+                    isMinimizingTransition = false
+                }
+            }
+        }
     }
 
     val collapsePortraitAction: () -> Unit = {
@@ -372,6 +394,10 @@ fun VideoPlayerScreen(
                 spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
             )
         }
+    }
+
+    BackHandler(enabled = !isLandscape && !isPortraitExpanded && portraitExpandProgress.value <= 0.05f) {
+        minimizePlayerAction()
     }
 
     BackHandler(enabled = isPortraitExpanded || portraitExpandProgress.value > 0.05f) {
@@ -765,19 +791,28 @@ fun VideoPlayerScreen(
                     }
                 },
                 onSwipeDownDrag = { deltaY ->
-                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f) {
+                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f && !isMinimizingTransition) {
                         coroutineScope.launch {
-                            dragOffsetY.snapTo((dragOffsetY.value + deltaY).coerceAtLeast(0f))
+                            dragOffsetY.snapTo((dragOffsetY.value + deltaY).coerceIn(0f, maxDockDistancePx))
                         }
                     }
                 },
                 onSwipeDownEnd = { accumulatedDy ->
-                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f) {
+                    if (!isLandscapeMode && !latestIsPortraitExpanded && portraitExpandProgress.value < 0.05f && !isMinimizingTransition) {
                         coroutineScope.launch {
-                            if (dragOffsetY.value > minimizeThresholdPx || accumulatedDy > 40f) {
-                                latestOnBackClick()
+                            if (dragOffsetY.value > minimizeThresholdPx || accumulatedDy > 42f) {
+                                isMinimizingTransition = true
+                                try {
+                                    dragOffsetY.animateTo(
+                                        targetValue = maxDockDistancePx,
+                                        animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                    )
+                                } finally {
+                                    latestOnBackClick()
+                                    isMinimizingTransition = false
+                                }
                             } else {
-                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow))
+                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
                             }
                         }
                     }
@@ -860,8 +895,8 @@ fun VideoPlayerScreen(
                     Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        // PORTRAIT VIDEO PLAYER VIEW (Expands from 16:9 to Fullscreen Portrait)
-                        val miniDragCornerShape = remember { RoundedCornerShape(14.dp) }
+                        // PORTRAIT VIDEO PLAYER VIEW (Expands from 16:9 to Fullscreen Portrait, or glides to bottom-right Mini-Player)
+                        val miniDragCornerShape = RoundedCornerShape((dragFraction * 18f).dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -872,14 +907,14 @@ fun VideoPlayerScreen(
                                         translationX = playerTranslationX
                                         scaleX = playerScale
                                         scaleY = playerScale
-                                        transformOrigin = TransformOrigin(0.5f, 0.0f)
-                                        if (dragFraction > 0.02f) {
+                                        transformOrigin = TransformOrigin(0.0f, 0.0f)
+                                        if (dragFraction > 0.01f) {
                                             shape = miniDragCornerShape
                                             clip = true
                                         } else {
                                             clip = false
                                         }
-                                        alpha = if (dragFraction > 0.95f) 1.0f - ((dragFraction - 0.95f) * 20f).coerceIn(0f, 1f) else 1.0f
+                                        alpha = 1.0f
                                     }
                                 }
                                 .background(Color.Black),
@@ -947,12 +982,13 @@ fun VideoPlayerScreen(
                                     com.example.ui.player.GlobalPlayerManager.selectCaptionOption(it)
                                 },
                                 onTitleDrag = { deltaY ->
-                                    if (deltaY > 0f) {
-                                        val deltaFraction = deltaY / maxExpandPx
-                                        coroutineScope.launch {
-                                            portraitExpandProgress.snapTo((portraitExpandProgress.value + deltaFraction).coerceIn(0f, 1f))
+                                    if (!isPortraitExpanded && portraitExpandProgress.value <= 0.01f) {
+                                        if (deltaY > 0f || dragOffsetY.value > 0f) {
+                                            coroutineScope.launch {
+                                                dragOffsetY.snapTo((dragOffsetY.value + deltaY).coerceIn(0f, maxDockDistancePx))
+                                            }
                                         }
-                                    } else if (portraitExpandProgress.value > 0f) {
+                                    } else if (deltaY > 0f || portraitExpandProgress.value > 0f) {
                                         val deltaFraction = deltaY / maxExpandPx
                                         coroutineScope.launch {
                                             portraitExpandProgress.snapTo((portraitExpandProgress.value + deltaFraction).coerceIn(0f, 1f))
@@ -961,7 +997,13 @@ fun VideoPlayerScreen(
                                 },
                                 onTitleDragEnd = { accumulatedDy ->
                                     coroutineScope.launch {
-                                        if (portraitExpandProgress.value > 0.22f || accumulatedDy > 35f) {
+                                        if (dragOffsetY.value > 0f) {
+                                            if (dragOffsetY.value > minimizeThresholdPx || accumulatedDy > 42f) {
+                                                minimizePlayerAction()
+                                            } else {
+                                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
+                                            }
+                                        } else if (portraitExpandProgress.value > 0.22f || (isPortraitExpanded && accumulatedDy > 35f)) {
                                             isPortraitExpanded = true
                                             portraitExpandProgress.animateTo(
                                                 1f,

@@ -86,12 +86,8 @@ object RutubeProvider {
         )
     }
 
-    suspend fun getHome(limit: Int = 25, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
-        val items = mutableListOf<VideoItem>()
-        val safePage = page.coerceAtLeast(1)
-        val catId = FEED_CATEGORY_IDS[(safePage - 1) % FEED_CATEGORY_IDS.size]
-        val catPage = ((safePage - 1) / FEED_CATEGORY_IDS.size) + 1
-
+    private fun fetchCategoryPage(catId: Int, catPage: Int, limit: Int): List<VideoItem> {
+        val result = mutableListOf<VideoItem>()
         try {
             val url = "https://rutube.ru/api/video/category/$catId/?page=$catPage"
             val req = Request.Builder()
@@ -110,21 +106,35 @@ object RutubeProvider {
                             for (i in 0 until arr.length()) {
                                 val obj = arr.optJSONObject(i) ?: continue
                                 val item = parseVideoItemFromJson(obj) ?: continue
-                                items.add(item)
-                                if (items.size >= limit) break
+                                result.add(item)
+                                if (result.size >= limit) break
                             }
                         }
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "RuTube getHome category failed: ${e.message}")
+            Log.w(TAG, "RuTube getHome category $catId failed: ${e.message}")
+        }
+        return result
+    }
+
+    suspend fun getHome(limit: Int = 25, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val catId1 = FEED_CATEGORY_IDS[(safePage - 1) % FEED_CATEGORY_IDS.size]
+        val catId2 = FEED_CATEGORY_IDS[safePage % FEED_CATEGORY_IDS.size]
+        val catPage = ((safePage - 1) / FEED_CATEGORY_IDS.size) + 1
+
+        val items = coroutineScope {
+            val d1 = async { fetchCategoryPage(catId1, catPage, limit) }
+            val d2 = async { fetchCategoryPage(catId2, catPage, (limit / 2).coerceAtLeast(10)) }
+            (d1.await() + d2.await())
         }
 
         if (items.isEmpty()) {
-            return@withContext search("trending", limit, safePage)
+            return@withContext search("video", limit, safePage)
         }
-        items.distinctBy { extractVideoId(it.id) }
+        items.distinctBy { extractVideoId(it.id) }.take(limit)
     }
 
     suspend fun search(query: String, limit: Int = 25, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -198,47 +208,46 @@ object RutubeProvider {
             "Referer" to "https://rutube.ru/"
         )
 
-        coroutineScope {
-            // Fetch native play/options API concurrently with yt-dlp so fallback is instantaneous if needed
-            val nativeDeferred = async {
-                withTimeoutOrNull(4500L) { fetchNativePlayOptions(videoId, canonicalUrl, rutubeHeaders) }
-            }
+        val requestedId = urlOrId.trim().ifBlank { canonicalUrl }
 
-            if (context != null) {
-                try {
-                    Log.i(TAG, "Resolving RuTube via yt-dlp: $canonicalUrl")
-                    val ytDlpRes = withTimeoutOrNull(8500L) {
-                        YtDlpResolver.extractStreamInfo(context, canonicalUrl)
-                    }
-                    if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
-                        ytDlpRes.streamData.availableStreamOptions.isNotEmpty()
-                    ) {
-                        val nativeData = nativeDeferred.await()
-                        val data = ytDlpRes.streamData
-                        val mergedOptions = (data.availableStreamOptions + (nativeData?.availableStreamOptions ?: emptyList()))
-                            .distinctBy { it.videoUrl ?: it.qualityLabel }
-                        val primary = data.selectedStreamOption ?: mergedOptions.first()
-                        return@coroutineScope data.copy(
-                            videoId = canonicalUrl,
-                            videoUrl = primary.videoUrl ?: data.videoUrl,
-                            title = data.title.takeIf { it.isNotBlank() && it != "Video" } ?: nativeData?.title ?: "RuTube Video",
-                            channelName = data.channelName.takeIf { it.isNotBlank() } ?: nativeData?.channelName ?: "RuTube",
-                            channelAvatarUrl = data.channelAvatarUrl ?: nativeData?.channelAvatarUrl,
-                            thumbnailUrl = data.thumbnailUrl?.takeIf { it.isNotBlank() } ?: nativeData?.thumbnailUrl,
-                            availableStreamOptions = mergedOptions,
-                            selectedStreamOption = primary,
-                            hlsUrl = data.hlsUrl ?: nativeData?.hlsUrl,
-                            providerId = PROVIDER_ID,
-                            headers = if (primary.headers.isNotEmpty()) primary.headers else rutubeHeaders
-                        )
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "yt-dlp RuTube extraction fallback triggered: ${e.message}")
-                }
-            }
-
-            return@coroutineScope nativeDeferred.await()
+        // 1. Fast path: Native RuTube play/options JSON API (~300ms response, adaptive HLS m3u8)
+        val nativeData = withTimeoutOrNull(4200L) {
+            fetchNativePlayOptions(videoId, requestedId, rutubeHeaders)
         }
+        if (nativeData != null && nativeData.availableStreamOptions.isNotEmpty()) {
+            return@withContext nativeData
+        }
+
+        // 2. Fallback: yt-dlp extraction if native options endpoint is unavailable or restricted
+        if (context != null) {
+            try {
+                Log.i(TAG, "Resolving RuTube via yt-dlp fallback: $canonicalUrl")
+                val ytDlpRes = withTimeoutOrNull(9500L) {
+                    YtDlpResolver.extractStreamInfo(context, canonicalUrl)
+                }
+                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
+                    ytDlpRes.streamData.availableStreamOptions.isNotEmpty()
+                ) {
+                    val data = ytDlpRes.streamData
+                    val primary = data.selectedStreamOption ?: data.availableStreamOptions.first()
+                    return@withContext data.copy(
+                        videoId = requestedId,
+                        videoUrl = primary.videoUrl ?: data.videoUrl,
+                        title = data.title.takeIf { it.isNotBlank() && it != "Video" } ?: "RuTube Video",
+                        channelName = data.channelName.takeIf { it.isNotBlank() } ?: "RuTube",
+                        availableStreamOptions = data.availableStreamOptions,
+                        selectedStreamOption = primary,
+                        providerId = PROVIDER_ID,
+                        headers = if (primary.headers.isNotEmpty()) primary.headers else rutubeHeaders
+                    )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(TAG, "yt-dlp RuTube extraction fallback note: ${e.message}")
+            }
+        }
+
+        return@withContext null
     }
 
     private fun fetchNativePlayOptions(

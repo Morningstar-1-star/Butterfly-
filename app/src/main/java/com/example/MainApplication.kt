@@ -63,16 +63,19 @@ class MainApplication : Application() {
                 Log.w("MainApplication", "PlaybackResumeManager warmup note: ${e.message}")
             }
             try {
-                // Pre-warm ExoPlayer media disk cache & yt-dlp off main thread so first tap plays faster
-                com.example.ui.player.cache.MediaCacheManager.getCache(this@MainApplication)
-                YtDlpResolver.prewarm(this@MainApplication)
-            } catch (_: Exception) {}
-            try {
                 // Pre-warm DNS queries in background thread for instant thumbnail & media streaming
+                java.net.InetAddress.getAllByName("www.youtube.com")
                 java.net.InetAddress.getAllByName("i.ytimg.com")
                 java.net.InetAddress.getAllByName("yt3.ggpht.com")
                 java.net.InetAddress.getAllByName("googlevideo.com")
+                java.net.InetAddress.getAllByName("rutube.ru")
             } catch (_: Exception) {}
+            try {
+                // Pre-warm ExoPlayer media disk cache off main thread; defer heavy yt-dlp Python extraction until after Home feed loads
+                com.example.ui.player.cache.MediaCacheManager.getCache(this@MainApplication)
+                kotlinx.coroutines.delay(12_000L)
+                YtDlpResolver.prewarm(this@MainApplication)
+            } catch (_: Throwable) {}
         }
 
         // Configure YouTube Proof-of-Origin Token Provider for NewPipe extractor

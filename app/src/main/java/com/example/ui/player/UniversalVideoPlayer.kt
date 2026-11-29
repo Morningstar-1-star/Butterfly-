@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -462,13 +463,16 @@ fun UniversalVideoPlayer(
 
     var lastTapTimestamp by remember { mutableLongStateOf(0L) }
     var lastTapPosition by remember { mutableStateOf(Offset.Zero) }
+    var playerLayoutCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
 
     Box(
         modifier = playerContainerModifier
+            .onGloballyPositioned { playerLayoutCoords = it }
             .pointerInput(isLandscape, isPortraitExpanded, doubleTapSeekIntervalSecs, enableTopSpeedGesture, enableSlideToSeek, seekHapticsEnabled) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startPos = down.position
+                    val rootStartPos = playerLayoutCoords?.localToRoot(startPos) ?: startPos
                     val startTime = System.currentTimeMillis()
                     val touchSlop = viewConfiguration.touchSlop
                     var hasPassedSlop = false
@@ -528,9 +532,10 @@ fun UniversalVideoPlayer(
                         if (isPinching) continue
 
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val currentPos = change.position
-                        val dx = currentPos.x - startPos.x
-                        val dy = currentPos.y - startPos.y
+                        val localCurrentPos = change.position
+                        val rootCurrentPos = playerLayoutCoords?.localToRoot(localCurrentPos) ?: localCurrentPos
+                        val dx = rootCurrentPos.x - rootStartPos.x
+                        val dy = rootCurrentPos.y - rootStartPos.y
                         val distSq = dx * dx + dy * dy
 
                         if (!hasPassedSlop && distSq > touchSlop * touchSlop) {
@@ -545,8 +550,8 @@ fun UniversalVideoPlayer(
                             }
 
                             change.consume()
-                            val dragAmountX = currentPos.x - (startPos.x + accumulatedDx)
-                            val dragAmountY = currentPos.y - (startPos.y + accumulatedDy)
+                            val dragAmountX = rootCurrentPos.x - (rootStartPos.x + accumulatedDx)
+                            val dragAmountY = rootCurrentPos.y - (rootStartPos.y + accumulatedDy)
                             accumulatedDx += dragAmountX
                             accumulatedDy += dragAmountY
                             val absDx = kotlin.math.abs(accumulatedDx)
@@ -558,7 +563,7 @@ fun UniversalVideoPlayer(
 
                             // Swipe down to minimize in portrait mode (only when NOT expanded and not speed gesture)
                             if (!isLandscape && !isPortraitExpanded && !isDraggingHorizontally && !isDraggingSpeed && (onSwipeDownDrag != null || onBackClick != null)) {
-                                if (isSwipingDownToMinimize || (accumulatedDy > 8f && accumulatedDy > absDx * 1.1f)) {
+                                if (isSwipingDownToMinimize || (accumulatedDy > 8f && accumulatedDy > absDx * 1.05f)) {
                                     isSwipingDownToMinimize = true
                                     onSwipeDownDrag?.invoke(dragAmountY)
                                     continue

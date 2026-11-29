@@ -91,7 +91,6 @@ object YouTubeExtractorHelper {
     suspend fun fetchYouTubeTrending(context: Context? = null, page: Int = 1, forceRefresh: Boolean = false): List<VideoItem> = withContext(Dispatchers.IO) {
         val combinedTrending = mutableListOf<VideoItem>()
 
-        // Step 1: NewPipe Trending Kiosk + Parallel Topic Search for rich YouTube pool
         val trendingQueries = listOf(
             "trending music",
             "trending gaming",
@@ -101,78 +100,47 @@ object YouTubeExtractorHelper {
             "popular podcasts",
             "trending sports highlights"
         )
-        val primaryQuery = trendingQueries[((page - 1).coerceAtLeast(0) + if (forceRefresh) (1..trendingQueries.size).random() else 0) % trendingQueries.size]
+        val baseIndex = ((page - 1).coerceAtLeast(0) + if (forceRefresh) (1..trendingQueries.size).random() else 0) % trendingQueries.size
+        val primaryQuery = trendingQueries[baseIndex]
+        val secondaryQuery = trendingQueries[(baseIndex + 1) % trendingQueries.size]
 
         coroutineScope {
-            val kioskDeferred = if (page <= 1 && !forceRefresh) {
-                async {
-                    try {
-                        ensureNewPipeInitialized()
-                        val kioskInfo = withTimeoutOrNull(2500L) {
-                            org.schabi.newpipe.extractor.kiosk.KioskInfo.getInfo(
-                                ServiceList.YouTube,
-                                "Trending"
-                            )
-                        }
-                        kioskInfo?.relatedItems?.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
-                            ?.mapNotNull { item ->
-                                val vId = when {
-                                    item.url.contains("v=") -> item.url.substringAfter("v=").substringBefore("&").substringBefore("?")
-                                    item.url.contains("youtu.be/") -> item.url.substringAfter("youtu.be/").substringBefore("?").substringBefore("&")
-                                    item.url.length == 11 -> item.url
-                                    else -> item.url.substringAfterLast("/").takeIf { it.length == 11 }
-                                }
-                                if (vId.isNullOrBlank()) return@mapNotNull null
-                                val rawThumb = item.thumbnails?.firstOrNull()?.url
-                                val thumb = if (!rawThumb.isNullOrBlank()) rawThumb else "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
-                                val uploaderAvatar = try { item.uploaderAvatars?.firstOrNull()?.url } catch (_: Exception) { null }
-                                val uploaderUrl = try { item.uploaderUrl } catch (_: Exception) { null }
-                                val shortDesc = try { item.shortDescription } catch (_: Exception) { null }
-                                val uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toString()
-                                val videoItem = VideoItem(
-                                    id = vId,
-                                    title = item.name ?: "YouTube Video",
-                                    uploaderName = item.uploaderName ?: "YouTube",
-                                    uploaderUrl = uploaderUrl,
-                                    uploaderAvatarUrl = uploaderAvatar,
-                                    viewCount = item.viewCount,
-                                    durationSeconds = item.duration,
-                                    uploadDate = uploadDate,
-                                    thumbnailUrl = thumb,
-                                    description = shortDesc,
-                                    providerId = "youtube"
-                                )
-                                if (com.example.util.LanguageFilterHelper.isAllowedVideoItem(videoItem)) videoItem else null
-                            } ?: emptyList()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "NewPipe trending kiosk fetch note: ${e.message}")
-                        emptyList()
-                    }
-                }
-            } else null
-
-            val searchDeferred = async {
+            val primaryDeferred = async {
                 try {
-                    withTimeoutOrNull(2800L) {
-                        searchYouTube(primaryQuery, context).take(22)
+                    withTimeoutOrNull(6500L) {
+                        searchYouTube(primaryQuery, context = null, allowYtDlpFallback = false).take(22)
                     } ?: emptyList()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Dynamic trending search fallback note: ${e.message}")
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w(TAG, "Primary trending search note: ${e.message}")
                     emptyList()
                 }
             }
 
-            kioskDeferred?.await()?.let { combinedTrending.addAll(it) }
-            combinedTrending.addAll(searchDeferred.await())
+            val secondaryDeferred = async {
+                try {
+                    withTimeoutOrNull(6500L) {
+                        searchYouTube(secondaryQuery, context = null, allowYtDlpFallback = false).take(18)
+                    } ?: emptyList()
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w(TAG, "Secondary trending search note: ${e.message}")
+                    emptyList()
+                }
+            }
+
+            combinedTrending.addAll(primaryDeferred.await())
+            combinedTrending.addAll(secondaryDeferred.await())
         }
 
         if (combinedTrending.isEmpty()) {
             try {
-                val fallbackResults = kotlinx.coroutines.withTimeoutOrNull(2500L) {
-                    searchYouTube("trending", context).take(20)
+                val fallbackResults = kotlinx.coroutines.withTimeoutOrNull(5500L) {
+                    searchYouTube("trending", context = null, allowYtDlpFallback = false).take(20)
                 } ?: emptyList()
                 combinedTrending.addAll(fallbackResults)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Fallback search note: ${e.message}")
             }
         }
@@ -180,7 +148,11 @@ object YouTubeExtractorHelper {
         combinedTrending.distinctBy { it.id }
     }
 
-    suspend fun searchYouTube(query: String, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
+    suspend fun searchYouTube(
+        query: String,
+        context: Context? = null,
+        allowYtDlpFallback: Boolean = true
+    ): List<VideoItem> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
 
         val cleanQuery = when {
@@ -246,19 +218,21 @@ object YouTubeExtractorHelper {
                 Log.i(TAG, "Fetched ${items.size} search results for '$cleanQuery' via NewPipe")
                 return@withContext items
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "NewPipe search failed for '$cleanQuery': ${e.message}")
         }
 
         // Step 2: yt-dlp YouTube search fallback if NewPipe fails or returns empty
-        if (context != null) {
+        if (allowYtDlpFallback && context != null) {
             try {
                 val ytDlpResults = YtDlpResolver.search(context, cleanQuery, limit = 20, providerId = "youtube")
                 if (ytDlpResults.isNotEmpty()) {
                     Log.i(TAG, "Fetched ${ytDlpResults.size} search results for '$cleanQuery' via yt-dlp fallback")
                     return@withContext ytDlpResults
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "yt-dlp search fallback note for '$cleanQuery': ${e.message}")
             }
         }
@@ -1774,7 +1748,8 @@ object YouTubeExtractorHelper {
             )
             metadataTagCache[vId] = result
             result
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "Metadata enrichment fetch note for $vId: ${e.message}")
             null
         }
