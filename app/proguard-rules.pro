@@ -2,7 +2,18 @@
 -keep class com.example.model.** { *; }
 -keep class com.example.db.** { *; }
 -keep class com.example.vega.** { *; }
--keep class com.example.supabase.** { *; }
+-keep class com.example.firebase.** { *; }
+
+# Firebase Auth, Firestore, AI Logic & Credential Manager
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName *;
+    @com.google.firebase.firestore.DocumentId *;
+    @com.google.firebase.firestore.ServerTimestamp *;
+}
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.firebase.**
+-dontwarn io.grpc.**
 
 # Chaquopy / Python runtime
 -keep class com.chaquo.python.** { *; }

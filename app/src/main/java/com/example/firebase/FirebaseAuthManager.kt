@@ -105,7 +105,7 @@ object FirebaseAuthManager {
             onUnauthenticated()
             return
         }
-        if (clientId.isBlank()) {
+        if (clientId.isBlank() || clientId.startsWith("000000000000-")) {
             onUnauthenticated()
             return
         }
@@ -167,6 +167,12 @@ object FirebaseAuthManager {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
             val msg = "Google Sign-In configuration missing: default_web_client_id not found"
+            _authError.value = msg
+            onAuthError(msg)
+            return
+        }
+        if (clientId.isBlank() || clientId.startsWith("000000000000-")) {
+            val msg = "Firebase config missing in this CI build. Add GOOGLE_SERVICES_JSON secret in GitHub repository settings to enable Google Sign-In."
             _authError.value = msg
             onAuthError(msg)
             return
