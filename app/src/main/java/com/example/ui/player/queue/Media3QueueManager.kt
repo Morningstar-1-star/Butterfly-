@@ -183,8 +183,8 @@ class Media3QueueManager(
                         kotlinx.coroutines.withTimeoutOrNull(12_000L) {
                             YtDlpResolver.extractStreamInfo(appContext, vid)
                         } ?: YouTubeExtractorHelper.ExtractionResult.Error(
-                            com.example.extractor.ExtractorErrorDetails(
-                                com.example.extractor.ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                            com.example.model.ExtractorErrorDetails(
+                                com.example.model.ExtractorErrorType.NO_PLAYABLE_STREAMS,
                                 "Stream resolution timed out",
                                 "TimeoutException",
                                 "yt-dlp timed out after 12s",

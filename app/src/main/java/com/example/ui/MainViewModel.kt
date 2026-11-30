@@ -6264,7 +6264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isYtId && (currentMatch == null || currentMatch.title == cleanIdOrUrl)) {
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    val client = com.example.network.NetworkManager.apiClient
+                    val client = com.example.util.NetworkManager.apiClient
                     val req = okhttp3.Request.Builder()
                         .url("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$cleanIdOrUrl&format=json")
                         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
