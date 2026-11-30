@@ -1,6 +1,7 @@
 package com.example.db
 
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "watch_history", indices = [Index(value = ["timestamp"])])
 data class WatchHistoryEntity(

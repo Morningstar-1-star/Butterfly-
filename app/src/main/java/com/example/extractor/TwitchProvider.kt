@@ -3,6 +3,7 @@ package com.example.extractor
 import android.content.Context
 import android.util.Log
 import com.example.model.PlayableStreamOption
+import com.example.model.ProviderType
 import com.example.model.StreamData
 import com.example.model.VideoItem
 import com.example.model.parseDurationToSeconds

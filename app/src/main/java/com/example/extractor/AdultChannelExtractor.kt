@@ -256,7 +256,7 @@ object AdultChannelExtractor {
     ): ChannelDetails? {
         try {
             val brand = com.example.util.ChannelLogoHelper.getBrandInfo(channelName, fallbackAvatar)
-            val videos = Rule34VideoProvider.search(channelName, limit = 24)
+            val videos = Rule34VideoProvider.search(com.example.MainApplication.appContext, channelName, limit = 24)
 
             val realAvatar = fallbackAvatar
                 ?: videos.firstOrNull { !it.uploaderAvatarUrl.isNullOrBlank() }?.uploaderAvatarUrl

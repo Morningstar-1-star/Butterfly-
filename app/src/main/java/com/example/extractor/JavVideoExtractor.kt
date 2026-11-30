@@ -315,9 +315,8 @@ object JavVideoExtractor {
         val res1 = try { d1.await() } catch (_: Exception) { emptyList() }
         val res2 = try { d2.await() } catch (_: Exception) { emptyList() }
         val res3 = try { d3.await() } catch (_: Exception) { emptyList() }
-        val res4 = try { d4.await() } catch (_: Exception) { emptyList() }
 
-        val combined = (res0 + res1 + res2 + res3 + res4).distinctBy { it.id }
+        val combined = (res0 + res1 + res2 + res3).distinctBy { it.id }
         if (combined.isNotEmpty()) {
             combined.take(limit)
         } else {

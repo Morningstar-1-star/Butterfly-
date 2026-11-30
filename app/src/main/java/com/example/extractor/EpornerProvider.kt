@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -283,14 +285,14 @@ object EpornerProvider {
         isHls: Boolean,
         noSniProbeClient: OkHttpClient,
         standardProbeClient: OkHttpClient
-    ): ProbedStream? = kotlinx.coroutines.coroutineScope {
+    ): ProbedStream? = coroutineScope {
         // Probe standard SNI and No-SNI bypass concurrently (~2.5x faster than sequential fallback)
-        val stdDef = kotlinx.coroutines.async(Dispatchers.IO) {
+        val stdDef = async(Dispatchers.IO) {
             kotlinx.coroutines.withTimeoutOrNull(4500L) {
                 probeStreamWithClient(standardProbeClient, url, headers, isHls, "standard")
             }
         }
-        val noSniDef = kotlinx.coroutines.async(Dispatchers.IO) {
+        val noSniDef = async(Dispatchers.IO) {
             kotlinx.coroutines.withTimeoutOrNull(4500L) {
                 probeStreamWithClient(noSniProbeClient, url, headers, isHls, "nosni")
             }

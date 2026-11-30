@@ -19,6 +19,8 @@ import com.example.model.PlayableStreamOption
 import com.example.model.ProviderType
 import com.example.util.StreamCategorizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 object TMDBEmbedExtractorEngine {
@@ -53,9 +55,9 @@ object TMDBEmbedExtractorEngine {
 
         Log.d(TAG, "Starting TMDB Embed extraction for ${request.title} (${request.tmdbId}). Target: ${specificSource?.displayName ?: "Auto"}. Prioritized sources: ${sourceOrder.map { it.id }}")
 
-        val extractedBySource = kotlinx.coroutines.coroutineScope {
+        val extractedBySource = coroutineScope {
             sourceOrder.map { source ->
-                kotlinx.coroutines.async(Dispatchers.IO) {
+                async(Dispatchers.IO) {
                     kotlinx.coroutines.withTimeoutOrNull(8500L) {
                         try {
                             val streams = when (source) {

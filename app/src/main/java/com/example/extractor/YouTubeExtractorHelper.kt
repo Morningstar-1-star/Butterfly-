@@ -494,7 +494,15 @@ object YouTubeExtractorHelper {
                         ytRes.streamData.copy(providerId = EpornerProvider.PROVIDER_ID)
                     )
                 }
-                return@withContext ytRes
+                return@withContext ytRes ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                        "Eporner resolution timed out",
+                        "Timeout",
+                        "Timed out",
+                        urlOrId
+                    )
+                )
             }
         }
 
@@ -513,7 +521,15 @@ object YouTubeExtractorHelper {
                         rtYtdl.streamData.copy(providerId = RutubeProvider.PROVIDER_ID)
                     )
                 }
-                return@withContext rtYtdl
+                return@withContext rtYtdl ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                        "RuTube resolution timed out",
+                        "Timeout",
+                        "Timed out",
+                        urlOrId
+                    )
+                )
             }
         }
 

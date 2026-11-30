@@ -6332,7 +6332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(getApplication(), tmdbReq)
                                 } catch (_: Exception) { emptyList() }
                             }
-                            val nuvioJob = if (nuvioRepository.isMasterEnabled.value) {
+                            val nuvioJob: kotlinx.coroutines.Deferred<List<PlayableStreamOption>>? = if (nuvioRepository.isMasterEnabled.value) {
                                 async {
                                     try {
                                         com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(getApplication(), tmdbReq)

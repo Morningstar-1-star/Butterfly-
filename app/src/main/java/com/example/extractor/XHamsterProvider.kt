@@ -709,9 +709,13 @@ object XHamsterProvider {
                     YtDlpResolver.extractStreamInfo(context, targetUrl)
                 }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
+                    val fallbackHeaders = mapOf(
+                        "User-Agent" to DEFAULT_UA,
+                        "Referer" to "https://xhamster.com/"
+                    )
                     return@withContext ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
-                        headers = headers
+                        headers = ytdlResult.streamData.headers.ifEmpty { fallbackHeaders }
                     )
                 }
             } catch (e: Exception) {

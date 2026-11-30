@@ -1983,13 +1983,14 @@ fun QueueSection(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                             ) {
+                                val itemContext = androidx.compose.ui.platform.LocalContext.current
                                 val relThumbUrl = item.thumbnailUrl?.takeIf { it.isNotBlank() }
                                     ?: if (item.id.length == 11 && !item.id.contains("/") && !item.id.contains(":")) {
                                         "https://i.ytimg.com/vi/${item.id}/hqdefault.jpg"
                                     } else null
-                                val relThumbReq = remember(relThumbUrl, context) {
+                                val relThumbReq = remember(relThumbUrl, itemContext) {
                                     com.example.util.ThumbnailOptimizer.buildThumbnailRequest(
-                                        context = context,
+                                        context = itemContext,
                                         url = relThumbUrl,
                                         crossfadeMillis = 80,
                                         preferCompact = true
