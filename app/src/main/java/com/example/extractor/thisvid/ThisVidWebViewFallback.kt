@@ -134,9 +134,11 @@ object ThisVidWebViewFallback {
                 webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                         Log.w(TAG, "ThisVid WebView renderer process gone, cleaning up")
-                        Handler(Looper.getMainLooper()).post {
-                            cleanupWebView()
-                            if (continuation.isActive) continuation.resume(null)
+                        if (isResolved.compareAndSet(false, true)) {
+                            Handler(Looper.getMainLooper()).post {
+                                cleanupWebView()
+                                if (continuation.isActive) continuation.resume(null)
+                            }
                         }
                         return true
                     }

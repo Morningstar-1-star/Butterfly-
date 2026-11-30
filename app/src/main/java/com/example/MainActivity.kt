@@ -8,32 +8,21 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
-import coil.Coil
-import coil.ImageLoader
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
-import coil.request.CachePolicy
 import androidx.core.animation.doOnEnd
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import android.content.Intent
-import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.example.firebase.FirebaseAuthManager
 import com.example.firebase.configureAppCheck
 import com.example.ui.MainViewModel
 import com.example.ui.animation.ButterflyOpeningAnimation
-import com.example.ui.components.WhatsNewDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.example.util.WhatsNewManager
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -128,7 +117,6 @@ class MainActivity : ComponentActivity() {
             val accentColor by viewModel.accentColor.collectAsState()
             val showOpeningAnimation by viewModel.showOpeningAnimation.collectAsState()
             val isOpeningAnimationEnabled by viewModel.isOpeningAnimationEnabled.collectAsState()
-            val openingAnimationStyle by viewModel.openingAnimationStyle.collectAsState()
             MyApplicationTheme(
                 themeMode = themeMode,
                 accentColor = accentColor

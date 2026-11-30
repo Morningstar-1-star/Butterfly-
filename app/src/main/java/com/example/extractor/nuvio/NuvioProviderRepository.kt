@@ -230,42 +230,44 @@ class NuvioProviderRepository(private val context: Context) {
         try {
             val client = com.example.util.NetworkManager.scraperClient.newBuilder().connectTimeout(10, TimeUnit.SECONDS).build()
             val req = Request.Builder().url(MANIFEST_URL).header("User-Agent", "Butterfly-Nuvio").build()
-            val resp = client.newCall(req).execute()
-            if (resp.isSuccessful) {
-                val body = resp.body?.string() ?: return@withContext 0
-                val json = JSONObject(body)
-                val scrapers = json.optJSONArray("scrapers") ?: return@withContext 0
-                var count = 0
-                val current = _installedProviders.value.toMutableList()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string() ?: return@withContext 0
+                    val json = JSONObject(body)
+                    val scrapers = json.optJSONArray("scrapers") ?: return@withContext 0
+                    var count = 0
+                    val current = _installedProviders.value.toMutableList()
 
-                for (i in 0 until scrapers.length()) {
-                    val s = scrapers.getJSONObject(i)
-                    val sId = s.optString("id", "")
-                    if (sId.isNotBlank()) {
-                        val existingIdx = current.indexOfFirst { it.id == sId }
-                        if (existingIdx >= 0) {
-                            current[existingIdx] = current[existingIdx].copy(
-                                version = s.optString("version", current[existingIdx].version),
-                                description = s.optString("description", current[existingIdx].description)
-                            )
-                        } else {
-                            current.add(
-                                InstalledNuvioProvider(
-                                    id = sId,
-                                    name = s.optString("name", sId),
-                                    description = s.optString("description", ""),
-                                    version = s.optString("version", "1.0.0"),
-                                    author = s.optString("author", "Nuvio Team"),
-                                    isEnabled = true,
-                                    isInstalled = true
+                    for (i in 0 until scrapers.length()) {
+                        val s = scrapers.getJSONObject(i)
+                        val sId = s.optString("id", "")
+                        if (sId.isNotBlank()) {
+                            val existingIdx = current.indexOfFirst { it.id == sId }
+                            if (existingIdx >= 0) {
+                                current[existingIdx] = current[existingIdx].copy(
+                                    version = s.optString("version", current[existingIdx].version),
+                                    description = s.optString("description", current[existingIdx].description)
                                 )
-                            )
+                                count++
+                            } else {
+                                current.add(
+                                    InstalledNuvioProvider(
+                                        id = sId,
+                                        name = s.optString("name", sId),
+                                        description = s.optString("description", ""),
+                                        version = s.optString("version", "1.0.0"),
+                                        author = s.optString("author", "Nuvio Team"),
+                                        isEnabled = true,
+                                        isInstalled = true
+                                    )
+                                )
+                                count++
+                            }
                         }
-                        count++
                     }
+                    if (count > 0) saveProviders(current)
+                    return@withContext count
                 }
-                saveProviders(current)
-                return@withContext count
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error syncing Nuvio manifest: ${e.message}")

@@ -57,6 +57,10 @@ object VegaProviderClient {
         .followSslRedirects(true)
         .build()
 
+    private val slowClient: OkHttpClient = client.newBuilder()
+        .readTimeout(55, TimeUnit.SECONDS)
+        .build()
+
     private suspend fun Call.executeCancellable(): Response = suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation {
             try {
@@ -390,10 +394,6 @@ object VegaProviderClient {
                 .append("&vega=").append(URLEncoder.encode(vegaProviders, enc))
             if (tmdbId.isNotBlank()) sb.append("&tmdbId=").append(URLEncoder.encode(tmdbId, enc))
             val req = Request.Builder().url(sb.toString()).header("Accept", "application/json").build()
-            val slowClient = client.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(55, TimeUnit.SECONDS)
-                .build()
             slowClient.newCall(req).executeCancellable().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
                 val root = JSONObject(body)
@@ -431,10 +431,6 @@ object VegaProviderClient {
                 sb.append("&providers=").append(URLEncoder.encode(providerId, StandardCharsets.UTF_8.name()))
             }
             val req = Request.Builder().url(sb.toString()).header("Accept", "application/json").build()
-            val slowClient = client.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(55, TimeUnit.SECONDS)
-                .build()
             slowClient.newCall(req).executeCancellable().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
                 val root = JSONObject(body)
@@ -494,12 +490,13 @@ object VegaProviderClient {
                     val streamsArr = root.optJSONArray("streams") ?: JSONArray()
                     val streams = parseStreamsArray(streamsArr)
                     if (streams.isNotEmpty()) {
+                        val posterUrl = root.optString("poster").ifBlank { root.optString("image") }.trim().ifBlank { null }
                         val meta = VegaMetaResult(
                             title = root.optString("title", cleanInput),
                             synopsis = root.optString("sourceTitle", ""),
-                            image = null,
-                            poster = null,
-                            imdbId = "",
+                            image = posterUrl,
+                            poster = posterUrl,
+                            imdbId = root.optString("imdbId", ""),
                             type = root.optString("type", "movie"),
                             linkList = emptyList()
                         )

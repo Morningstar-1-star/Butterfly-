@@ -196,12 +196,13 @@ object TubiTvProvider {
                 }.build())
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val jsonStr = response.body?.string() ?: ""
-                if (jsonStr.isNotBlank()) {
-                    val parsed = parseTubiApiResponse(jsonStr)
-                    list.addAll(parsed)
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val jsonStr = response.body?.string() ?: ""
+                    if (jsonStr.isNotBlank()) {
+                        val parsed = parseTubiApiResponse(jsonStr)
+                        list.addAll(parsed)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -221,12 +222,13 @@ object TubiTvProvider {
                 }.build())
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val jsonStr = response.body?.string() ?: ""
-                if (jsonStr.isNotBlank()) {
-                    val parsed = parseTubiApiResponse(jsonStr)
-                    list.addAll(parsed.take(limitPerCat))
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val jsonStr = response.body?.string() ?: ""
+                    if (jsonStr.isNotBlank()) {
+                        val parsed = parseTubiApiResponse(jsonStr)
+                        list.addAll(parsed.take(limitPerCat))
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -571,7 +573,9 @@ object TubiTvProvider {
         // 2. yt-dlp Extractor with native client emulation (Preserve exact signed HLS URL + headers)
         if (context != null && !isYouTubeId && !isYouTubeUrl) {
             try {
-                val ytdlRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success && ytdlRes.streamData.availableStreamOptions.isNotEmpty()) {
                     Log.i(TAG, "Resolved genuine stream via yt-dlp for $targetUrl")
                     // CRITICAL: Do NOT overwrite yt-dlp's exact returned headers with custom defaultHeaders!
@@ -634,10 +638,9 @@ object TubiTvProvider {
                     }.build())
                     .build()
 
-                val response = httpClient.newCall(request).execute()
-                if (!response.isSuccessful) continue
-
-                val body = response.body?.string() ?: continue
+                val body = httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) response.body?.string() else null
+                } ?: continue
                 if (body.isBlank() || !body.startsWith("{")) continue
                 val root = JSONObject(body)
 

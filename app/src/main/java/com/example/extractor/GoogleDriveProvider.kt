@@ -216,7 +216,9 @@ object GoogleDriveProvider {
         if (context != null && (clean.contains("drive.google.com") || fileId != null)) {
             val targetDriveUrl = if (fileId != null) "https://drive.google.com/file/d/$fileId/view" else clean
             try {
-                val ytdlRes = YtDlpResolver.extractStreamInfo(context, targetDriveUrl)
+                val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetDriveUrl)
+                }
                 if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlRes.streamData.copy(
                         providerId = PROVIDER_ID,

@@ -52,8 +52,9 @@ object TMDBEmbedProvider {
             val currentProviderId = if (specificSource != null) "tmdb_${specificSource.id}" else PROVIDER_ID
             val sourceName = activeSource.displayName
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -73,7 +74,7 @@ object TMDBEmbedProvider {
                         val thumbUrl = when {
                             backdropPath.isNotBlank() && backdropPath != "null" -> "https://image.tmdb.org/t/p/w780$backdropPath"
                             posterPath.isNotBlank() && posterPath != "null" -> "https://image.tmdb.org/t/p/w500$posterPath"
-                            else -> "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800"
+                            else -> ""
                         }
 
                         val itemId = "$currentProviderId:$mediaType:$tmdbId"
@@ -141,8 +142,9 @@ object TMDBEmbedProvider {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -163,7 +165,7 @@ object TMDBEmbedProvider {
                         val thumbUrl = when {
                             backdropPath.isNotBlank() && backdropPath != "null" -> "https://image.tmdb.org/t/p/w780$backdropPath"
                             posterPath.isNotBlank() && posterPath != "null" -> "https://image.tmdb.org/t/p/w500$posterPath"
-                            else -> "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800"
+                            else -> ""
                         }
 
                         val itemId = "$currentProviderId:$mediaType:$tmdbId"
@@ -432,8 +434,9 @@ object TMDBEmbedProvider {
                 try {
                     val vUrl = "https://api.themoviedb.org/3/$mediaType/$tmdbId/videos?api_key=$apiKey"
                     val vReq = Request.Builder().url(vUrl).header("User-Agent", "Mozilla/5.0").build()
-                    val vResp = httpClient.newCall(vReq).execute()
-                    val vBody = vResp.body?.string().orEmpty()
+                    val vBody = httpClient.newCall(vReq).execute().use { vResp ->
+                        if (vResp.isSuccessful) vResp.body?.string().orEmpty() else ""
+                    }
                     if (vBody.contains("results")) {
                         val vResults = JSONObject(vBody).optJSONArray("results")
                         if (vResults != null && vResults.length() > 0) {

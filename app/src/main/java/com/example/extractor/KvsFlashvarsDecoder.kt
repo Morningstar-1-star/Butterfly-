@@ -17,8 +17,8 @@ object KvsFlashvarsDecoder {
 
         try {
             // 1. var flashvars = { ... } or flashvars = { ... }
-            val jsonPattern = Regex("""(?:var\s+)?flashvars\s*=\s*\{([^}]+)\}""", RegexOption.IGNORE_CASE)
-            val jsonMatch = jsonPattern.find(html)
+            val jsonPattern = Regex("""(?:var\s+)?flashvars\s*=\s*\{(.*?)\}\s*;""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            val jsonMatch = jsonPattern.find(html) ?: Regex("""(?:var\s+)?flashvars\s*=\s*\{([^}]+)\}""", RegexOption.IGNORE_CASE).find(html)
             if (jsonMatch != null) {
                 val body = jsonMatch.groupValues[1]
                 val kvPattern = Regex("""['"]?([a-zA-Z0-9_\[\]%.-]+)['"]?\s*:\s*['"]([^'"]+)['"]""")
@@ -61,25 +61,26 @@ object KvsFlashvarsDecoder {
             }
 
             // 5. Standalone video_url / video_alt_url / video_urls extraction from HTML/script
-            val urlPatterns = listOf(
+            val mapUrlPatterns = listOf(
                 Regex("""video_urls?\[([^\]]+)\]\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-                Regex("""video_urls%5B([^%]+)%5D\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-                Regex("""video_url\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-                Regex("""video_alt_url\d*\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+                Regex("""video_urls%5B([^%]+)%5D\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
             )
-
-            for (p in urlPatterns) {
+            for (p in mapUrlPatterns) {
                 p.findAll(html).forEach { m ->
-                    if (m.groupValues.size > 2) {
-                        val quality = m.groupValues[1]
-                        val url = m.groupValues[2]
-                        params["video_urls][$quality]"] = url
-                    } else if (m.groupValues.size > 1) {
-                        val url = m.groupValues[1]
-                        params["video_url"] = url
-                    }
+                    val quality = m.groupValues[1].trim('\'', '"')
+                    val url = m.groupValues[2]
+                    params["video_urls[$quality]"] = url
                 }
             }
+            Regex("""(video_url|video_alt_url\d*)\s*[:=]\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+                .findAll(html)
+                .forEach { m ->
+                    val key = m.groupValues[1].lowercase()
+                    val url = m.groupValues[2]
+                    if (url.isNotBlank() && !params.containsKey(key)) {
+                        params[key] = url
+                    }
+                }
         } catch (e: Exception) {
             Log.w(TAG, "Error parsing flashvars: ${e.message}")
         }
@@ -112,33 +113,32 @@ object KvsFlashvarsDecoder {
             val path = uri.path ?: ""
             val urlParts = path.split("/").toMutableList()
 
-            // In KVS: path is /get_file/<storage_id>/<hash>/<dir1>/<dir2>/<filename>.mp4/
-            // urlParts[0] = "", urlParts[1] = "get_file", urlParts[2] = "<storage_id>", urlParts[3] = "<hash>"
-            if (urlParts.size > 3) {
-                val hashLength = 32
-                val origHash = urlParts[3]
-                if (origHash.length >= hashLength && licenseToken.size >= hashLength) {
-                    val hashPrefix = origHash.take(hashLength)
-                    val indices = (0 until hashLength).toMutableList()
-                    var accum = 0
-                    for (src in (hashLength - 1) downTo 0) {
-                        accum += licenseToken[src]
-                        val dest = (src + accum) % hashLength
-                        val temp = indices[src]
-                        indices[src] = indices[dest]
-                        indices[dest] = temp
-                    }
-
-                    val decodedHash = StringBuilder()
-                    for (idx in indices) {
-                        decodedHash.append(hashPrefix[idx])
-                    }
-                    urlParts[3] = decodedHash.toString() + origHash.substring(hashLength)
-
-                    val newPath = urlParts.joinToString("/")
-                    val newUri = java.net.URI(uri.scheme, uri.authority, newPath, uri.query, uri.fragment)
-                    return newUri.toString()
+            val hashLength = 32
+            val hashIdx = urlParts.indexOfFirst { seg ->
+                seg.length >= hashLength && seg.take(hashLength).all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' }
+            }
+            if (hashIdx >= 0 && licenseToken.size >= hashLength) {
+                val origHash = urlParts[hashIdx]
+                val hashPrefix = origHash.take(hashLength)
+                val indices = (0 until hashLength).toMutableList()
+                var accum = 0
+                for (src in (hashLength - 1) downTo 0) {
+                    accum += licenseToken[src]
+                    val dest = (src + accum) % hashLength
+                    val temp = indices[src]
+                    indices[src] = indices[dest]
+                    indices[dest] = temp
                 }
+
+                val decodedHash = StringBuilder()
+                for (idx in indices) {
+                    decodedHash.append(hashPrefix[idx])
+                }
+                urlParts[hashIdx] = decodedHash.toString() + origHash.substring(hashLength)
+
+                val newPath = urlParts.joinToString("/")
+                val newUri = java.net.URI(uri.scheme, uri.authority, newPath, uri.query, uri.fragment)
+                return newUri.toString()
             }
             urlWithoutPrefix
         } catch (e: Exception) {
@@ -154,9 +154,10 @@ object KvsFlashvarsDecoder {
 
         val modLicense = cleanLicense.replace('0', '1')
         val center = modLicense.length / 2
-        val frontHalf = modLicense.take(center + 1).toLongOrNull() ?: 1L
-        val backHalf = modLicense.substring(center).toLongOrNull() ?: 1L
-        val diffStr = (4 * kotlin.math.abs(frontHalf - backHalf)).toString().take(center + 1)
+        val frontHalf = modLicense.take(center + 1).toBigIntegerOrNull() ?: java.math.BigInteger.ONE
+        val backHalf = modLicense.substring(center).toBigIntegerOrNull() ?: java.math.BigInteger.ONE
+        val diff = frontHalf.subtract(backHalf).abs().multiply(java.math.BigInteger.valueOf(4L))
+        val diffStr = diff.toString().take(center + 1)
 
         val tokens = mutableListOf<Int>()
         for ((index, ch) in diffStr.withIndex()) {

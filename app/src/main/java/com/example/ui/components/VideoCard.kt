@@ -176,7 +176,7 @@ fun VideoCard(
 
     val effectiveThumbnailUrl = remember(video.thumbnailUrl, video.id, video.providerId) {
         val raw = video.thumbnailUrl?.trim()
-        val optimized = com.example.util.ThumbnailOptimizer.getOptimizedThumbnailUrl(raw)
+        val optimized = com.example.util.ThumbnailOptimizer.getOptimizedThumbnailUrl(raw, preferCompact = true)
         when {
             !optimized.isNullOrBlank() && !optimized.contains("placeholder") && !optimized.contains("blank.gif") && !optimized.contains("loading.gif") -> {
                 optimized
@@ -273,10 +273,16 @@ fun VideoCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardPressScale
-                scaleY = cardPressScale
-            }
+            .then(
+                if (cardPressScale != 1f) {
+                    Modifier.graphicsLayer {
+                        scaleX = cardPressScale
+                        scaleY = cardPressScale
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .background(MaterialTheme.colorScheme.surface)
             .clickable(
                 interactionSource = cardInteractionSource,
@@ -420,7 +426,9 @@ fun VideoCard(
             }
 
             if (showProviderBadge && sourceBadge.name.isNotBlank() && !isPreviewActive) {
-                val isAdult = com.example.util.SourceTagHelper.isAdultSource(sourceBadge.providerIdKey)
+                val isAdult = remember(sourceBadge.providerIdKey) {
+                    com.example.util.SourceTagHelper.isAdultSource(sourceBadge.providerIdKey)
+                }
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)

@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -200,7 +201,7 @@ object ThisVidProvider {
 
     private fun parseDuration(text: String): Long {
         if (text.isBlank()) return 0L
-        val clean = text.replace(Regex("[^0:9:]"), "").trim()
+        val clean = text.replace(Regex("[^0-9:]"), "").trim()
         val parts = clean.split(":")
         return try {
             when (parts.size) {
@@ -220,18 +221,6 @@ object ThisVidProvider {
 
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val clean = urlOrId.trim()
-
-        // Fast resolution for Eporner cross-provider fallback items
-        if (clean.contains("thisvid:eporner:") || clean.contains("eporner")) {
-            val epId = clean.substringAfter("thisvid:eporner:").substringAfter("eporner:").removePrefix("https://www.eporner.com/video-").removeSuffix("/").trim('/')
-            val epStream = EpornerProvider.getStreamData(epId, context)
-            if (epStream != null) {
-                return@withContext epStream.copy(
-                    providerId = PROVIDER_ID,
-                    channelName = "ThisVid"
-                )
-            }
-        }
 
         val videoSlug = extractVideoId(clean)
         val targetUrl = when {
@@ -347,10 +336,12 @@ object ThisVidProvider {
             }
         }
 
-        // 3. Try yt-dlp native resolution
+        // 3. Try yt-dlp native resolution (bounded)
         if (videoSources.isEmpty() && context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success && ytdlResult.streamData.videoUrl.isNotBlank()) {
                     Log.i(TAG, "yt-dlp successfully resolved ThisVid stream for $targetUrl")
                     return@withContext ytdlResult.streamData.copy(
@@ -367,30 +358,7 @@ object ThisVidProvider {
 
         var directPlayableSources = videoSources.distinctBy { it.videoUrl }
 
-        // 4. Cross-Provider title matching fallback (Eporner / SpankBang)
-        if (directPlayableSources.isEmpty() && resolvedTitle.isNotBlank() && resolvedTitle != "ThisVid Video") {
-            try {
-                val cleanSearch = resolvedTitle.replace(Regex("""[^a-zA-Z0-9\s]"""), " ").trim()
-                val epResults = EpornerProvider.search(cleanSearch, limit = 3, page = 1)
-                for (item in epResults) {
-                    val epStream = EpornerProvider.getStreamData(item.id, context)
-                    if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                        Log.i(TAG, "Successfully resolved fallback stream for ThisVid via Eporner: ${item.title}")
-                        return@withContext epStream.copy(
-                            videoId = videoSlug,
-                            title = resolvedTitle,
-                            channelName = resolvedChannel.ifBlank { "ThisVid" },
-                            thumbnailUrl = resolvedThumbnail.ifBlank { epStream.thumbnailUrl },
-                            providerId = PROVIDER_ID
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "ThisVid Eporner fallback note: ${e.message}")
-            }
-        }
-
-        // 5. Interactive Web Embed Player fallback
+        // 4. Interactive Web Embed Player fallback
         if (directPlayableSources.isEmpty() && embedUrl.isNotBlank()) {
             val embedOption = PlayableStreamOption(
                 qualityLabel = "ThisVid Web Player (HD)",

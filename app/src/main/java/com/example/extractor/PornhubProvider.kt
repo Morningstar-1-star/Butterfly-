@@ -99,8 +99,10 @@ object PornhubProvider {
 
         // 3. User / Model uploads: pornhub:user:<name>, pornhub:model:<name>, or /users/ /model/
         if (clean.startsWith("pornhub:user:", ignoreCase = true) || clean.startsWith("pornhub:model:", ignoreCase = true) || clean.contains("/users/") || clean.contains("/model/")) {
-            val user = clean.substringAfter("pornhub:user:").substringAfter("pornhub:model:").substringAfter("/users/").substringAfter("/model/").substringBefore("/").substringBefore("?")
-            val userUrl = if (clean.contains("model")) "https://www.pornhub.com/model/$user/videos?page=$safePage" else "https://www.pornhub.com/users/$user/videos?page=$safePage"
+            val user = clean
+                .replace(Regex("""(?i)^pornhub:(?:user|model):"""), "")
+                .substringAfter("/users/").substringAfter("/model/").substringBefore("/").substringBefore("?")
+            val userUrl = if (clean.contains("model", ignoreCase = true)) "https://www.pornhub.com/model/$user/videos?page=$safePage" else "https://www.pornhub.com/users/$user/videos?page=$safePage"
             val userList = parsePornhubHtml(userUrl, limit)
             if (userList.isNotEmpty()) return userList
         }
@@ -608,12 +610,17 @@ object PornhubProvider {
 
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val vk = extractViewkey(urlOrId)
-        val candidateUrls = listOf(
-            if (urlOrId.startsWith("http")) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$vk",
-            "https://rt.pornhub.com/view_video.php?viewkey=$vk",
-            "https://www.pornhub.org/view_video.php?viewkey=$vk",
-            "https://cn.pornhub.com/view_video.php?viewkey=$vk"
-        ).distinct()
+        val isExternalHttpUrl = urlOrId.startsWith("http", ignoreCase = true) && !urlOrId.contains("pornhub.", ignoreCase = true)
+        val candidateUrls = if (isExternalHttpUrl) {
+            listOf(urlOrId)
+        } else {
+            listOfNotNull(
+                if (urlOrId.startsWith("http")) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$vk",
+                if (!vk.startsWith("http")) "https://rt.pornhub.com/view_video.php?viewkey=$vk" else null,
+                if (!vk.startsWith("http")) "https://www.pornhub.org/view_video.php?viewkey=$vk" else null,
+                if (!vk.startsWith("http")) "https://cn.pornhub.com/view_video.php?viewkey=$vk" else null
+            ).distinct()
+        }
 
         Log.d(TAG, "Fetching Pornhub stream data (viewkey: $vk)")
 
@@ -696,6 +703,14 @@ object PornhubProvider {
                             heatmapData = com.example.util.HeatmapHelper.fromJSONArray(hsArr, durationSeconds * 1000L)
                         }
 
+                        fun formatPhQuality(rawQ: Any?, fallback: String = ""): String {
+                            val qNum = when (rawQ) {
+                                is org.json.JSONArray -> (0 until rawQ.length()).mapNotNull { rawQ.opt(it)?.toString()?.toIntOrNull() }.maxOrNull()?.toString().orEmpty()
+                                else -> Regex("""\d+""").find(rawQ?.toString().orEmpty())?.value.orEmpty()
+                            }
+                            return qNum.ifBlank { fallback }
+                        }
+
                         if (fvObj.has("mediaDefinitions")) {
                             val mediaArr = fvObj.getJSONArray("mediaDefinitions")
                             for (i in 0 until mediaArr.length()) {
@@ -703,50 +718,54 @@ object PornhubProvider {
                                 val rawUrl = item.optString("videoUrl", "").replace("\\/", "/")
                                 if (rawUrl.isBlank() || !rawUrl.startsWith("http")) continue
 
-                                val quality = item.optString("quality", "720")
+                                val quality = formatPhQuality(item.opt("quality"), "720")
                                 val format = item.optString("format", "hls")
                                 val isHls = format.equals("hls", ignoreCase = true) || rawUrl.contains(".m3u8")
 
                                 val isDirectMedia = rawUrl.contains(".m3u8") || rawUrl.contains(".mp4")
-                                if (!isDirectMedia && rawUrl.contains("pornhub.com")) {
-                                    // Handle get_media endpoints if returned
+                                if (!isDirectMedia && (rawUrl.contains("pornhub.") || rawUrl.contains("/video/get_media"))) {
+                                    // Resolve /video/get_media JSON endpoint and never push the JSON URL into playable options
                                     try {
                                         val subReq = Request.Builder()
                                             .url(rawUrl)
                                             .header("User-Agent", DEFAULT_UA)
                                             .header("Cookie", BYPASS_COOKIES)
-                                            .header("Referer", "https://www.pornhub.com/")
+                                            .header("Referer", targetUrl)
+                                            .header("X-Forwarded-For", BYPASS_IP)
+                                            .header("X-Real-IP", BYPASS_IP)
                                             .build()
-                                        val subResp = httpClient.newCall(subReq).execute().use { it.body?.string() }
-                                        if (!subResp.isNullOrBlank() && (subResp.trim().startsWith("[") || subResp.trim().startsWith("{"))) {
-                                            val subArray = if (subResp.trim().startsWith("[")) JSONArray(subResp) else JSONArray().put(JSONObject(subResp))
+                                        val subResp = httpClient.newCall(subReq).execute().use { r ->
+                                            if (r.isSuccessful) r.body?.string()?.trim() else null
+                                        }
+                                        if (!subResp.isNullOrBlank() && (subResp.startsWith("[") || subResp.startsWith("{"))) {
+                                            val subArray = if (subResp.startsWith("[")) JSONArray(subResp) else JSONArray().put(JSONObject(subResp))
                                             for (k in 0 until subArray.length()) {
                                                 val subItem = subArray.optJSONObject(k) ?: continue
                                                 val subVideoUrl = subItem.optString("videoUrl", "").replace("\\/", "/")
                                                 if (subVideoUrl.isNotBlank() && subVideoUrl.startsWith("http")) {
-                                                    val subQual = subItem.optString("quality", quality)
+                                                    val subQual = formatPhQuality(subItem.opt("quality"), quality)
                                                     val subFmt = subItem.optString("format", format)
                                                     val subIsHls = subFmt.equals("hls", ignoreCase = true) || subVideoUrl.contains(".m3u8")
                                                     streamOptions.add(
                                                         PlayableStreamOption(
-                                                            qualityLabel = "${subQual}p (${subFmt.uppercase()})",
+                                                            qualityLabel = if (subQual.isNotBlank()) "${subQual}p (${subFmt.uppercase()})" else subFmt.uppercase(),
                                                             format = if (subIsHls) "m3u8" else "mp4",
                                                             isMuxed = true,
                                                             videoUrl = subVideoUrl,
-                                                            providerType = ProviderType.OTHER,
+                                                            providerType = ProviderType.DIRECT,
                                                             headers = defaultHeaders
                                                         )
                                                     )
                                                 }
                                             }
-                                            continue
                                         }
                                     } catch (e: Exception) {
                                         Log.w(TAG, "Failed resolving sub media definition: ${e.message}")
                                     }
+                                    continue
                                 }
 
-                                val qualityLabel = if (quality.isNotBlank() && quality != "[]") "${quality}p (${format.uppercase()})" else format.uppercase()
+                                val qualityLabel = if (quality.isNotBlank()) "${quality}p (${format.uppercase()})" else format.uppercase()
 
                                 streamOptions.add(
                                     PlayableStreamOption(
@@ -754,7 +773,7 @@ object PornhubProvider {
                                         format = if (isHls) "m3u8" else "mp4",
                                         isMuxed = true,
                                         videoUrl = rawUrl,
-                                        providerType = ProviderType.OTHER,
+                                        providerType = ProviderType.DIRECT,
                                         headers = defaultHeaders
                                     )
                                 )
@@ -808,12 +827,13 @@ object PornhubProvider {
 
                     val doc = org.jsoup.Jsoup.parse(html)
                     val meta = extractPornhubMetadata(html, doc, title)
-
-                    val related = try {
-                        search(meta.channelName, limit = 12).filter { !it.id.contains(vk) }
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
+                    val finalThumb = thumb.trim().let {
+                        when {
+                            it.startsWith("//") -> "https:$it"
+                            it.startsWith("/") -> "https://www.pornhub.com$it"
+                            else -> it
+                        }
+                    }.ifBlank { null }
 
                     val descBuilder = StringBuilder()
                     descBuilder.append("Channel / Studio: ${meta.channelName}\n")
@@ -832,12 +852,14 @@ object PornhubProvider {
                         channelName = meta.channelName,
                         channelAvatarUrl = meta.channelAvatarUrl,
                         subscriberCountText = meta.subscriberCountText,
+                        thumbnailUrl = finalThumb,
                         description = descBuilder.toString(),
                         availableStreamOptions = sortedOptions,
                         selectedStreamOption = sortedOptions.firstOrNull(),
                         hlsUrl = hlsUrl,
-                        relatedVideos = related,
+                        relatedVideos = emptyList(),
                         providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
                         headers = defaultHeaders,
                         heatmap = heatmapData,
                         cast = meta.pornstars,
@@ -849,12 +871,14 @@ object PornhubProvider {
             }
         }
 
-        // Fallback to YtDlpResolver
+        // Fallback to YtDlpResolver (bounded)
         if (context != null) {
             try {
-                val targetUrl = "https://www.pornhub.com/view_video.php?viewkey=$vk"
-                Log.i(TAG, "Resolving Pornhub video viewkey via YtDlpResolver: $vk ($targetUrl)")
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val targetUrl = if (isExternalHttpUrl) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$vk"
+                Log.i(TAG, "Resolving Pornhub video via YtDlpResolver: $vk ($targetUrl)")
+                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytDlpRes.streamData.copy(
                         providerId = PROVIDER_ID,

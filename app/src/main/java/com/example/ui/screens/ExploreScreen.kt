@@ -64,6 +64,10 @@ import com.example.util.ExploreMediaHelper
 import com.example.util.ThumbnailOptimizer
 import kotlinx.coroutines.launch
 
+private val POSTER_BADGE_SCRIM = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+)
+
 // ==================== BUTTERY BOUNCY RUBBER INTERACTION MODIFIER ====================
 
 @Composable
@@ -168,7 +172,7 @@ fun ExploreScreen(
     LaunchedEffect(sections) {
         if (sections.isNotEmpty()) {
             val allItems = sections.flatMap { it.items }
-            ThumbnailOptimizer.preloadPosters(context, allItems.map { it.posterUrl ?: it.backdropUrl }, maxCount = 40)
+            ThumbnailOptimizer.preloadPosters(context, allItems.map { it.posterUrl ?: it.backdropUrl }, maxCount = 12)
         }
     }
 
@@ -898,11 +902,7 @@ fun ExplorePosterCard(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
-                        )
-                    )
+                    .background(POSTER_BADGE_SCRIM)
                     .padding(horizontal = 6.dp, vertical = 5.dp)
             ) {
                 Text(

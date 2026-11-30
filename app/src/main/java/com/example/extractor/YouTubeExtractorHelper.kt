@@ -255,7 +255,7 @@ object YouTubeExtractorHelper {
 
         val handle = if (cleanName.startsWith("@")) cleanName else "@${cleanName.replace("\\s+".toRegex(), "").lowercase()}"
         var channelAvatar = fallbackAvatar ?: brand.logoUrls.firstOrNull()
-        val bannerUrl: String? = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1200&auto=format&fit=crop&q=80"
+        val bannerUrl: String? = null
         val description = "Welcome to the official channel of $cleanName. Watch our latest videos, specials, and exclusive content."
         val subscriberCount = brand.subscriberCountText.ifBlank { "850K subscribers" }
         val videoList = mutableListOf<VideoItem>()
@@ -420,7 +420,7 @@ object YouTubeExtractorHelper {
                 val cleanId = ArchiveOrgProvider.extractId(urlOrId)
                 val archiveUrl = if (urlOrId.startsWith("http")) urlOrId else "https://archive.org/details/$cleanId"
                 Log.i(TAG, "Routing Archive.org to YtDlpResolver fallback for $archiveUrl")
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, archiveUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(12_000L) { YtDlpResolver.extractStreamInfo(context, archiveUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ytdlResult
                 }
@@ -488,7 +488,7 @@ object YouTubeExtractorHelper {
                 val epVid = EpornerProvider.extractVideoId(urlOrId)
                 val fullEpUrl = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else "https://www.eporner.com/video-$epVid/"
                 Log.i(TAG, "Routing Eporner to YtDlpResolver for $fullEpUrl")
-                val ytRes = YtDlpResolver.extractStreamInfo(context, fullEpUrl)
+                val ytRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullEpUrl) }
                 if (ytRes is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytRes.streamData.copy(providerId = EpornerProvider.PROVIDER_ID)
@@ -507,7 +507,7 @@ object YouTubeExtractorHelper {
             } else if (context != null) {
                 val rtId = RutubeProvider.extractVideoId(urlOrId)
                 val fullRtUrl = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else "https://rutube.ru/video/$rtId/"
-                val rtYtdl = YtDlpResolver.extractStreamInfo(context, fullRtUrl)
+                val rtYtdl = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullRtUrl) }
                 if (rtYtdl is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         rtYtdl.streamData.copy(providerId = RutubeProvider.PROVIDER_ID)
@@ -526,7 +526,8 @@ object YouTubeExtractorHelper {
             } else if (context != null) {
                 Log.i(TAG, "Routing Pornhub to YtDlpResolver for $urlOrId")
                 val fullPhUrl = if (urlOrId.startsWith("http")) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$urlOrId"
-                return@withContext YtDlpResolver.extractStreamInfo(context, fullPhUrl)
+                return@withContext (kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullPhUrl) }
+                ?: ExtractionResult.Error(ExtractorErrorDetails(ExtractorErrorType.NO_PLAYABLE_STREAMS, "Pornhub resolution timed out", "Timeout", "Timed out", urlOrId)))
             }
         }
 
@@ -538,7 +539,17 @@ object YouTubeExtractorHelper {
                 return@withContext ExtractionResult.Success(r34Data)
             } else if (context != null) {
                 Log.i(TAG, "Routing Rule34Video to YtDlpResolver for $urlOrId")
-                return@withContext YtDlpResolver.extractStreamInfo(context, urlOrId)
+                return@withContext (kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, urlOrId)
+                } ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                        message = "Rule34Video stream resolution timed out",
+                        rawExceptionName = "TimeoutException",
+                        fullStackTrace = "yt-dlp timed out after 10s",
+                        urlOrId = urlOrId
+                    )
+                ))
             }
         }
 
@@ -559,7 +570,17 @@ object YouTubeExtractorHelper {
                 return@withContext ExtractionResult.Success(bigoData)
             } else if (context != null) {
                 Log.i(TAG, "Routing Bigo to YtDlpResolver for $urlOrId")
-                return@withContext YtDlpResolver.extractStreamInfo(context, urlOrId)
+                return@withContext (kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, urlOrId)
+                } ?: ExtractionResult.Error(
+                    ExtractorErrorDetails(
+                        errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                        message = "Bigo stream resolution timed out",
+                        rawExceptionName = "TimeoutException",
+                        fullStackTrace = "yt-dlp timed out after 10s",
+                        urlOrId = urlOrId
+                    )
+                ))
             }
         }
 
@@ -598,7 +619,7 @@ object YouTubeExtractorHelper {
                     }
                     else -> "https://www.dailymotion.com/video/$urlOrId"
                 }
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, fullDmUrl)
+                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullDmUrl) }
                 if (ytDlpRes is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytDlpRes.streamData.copy(providerId = "dailymotion")
@@ -629,7 +650,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("videos/")) "https://thisvid.com/$id" else "https://thisvid.com/videos/$id"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = ThisVidProvider.PROVIDER_ID)
@@ -651,7 +672,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("video") || id.startsWith("porn-video/")) "https://www.tnaflix.com/$id" else "https://www.tnaflix.com/video$id"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = TnaFlixProvider.PROVIDER_ID)
@@ -673,7 +694,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.contains("/video/")) "https://spankbang.com/$id" else "https://spankbang.com/$id/video/"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = SpankBangProvider.PROVIDER_ID)
@@ -695,7 +716,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("watch/")) "https://www.playvid.com/$id" else "https://www.playvid.com/watch/$id"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = PlayvidProvider.PROVIDER_ID)
@@ -717,7 +738,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("videos/")) "https://www.txxx.com/$id" else "https://www.txxx.com/videos/$id"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = TxxxProvider.PROVIDER_ID)
@@ -908,7 +929,7 @@ object YouTubeExtractorHelper {
                 return@withContext ExtractionResult.Success(xhData)
             } else if (context != null) {
                 Log.i(TAG, "Routing xHamster to YtDlpResolver fallback for $urlOrId")
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, urlOrId)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, urlOrId) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ytdlResult
                 }
@@ -936,7 +957,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else "https://www.xnxx.com/video-$id/"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = XnxxProvider.PROVIDER_ID)
@@ -957,7 +978,7 @@ object YouTubeExtractorHelper {
                     val id = urlOrId.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else "https://hellporno.com/videos/$id/"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = HellPornoProvider.PROVIDER_ID)
@@ -994,7 +1015,7 @@ object YouTubeExtractorHelper {
             if (context != null) {
                 val fullBeegUrl = if (urlOrId.startsWith("http")) urlOrId else "https://beeg.com/$urlOrId"
                 Log.i(TAG, "Routing Beeg to YtDlpResolver fallback for $fullBeegUrl")
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullBeegUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullBeegUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = BeegProvider.PROVIDER_ID)
@@ -1036,7 +1057,7 @@ object YouTubeExtractorHelper {
                 Log.i(TAG, "Routing 4tube to YtDlpResolver for $urlOrId")
                 val clean4tId = urlOrId.substringAfter(":").trim('/')
                 val full4tUrl = if (urlOrId.startsWith("http")) urlOrId else if (clean4tId.startsWith("videos/")) "https://www.4tube.com/$clean4tId" else "https://www.4tube.com/videos/$clean4tId"
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, full4tUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, full4tUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = FourTubeProvider.PROVIDER_ID)
@@ -1059,7 +1080,7 @@ object YouTubeExtractorHelper {
                     urlOrId.startsWith("hanimetv:", ignoreCase = true) -> "https://hanime.tv/videos/hentai/$videoId"
                     else -> "https://hanime1.me/watch?v=$videoId"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(ytdlResult.streamData.copy(providerId = "hanime1"))
                 }
@@ -1240,9 +1261,9 @@ object YouTubeExtractorHelper {
                     NewPipe.init(DownloaderImpl.getInstance())
                 } catch (ignored: Exception) {}
 
-                val streamInfo = kotlinx.coroutines.withTimeoutOrNull(9500L) {
+                val streamInfo = kotlinx.coroutines.withTimeoutOrNull(4800L) {
                     StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
-                } ?: throw java.util.concurrent.TimeoutException("NewPipe StreamInfo timeout after 9.5s")
+                } ?: throw java.util.concurrent.TimeoutException("NewPipe StreamInfo timeout after 4.8s")
                 val title = streamInfo.name ?: "YouTube Video"
                 val uploader = streamInfo.uploaderName ?: "YouTube"
                 val desc = streamInfo.description?.getContent() ?: ""
@@ -1435,16 +1456,11 @@ object YouTubeExtractorHelper {
                         null
                     }
 
-                    val deArrowTitle = if (context != null && com.example.util.PlaybackPreferences.getInstance(context).deArrowEnabled.value) {
-                        kotlinx.coroutines.withTimeoutOrNull(850L) {
-                            com.example.util.DeArrowHelper.fetchBranding(videoId)?.cleanTitle
-                        }?.takeIf { it.isNotBlank() }
-                    } else null
-
+                    // Do not stall initial playback waiting on optional DeArrow HTTP lookup
                     val streamData = StreamData(
                         videoId = videoId,
                         videoUrl = bestOption.videoUrl ?: "",
-                        title = deArrowTitle ?: title,
+                        title = title,
                         channelName = uploader,
                         channelAvatarUrl = uploaderAvatar,
                         subscriberCountText = subCountText,
@@ -1482,7 +1498,7 @@ object YouTubeExtractorHelper {
             if (context != null) {
                 Log.i(TAG, "YouTube Resolution Step 2 (yt-dlp fallback): $targetUrl")
                 try {
-                    val ytDlpResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                    val ytDlpResult = kotlinx.coroutines.withTimeoutOrNull(12_000L) { YtDlpResolver.extractStreamInfo(context, targetUrl) }
                     if (ytDlpResult is ExtractionResult.Success && ytDlpResult.streamData.availableStreamOptions.isNotEmpty()) {
                         val primary = ytDlpResult.streamData.selectedStreamOption
                             ?: ytDlpResult.streamData.availableStreamOptions.firstOrNull()

@@ -101,7 +101,9 @@ object PopcornTvProvider {
         if (context != null && !isYouTubeId && !isYouTubeUrl) {
             try {
                 val target = if (clean.startsWith("http")) clean else "https://popcorntime.app/$clean"
-                val ytdlRes = YtDlpResolver.extractStreamInfo(context, target)
+                val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, target)
+                }
                 if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success && ytdlRes.streamData.availableStreamOptions.isNotEmpty()) {
                     return@withContext ytdlRes.streamData.copy(
                         providerId = PROVIDER_ID,

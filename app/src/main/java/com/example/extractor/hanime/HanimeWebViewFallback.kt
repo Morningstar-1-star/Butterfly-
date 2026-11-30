@@ -74,9 +74,13 @@ object HanimeWebViewFallback {
 
                 wv.webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-                        handler.removeCallbacks(timeoutRunnable)
-                        cleanup()
-                        if (continuation.isActive) continuation.resume(null)
+                        if (isResolved.compareAndSet(false, true)) {
+                            handler.removeCallbacks(timeoutRunnable)
+                            Handler(Looper.getMainLooper()).post {
+                                cleanup()
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        }
                         return true
                     }
 

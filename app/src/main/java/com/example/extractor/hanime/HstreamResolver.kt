@@ -107,13 +107,14 @@ object HstreamResolver {
                 .post(apiReqBody.toString().toRequestBody("application/json".toMediaTypeOrNull()))
                 .build()
 
-            val apiResp = client.newCall(apiRequest).execute()
-            if (!apiResp.isSuccessful) {
-                Log.d(TAG, "Hstream player API failed: code=${apiResp.code}")
-                return@withContext null
-            }
-
-            val respBody = apiResp.body?.string() ?: return@withContext null
+            val respBody = client.newCall(apiRequest).execute().use { apiResp ->
+                if (!apiResp.isSuccessful) {
+                    Log.d(TAG, "Hstream player API failed: code=${apiResp.code}")
+                    null
+                } else {
+                    apiResp.body?.string()
+                }
+            } ?: return@withContext null
             val apiJson = JSONObject(respBody)
 
             val title = apiJson.optString("title", cleanSlug)

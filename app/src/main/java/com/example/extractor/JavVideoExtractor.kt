@@ -118,10 +118,10 @@ object JavVideoExtractor {
         val items = mutableListOf<VideoItem>()
         try {
             val req = Request.Builder().url(url).build()
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return emptyList()
-
-            val html = resp.body?.string() ?: return emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                resp.body?.string()
+            } ?: return emptyList()
             val doc = Jsoup.parse(html)
             val cards = doc.select(".card, article, .video-card, .thumb-block, .item")
 
@@ -142,8 +142,19 @@ object JavVideoExtractor {
                 val code = JavEnglishTitleHelper.extractJavCode(title).ifBlank { rawId.uppercase() }
 
                 val imgEl = card.select("img.card__img, img").firstOrNull()
-                var thumb = imgEl?.attr("src")?.ifBlank { null } ?: imgEl?.attr("data-src")?.ifBlank { null }
-                if (thumb != null && thumb.startsWith("//")) thumb = "https:$thumb"
+                var thumb = listOf("data-src", "data-original", "data-lazy-src", "src")
+                    .asSequence()
+                    .mapNotNull { imgEl?.attr(it)?.trim() }
+                    .firstOrNull {
+                        it.isNotBlank() &&
+                            !it.startsWith("data:", ignoreCase = true) &&
+                            !it.endsWith(".svg", ignoreCase = true) &&
+                            !it.contains("placeholder", ignoreCase = true)
+                    }
+                if (thumb != null) {
+                    if (thumb.startsWith("//")) thumb = "https:$thumb"
+                    else if (thumb.startsWith("/")) thumb = "https://123av.com$thumb"
+                }
 
                 val durText = card.select(".card__dur, .duration, span.badge").text().trim()
                 val durationSec = parseDurationToSeconds(durText)
@@ -199,10 +210,10 @@ object JavVideoExtractor {
         val items = mutableListOf<VideoItem>()
         try {
             val req = Request.Builder().url(url).build()
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return emptyList()
-
-            val html = resp.body?.string() ?: return emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                resp.body?.string()
+            } ?: return emptyList()
             val doc = Jsoup.parse(html)
             val cards = doc.select(".front-video-card, article.front-video-card, .video-item, .item")
 
@@ -229,10 +240,19 @@ object JavVideoExtractor {
                 val code = JavEnglishTitleHelper.extractJavCode(title).ifBlank { JavEnglishTitleHelper.extractJavCode(rawId) }
 
                 val imgEl = card.select("img").firstOrNull()
-                var thumb = imgEl?.attr("data-front-lazy-src")?.ifBlank { null }
-                    ?: imgEl?.attr("src")?.ifBlank { null }
-                if (thumb != null && thumb.startsWith("/")) thumb = "https://javtiful.com$thumb"
-                if (thumb != null && thumb.startsWith("//")) thumb = "https:$thumb"
+                var thumb = listOf("data-front-lazy-src", "data-src", "data-original", "src")
+                    .asSequence()
+                    .mapNotNull { imgEl?.attr(it)?.trim() }
+                    .firstOrNull {
+                        it.isNotBlank() &&
+                            !it.startsWith("data:", ignoreCase = true) &&
+                            !it.endsWith(".svg", ignoreCase = true) &&
+                            !it.contains("placeholder", ignoreCase = true)
+                    }
+                if (thumb != null) {
+                    if (thumb.startsWith("//")) thumb = "https:$thumb"
+                    else if (thumb.startsWith("/")) thumb = "https://javtiful.com$thumb"
+                }
 
                 val durText = card.select(".front-duration-tag, .duration").text().trim()
                 val durationSec = parseDurationToSeconds(durText)
@@ -267,40 +287,22 @@ object JavVideoExtractor {
         val d1 = async { SextbProvider.getHome(limit, page, context) }
         val d2 = async { get123AvHome(limit, page) }
         val d3 = async { getJavtifulHome(limit, page) }
-        val d4 = async {
-            try {
-                EpornerProvider.search("JAV", limit = limit, page = page).map {
-                    it.copy(
-                        title = JavEnglishTitleHelper.toEnglishTitle(it.title, it.id),
-                        uploaderName = if (it.uploaderName?.contains("JAV", ignoreCase = true) == true) it.uploaderName else "JAV HD • ${it.uploaderName ?: "Japan"}",
-                        providerId = "jav_all"
-                    )
-                }
-            } catch (_: Exception) { emptyList<VideoItem>() }
-        }
 
         val res0 = try { d0.await() } catch (_: Exception) { emptyList() }
         val res1 = try { d1.await() } catch (_: Exception) { emptyList() }
         val res2 = try { d2.await() } catch (_: Exception) { emptyList() }
         val res3 = try { d3.await() } catch (_: Exception) { emptyList() }
-        val res4 = try { d4.await() } catch (_: Exception) { emptyList() }
 
         val combined = mutableListOf<VideoItem>()
-        val maxLen = maxOf(res0.size, res1.size, res2.size, res3.size, res4.size)
+        val maxLen = maxOf(res0.size, res1.size, res2.size, res3.size)
         for (i in 0 until maxLen) {
             if (i < res0.size) combined.add(res0[i])
             if (i < res1.size) combined.add(res1[i])
             if (i < res2.size) combined.add(res2[i])
             if (i < res3.size) combined.add(res3[i])
-            if (i < res4.size) combined.add(res4[i])
         }
 
-        val distinct = combined.distinctBy { it.id }
-        if (distinct.isNotEmpty()) {
-            distinct.take(limit)
-        } else {
-            emptyList()
-        }
+        combined.distinctBy { it.id }.take(limit)
     }
 
     suspend fun searchAllJav(query: String, limit: Int, page: Int, context: Context?): List<VideoItem> = coroutineScope {
@@ -308,16 +310,6 @@ object JavVideoExtractor {
         val d1 = async { SextbProvider.search(query, limit, page, context) }
         val d2 = async { search123Av(query, limit, page) }
         val d3 = async { searchJavtiful(query, limit, page) }
-        val d4 = async {
-            try {
-                EpornerProvider.search(if (query.contains("jav", ignoreCase = true)) query else "JAV $query", limit = limit, page = page).map {
-                    it.copy(
-                        title = JavEnglishTitleHelper.toEnglishTitle(it.title, it.id),
-                        uploaderName = "JAV HD • ${it.uploaderName ?: "Japanese Studio"}"
-                    )
-                }
-            } catch (_: Exception) { emptyList<VideoItem>() }
-        }
 
         val res0 = try { d0.await() } catch (_: Exception) { emptyList() }
         val res1 = try { d1.await() } catch (_: Exception) { emptyList() }
@@ -381,12 +373,17 @@ object JavVideoExtractor {
                     .header("Referer", "https://123av.com/en")
                     .build()
 
-                val resp = httpClient.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string() ?: ""
+                val html = httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() ?: "" else ""
+                }
+                if (html.isNotBlank()) {
                     val doc = Jsoup.parse(html)
                     val rawTitle = doc.select("h1, .watch__title, .vdetail__title, title").firstOrNull()?.text()?.trim() ?: "[$slug] 123AV JAV Stream"
                     val title = JavEnglishTitleHelper.toEnglishTitle(rawTitle, slug)
+                    var scrapedThumb = doc.select("meta[property=og:image]").attr("content").trim()
+                        .ifBlank { doc.select("video").attr("poster").trim() }
+                    if (scrapedThumb.startsWith("//")) scrapedThumb = "https:$scrapedThumb"
+                    else if (scrapedThumb.startsWith("/")) scrapedThumb = "https://123av.com$scrapedThumb"
 
                     val embedMatch = Regex("""javplayer\.cc[\\/]+e[\\/]+([a-zA-Z0-9_-]+)""").find(html)
                         ?: Regex("""javplayer\.cc.*?/e.*?/([a-zA-Z0-9_-]+)""").find(html)
@@ -402,9 +399,11 @@ object JavVideoExtractor {
                             .header("Origin", "https://javplayer.cc")
                             .build()
 
-                        val apiResp = httpClient.newCall(apiReq).execute()
-                        if (apiResp.isSuccessful) {
-                            val apiJson = org.json.JSONObject(apiResp.body?.string() ?: "")
+                        val apiBody = httpClient.newCall(apiReq).execute().use { apiResp ->
+                            if (apiResp.isSuccessful) apiResp.body?.string() ?: "" else ""
+                        }
+                        if (apiBody.isNotBlank()) {
+                            val apiJson = org.json.JSONObject(apiBody)
                             if (apiJson.optString("status") == "ok") {
                                 val m3u8 = apiJson.optJSONObject("media")?.optString("stream")
                                 if (!m3u8.isNullOrBlank()) {
@@ -426,6 +425,9 @@ object JavVideoExtractor {
                                     )
                                     return@withContext StreamData(
                                         videoId = videoIdOrUrl,
+                                        videoUrl = m3u8,
+                                        hlsUrl = m3u8,
+                                        thumbnailUrl = scrapedThumb.takeIf { it.isNotBlank() },
                                         title = title,
                                         channelName = "123AV / JAVPlayer",
                                         channelAvatarUrl = null,
@@ -453,13 +455,16 @@ object JavVideoExtractor {
                     .substringAfter("/video/")
                     .substringBefore("?")
                     .trim('/')
-                val numId = Regex("""\b(\d+)\b""").find(rawSlug)?.groupValues?.get(1) ?: rawSlug
+                val numId = Regex("""^(\d+)""").find(rawSlug)?.groupValues?.get(1)
+                    ?: Regex("""\b(\d+)\b""").find(rawSlug)?.groupValues?.get(1)
+                    ?: rawSlug
+                val slugTail = if (rawSlug.startsWith("${numId}_")) rawSlug.removePrefix("${numId}_") else ""
 
-                val urlsToTry = mutableListOf(
-                    "https://javtiful.com/video/${rawSlug.replace('_', '/')}",
+                val urlsToTry = listOfNotNull(
+                    if (slugTail.isNotBlank()) "https://javtiful.com/video/$numId/$slugTail" else null,
                     "https://javtiful.com/video/$numId",
                     "https://javtiful.com/embed/$numId"
-                )
+                ).distinct()
 
                 for (targetUrl in urlsToTry) {
                     val req = Request.Builder()
@@ -468,12 +473,17 @@ object JavVideoExtractor {
                         .header("Referer", "https://javtiful.com/")
                         .build()
 
-                    val resp = httpClient.newCall(req).execute()
-                    if (resp.isSuccessful) {
-                        val html = resp.body?.string() ?: ""
+                    val html = httpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string() ?: "" else ""
+                    }
+                    if (html.isNotBlank()) {
                         val doc = Jsoup.parse(html)
                         val rawTitle = doc.select("h1, .video-title, .title, title").firstOrNull()?.text()?.trim() ?: "[$rawSlug] Javtiful Stream"
                         val title = JavEnglishTitleHelper.toEnglishTitle(rawTitle, rawSlug)
+                        var scrapedThumb = doc.select("meta[property=og:image]").attr("content").trim()
+                            .ifBlank { doc.select("video").attr("poster").trim() }
+                        if (scrapedThumb.startsWith("//")) scrapedThumb = "https:$scrapedThumb"
+                        else if (scrapedThumb.startsWith("/")) scrapedThumb = "https://javtiful.com$scrapedThumb"
 
                         val streamUrl = Regex("""(https://fast-stream\.jav\.si/p/[a-zA-Z0-9_-]+)""").find(html)?.groupValues?.get(1)
                             ?: Regex("""(https://[^"'\s<>]+\.mp4[^"'\s<>]*)""").find(html)?.groupValues?.get(1)
@@ -499,6 +509,9 @@ object JavVideoExtractor {
                             )
                             return@withContext StreamData(
                                 videoId = videoIdOrUrl,
+                                videoUrl = streamUrl,
+                                hlsUrl = if (isHls) streamUrl else null,
+                                thumbnailUrl = scrapedThumb.takeIf { it.isNotBlank() },
                                 title = title,
                                 channelName = "Javtiful",
                                 channelAvatarUrl = null,
@@ -517,91 +530,10 @@ object JavVideoExtractor {
             }
         }
 
-        // 4. Direct Eporner ID check if prefixed with 123av_ or javtiful_
-        val strippedId = videoIdOrUrl.removePrefix("123av_").removePrefix("javtiful_").removePrefix("supjav_").removePrefix("sextb_").trim()
-        if (strippedId.matches(Regex("^[a-zA-Z0-9]{5,15}$")) && !strippedId.contains("-")) {
-            try {
-                val epDirect = EpornerProvider.getStreamData(strippedId, context)
-                if (epDirect != null && epDirect.availableStreamOptions.isNotEmpty()) {
-                    val detectedProvider = when {
-                        lower.startsWith("123av_") -> "123av"
-                        lower.startsWith("javtiful_") -> "javtiful"
-                        lower.startsWith("supjav_") -> "supjav"
-                        lower.startsWith("sextb_") -> "sextb"
-                        else -> "jav_all"
-                    }
-                    return@withContext epDirect.copy(
-                        videoId = videoIdOrUrl,
-                        title = JavEnglishTitleHelper.toEnglishTitle(epDirect.title, strippedId),
-                        providerId = detectedProvider
-                    )
-                }
-            } catch (_: Exception) {}
-        }
-
-        // 5. Cross-Provider JAV Code Matching & Resilient 1080p CDN Fallback
-        val javCode = JavEnglishTitleHelper.extractJavCode(videoIdOrUrl)
-        val searchQ = if (javCode.isNotBlank()) "JAV $javCode" else "JAV ${strippedId.replace("_", " ").replace("-", " ").take(25)}"
-        try {
-            val epSearch = EpornerProvider.search(searchQ, limit = 4, page = 1).ifEmpty {
-                EpornerProvider.search("JAV Uncensored HD", limit = 4, page = 1)
-            }
-            for (item in epSearch) {
-                val epStream = EpornerProvider.getStreamData(item.id, context)
-                if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                    return@withContext epStream.copy(
-                        videoId = videoIdOrUrl,
-                        title = JavEnglishTitleHelper.toEnglishTitle(epStream.title, javCode),
-                        channelName = if (javCode.isNotBlank()) "JAV HD Studio • $javCode" else "JAV HD Studio",
-                        providerId = when {
-                            lower.startsWith("123av_") -> "123av"
-                            lower.startsWith("javtiful_") -> "javtiful"
-                            lower.startsWith("supjav_") -> "supjav"
-                            else -> "jav_all"
-                        }
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Cross-provider JAV fallback note: ${e.message}")
-        }
-
         null
     }
 
     suspend fun resolveStreamsForCode(code: String): List<PlayableStreamOption> = withContext(Dispatchers.IO) {
-        val options = mutableListOf<PlayableStreamOption>()
-        val cleanCode = code.trim().uppercase()
-        if (cleanCode.isBlank()) return@withContext emptyList()
-
-        try {
-            // 1. Try Eporner JAV Search first (fastest & direct MP4)
-            val epItems = EpornerProvider.search(cleanCode, limit = 3, page = 1).ifEmpty {
-                EpornerProvider.search("JAV $cleanCode", limit = 3, page = 1)
-            }
-            for (epItem in epItems) {
-                val epStream = EpornerProvider.getStreamData(epItem.id)
-                if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                    options.addAll(epStream.availableStreamOptions)
-                    break
-                }
-            }
-        } catch (_: Exception) {}
-
-        if (options.isEmpty()) {
-            try {
-                // 2. Try XNXX JAV Search
-                val xnItems = XnxxProvider.search("jav $cleanCode", limit = 3, page = 1)
-                for (xnItem in xnItems) {
-                    val xnStream = XnxxProvider.getStreamData(xnItem.id)
-                    if (xnStream != null && xnStream.availableStreamOptions.isNotEmpty()) {
-                        options.addAll(xnStream.availableStreamOptions)
-                        break
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        options.filter { !it.videoUrl.isNullOrBlank() && it.providerType != ProviderType.EMBED }.distinctBy { it.videoUrl }
+        emptyList()
     }
 }

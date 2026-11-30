@@ -332,8 +332,7 @@ object AppEngineDiagnosticManager {
             updateRepoInstalledVersion("yt-dlp", formattedYt)
             saveInstalledState(context)
         }
-        // Run daily background check if scheduled
-        checkAndRunDailyAutoUpdate(context)
+        // Skip auto-firing 19+ GitHub API checks when opening Settings; user can trigger Check Updates manually.
     }
 
     private fun loadSavedInstalledState(context: Context) {

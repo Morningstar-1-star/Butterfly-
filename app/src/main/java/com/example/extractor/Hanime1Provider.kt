@@ -588,7 +588,7 @@ object Hanime1Provider {
                                         format = if (isHls) "m3u8" else "mp4",
                                         isMuxed = true,
                                         videoUrl = url,
-                                        providerType = ProviderType.OTHER,
+                                        providerType = ProviderType.DIRECT,
                                         headers = streamHeaders
                                     )
                                 )
@@ -600,6 +600,7 @@ object Hanime1Provider {
                             StreamData(
                                 videoId = videoId,
                                 videoUrl = selected.videoUrl ?: "",
+                                hlsUrl = if (selected.format == "m3u8") selected.videoUrl else null,
                                 title = resolvedTitle,
                                 channelName = resolvedChannel,
                                 channelAvatarUrl = null,
@@ -611,6 +612,7 @@ object Hanime1Provider {
                                 availableStreamOptions = options,
                                 selectedStreamOption = selected,
                                 providerId = PROVIDER_ID,
+                                providerType = ProviderType.DIRECT,
                                 headers = streamHeaders
                             )
                         } else null
@@ -640,11 +642,13 @@ object Hanime1Provider {
             }
         }
 
-        // 5. yt-dlp native extraction
+        // 5. yt-dlp native extraction (bounded)
         if (context != null) {
             try {
                 val fullUrl = if (clean.startsWith("http")) clean else if (clean.startsWith("hanimetv:")) "https://hanime.tv/videos/hentai/$videoId" else "https://hanime1.me/watch?v=$videoId"
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success && ytdlResult.streamData.videoUrl.isNotBlank()) {
                     val streamRes = ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -691,13 +695,18 @@ object Hanime1Provider {
                 if (rawTitle.isBlank()) rawTitle = linkEl.attr("title").trim()
                 val title = cleanHanimeTitle(rawTitle, videoId)
 
-                var thumb = card.select("img.main-thumb, img").attr("src").ifBlank {
-                    card.select("img").attr("data-src")
-                }.ifBlank {
-                    card.select("img").attr("data-original")
-                }.ifBlank {
-                    card.select("img").attr("data-lazy")
-                }
+                val imgEl = card.select("img.main-thumb, img").firstOrNull()
+                var thumb = listOf(
+                    imgEl?.attr("data-src") ?: "",
+                    imgEl?.attr("data-original") ?: "",
+                    imgEl?.attr("data-lazy") ?: "",
+                    imgEl?.attr("src") ?: ""
+                ).firstOrNull {
+                    it.isNotBlank() &&
+                        !it.startsWith("data:image", ignoreCase = true) &&
+                        !it.contains("placeholder", ignoreCase = true) &&
+                        !it.endsWith("blank.gif", ignoreCase = true)
+                } ?: ""
                 if (thumb.startsWith("//")) thumb = "https:$thumb"
                 else if (thumb.startsWith("/") && !thumb.startsWith("http")) thumb = "$baseUrl$thumb"
                 if (thumb.isBlank() || thumb.contains("hembed.com") || thumb.contains("vdownload")) {

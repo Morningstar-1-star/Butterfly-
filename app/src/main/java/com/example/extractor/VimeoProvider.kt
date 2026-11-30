@@ -434,7 +434,9 @@ object VimeoProvider {
             try {
                 Log.i(TAG, "Falling back to YtDlpResolver for Vimeo video ID: $videoId")
                 val targetUrl = if (cleanInput.startsWith("http")) cleanInput else "https://vimeo.com/$videoId"
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytDlpRes.streamData.copy(
                         providerId = PROVIDER_ID,

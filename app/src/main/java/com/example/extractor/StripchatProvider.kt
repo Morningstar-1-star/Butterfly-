@@ -249,12 +249,11 @@ object StripchatProvider {
             return@withContext list.distinctBy { it.id }.take(limit)
         }
 
-        // Fallback: search within home feed
+        // Fallback: search within home feed (filter strictly, never return unrelated home cams)
         val homeItems = getHome(60, 1)
-        val filtered = homeItems.filter {
+        homeItems.filter {
             it.title.contains(clean, ignoreCase = true) || it.uploaderName.contains(clean, ignoreCase = true)
-        }
-        if (filtered.isNotEmpty()) filtered.take(limit) else homeItems.take(limit)
+        }.take(limit)
     }
 
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
@@ -419,7 +418,26 @@ object StripchatProvider {
             }
         }
 
-        // STEP 3: Fallback streamName if needed
+        // STEP 3: Require real directHlsUrl or streamNameFound; avoid blindly guessing 31 unverified URLs
+        if (directHlsUrl.isNullOrBlank() && streamNameFound.isNullOrBlank()) {
+            if (context != null) {
+                try {
+                    val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                        YtDlpResolver.extractStreamInfo(context, targetPageUrl)
+                    }
+                    if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success) {
+                        return@withContext ytdlRes.streamData.copy(
+                            providerId = PROVIDER_ID,
+                            headers = defaultStreamHeaders
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Stripchat yt-dlp fallback error: ${e.message}")
+                }
+            }
+            return@withContext null
+        }
+
         val effectiveStreamName = streamNameFound ?: username
         if (viewServersFound.isEmpty()) {
             viewServersFound.addAll(
@@ -541,7 +559,9 @@ object StripchatProvider {
             // STEP 5: yt-dlp fallback if direct CDN assembly was insufficient
             if (context != null) {
                 try {
-                    val result = YtDlpResolver.extractStreamInfo(context, targetPageUrl)
+                    val result = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                        YtDlpResolver.extractStreamInfo(context, targetPageUrl)
+                    }
                     if (result is YouTubeExtractorHelper.ExtractionResult.Success) {
                         return@withContext result.streamData.copy(
                             providerId = PROVIDER_ID,

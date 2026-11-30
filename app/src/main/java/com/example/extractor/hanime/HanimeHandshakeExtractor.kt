@@ -298,27 +298,28 @@ object HanimeHandshakeExtractor {
                 .post(reqBody.toString().toRequestBody("application/json".toMediaTypeOrNull()))
                 .build()
 
-            val response = client.newCall(request).execute()
-            val xToken = response.header("X-Token")
+            val rawToken: String? = client.newCall(request).execute().use { response ->
+                val xToken = response.header("X-Token")
 
-            if (!response.isSuccessful && xToken.isNullOrBlank()) {
-                Log.w(TAG, "Handshake HTTP failed: code=${response.code}")
-                return null
-            }
+                if (!response.isSuccessful && xToken.isNullOrBlank()) {
+                    Log.w(TAG, "Handshake HTTP failed: code=${response.code}")
+                    return@use null
+                }
 
-            val rawToken: String? = if (!xToken.isNullOrBlank()) {
-                xToken
-            } else {
-                val b = response.body?.string()
-                if (!b.isNullOrBlank()) {
-                    try {
-                        val j = JSONObject(b)
-                        val t = j.optString("token", "")
-                        if (t.isNotBlank()) t else j.optString("manifest", "")
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else null
+                if (!xToken.isNullOrBlank()) {
+                    xToken
+                } else {
+                    val b = response.body?.string()
+                    if (!b.isNullOrBlank()) {
+                        try {
+                            val j = JSONObject(b)
+                            val t = j.optString("token", "")
+                            if (t.isNotBlank()) t else j.optString("manifest", "")
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else null
+                }
             }
 
             if (rawToken.isNullOrBlank()) {

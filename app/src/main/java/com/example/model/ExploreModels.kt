@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ExploreMediaType(val label: String) {
     ALL("All"),
     MOVIE("Movie"),
@@ -19,6 +21,7 @@ enum class ExploreSource(val label: String) {
     JAVINIZER("Javinizer-Go")
 }
 
+@Immutable
 data class MediaClipItem(
     val id: String,
     val name: String,
@@ -28,6 +31,7 @@ data class MediaClipItem(
     val thumbnailUrl: String? = null
 )
 
+@Immutable
 data class MediaReviewItem(
     val id: String,
     val author: String,
@@ -38,6 +42,7 @@ data class MediaReviewItem(
     val source: String = "IMDb / TMDB"
 )
 
+@Immutable
 data class ExploreMediaItem(
     val id: String,
     val title: String,
@@ -89,6 +94,7 @@ data class ExploreMediaItem(
         }
 }
 
+@Immutable
 data class ExploreSection(
     val title: String,
     val subtitle: String? = null,

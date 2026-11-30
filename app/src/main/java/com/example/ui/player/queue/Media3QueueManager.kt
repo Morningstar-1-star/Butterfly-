@@ -180,7 +180,17 @@ class Media3QueueManager(
             try {
                 val streamResult = withContext(Dispatchers.IO) {
                     if (YtDlpResolver.isYtDlpSupportedUrl(vid)) {
-                        YtDlpResolver.extractStreamInfo(appContext, vid)
+                        kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                            YtDlpResolver.extractStreamInfo(appContext, vid)
+                        } ?: YouTubeExtractorHelper.ExtractionResult.Error(
+                            com.example.extractor.ExtractorErrorDetails(
+                                com.example.extractor.ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                                "Stream resolution timed out",
+                                "TimeoutException",
+                                "yt-dlp timed out after 12s",
+                                vid
+                            )
+                        )
                     } else {
                         YouTubeExtractorHelper.resolveStream(vid, appContext, item.videoItem.providerId)
                     }

@@ -185,9 +185,11 @@ object SextbWebViewFallback {
                 webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                         Log.w(TAG, "SEXТB fallback: Renderer process gone, cleaning up")
-                        Handler(Looper.getMainLooper()).post {
-                            cleanupWebView()
-                            if (continuation.isActive) continuation.resume(null)
+                        if (isResolved.compareAndSet(false, true)) {
+                            Handler(Looper.getMainLooper()).post {
+                                cleanupWebView()
+                                if (continuation.isActive) continuation.resume(null)
+                            }
                         }
                         return true
                     }
@@ -479,9 +481,11 @@ object SextbWebViewFallback {
                             webViewClient = object : WebViewClient() {
                                 override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                                     Log.w(TAG, "SEXТB catalog WebView renderer process gone, cleaning up")
-                                    Handler(Looper.getMainLooper()).post {
-                                        cleanup()
-                                        if (continuation.isActive) continuation.resume(emptyList())
+                                    if (isDone.compareAndSet(false, true)) {
+                                        Handler(Looper.getMainLooper()).post {
+                                            cleanup()
+                                            if (continuation.isActive) continuation.resume(emptyList())
+                                        }
                                     }
                                     return true
                                 }
@@ -521,8 +525,12 @@ object SextbWebViewFallback {
                                             if (isDone.compareAndSet(false, true)) {
                                                 val videoItems = mutableListOf<VideoItem>()
                                                 try {
-                                                    val raw = jsonStr?.trim('"', '\\')?.replace("\\\"", "\"") ?: "[]"
-                                                    val arr = JSONArray(raw)
+                                                    val decoded = if (jsonStr.isNullOrBlank() || jsonStr == "null") {
+                                                        "[]"
+                                                    } else {
+                                                        (org.json.JSONTokener(jsonStr).nextValue() as? String) ?: jsonStr
+                                                    }
+                                                    val arr = JSONArray(decoded)
                                                     for (i in 0 until arr.length()) {
                                                         val obj = arr.getJSONObject(i)
                                                         val href = obj.optString("href")

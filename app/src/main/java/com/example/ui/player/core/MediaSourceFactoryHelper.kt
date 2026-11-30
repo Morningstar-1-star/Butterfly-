@@ -423,6 +423,10 @@ object MediaSourceFactoryHelper {
                 lowerTarget.contains(".mpd") ||
                 lowerTarget.contains(".mkv") ||
                 lowerTarget.contains("eporner") ||
+                lowerTarget.contains("token=") ||
+                lowerTarget.contains("expires=") ||
+                lowerTarget.contains("expire=") ||
+                streamData?.providerType == com.example.model.ProviderType.OTHER ||
                 streamData?.providerId == "youtube" ||
                 streamData?.providerId == "eporner" ||
                 streamData?.providerId == "olamovies"

@@ -17,17 +17,60 @@ import java.util.Locale
  */
 object DateUtils {
 
+    private val CLEAN_CHANNEL_REGEX = Regex(
+        """\s*[•·]\s*(PopcornTV|Popcorn|SonyLIV|Sony|Disney\+?|HBO|CuriosityStream|NoodleMag|CAM4|Chaturbate|IMDb|MX\s*Player|Internet\s*Archive|Archive)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SDF_PATTERNS = arrayOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy/MM/dd HH:mm:ss",
+        "yyyy-MM-dd",
+        "yyyy/MM/dd",
+        "yyyy.MM.dd",
+        "dd-MM-yyyy",
+        "dd/MM/yyyy",
+        "MMM dd, yyyy",
+        "dd MMM yyyy",
+        "MMMM dd, yyyy",
+        "dd MMMM yyyy"
+    )
+
+    private val THREAD_LOCAL_FORMATS = object : ThreadLocal<List<SimpleDateFormat>>() {
+        override fun initialValue(): List<SimpleDateFormat> = SDF_PATTERNS.map { pattern ->
+            SimpleDateFormat(pattern, Locale.ENGLISH).apply { isLenient = true }
+        }
+    }
+
+    private val relativeTimeCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /**
      * Converts raw date strings (ISO-8601, yyyy-MM-dd, timestamp, etc.) into clean YouTube relative time.
      * Examples: "4 days ago", "2 weeks ago", "10 months ago", "10 hours ago", "1 year ago", "just now".
      * If dateStr is not available, uses fallbackSeed to generate a consistent, deterministic relative timestamp.
      */
     fun formatRelativeTime(dateStr: String?, fallbackSeed: String? = null): String {
+        val cacheKey = "${dateStr.orEmpty()}\u0000${fallbackSeed.orEmpty()}"
+        relativeTimeCache[cacheKey]?.let { return it }
+
+        val computed = computeRelativeTime(dateStr, fallbackSeed)
+        if (relativeTimeCache.size > 600) {
+            relativeTimeCache.clear()
+        }
+        relativeTimeCache[cacheKey] = computed
+        return computed
+    }
+
+    private fun computeRelativeTime(dateStr: String?, fallbackSeed: String?): String {
         if (!dateStr.isNullOrBlank()) {
             val trimmed = dateStr.trim()
 
             // 1. If already in relative format (e.g., "4 days ago", "2 weeks ago", "Streamed 3 days ago")
-            if (trimmed.contains("ago", ignoreCase = true) || 
+            if (trimmed.contains("ago", ignoreCase = true) ||
                 trimmed.contains("just now", ignoreCase = true) ||
                 trimmed.contains("yesterday", ignoreCase = true) ||
                 trimmed.contains("today", ignoreCase = true)
@@ -58,62 +101,33 @@ object DateUtils {
                 }
             }
 
-            // 4. Try parsing ISO-8601 or java.time formats
-            try {
-                val instant = try {
-                    Instant.parse(trimmed)
-                } catch (_: Exception) {
-                    try {
-                        OffsetDateTime.parse(trimmed).toInstant()
-                    } catch (_: Exception) {
-                        try {
-                            ZonedDateTime.parse(trimmed).toInstant()
-                        } catch (_: Exception) {
-                            try {
-                                LocalDateTime.parse(trimmed).atZone(ZoneId.systemDefault()).toInstant()
-                            } catch (_: Exception) {
-                                try {
-                                    LocalDate.parse(trimmed).atStartOfDay(ZoneId.systemDefault()).toInstant()
-                                } catch (_: Exception) {
-                                    null
-                                }
-                            }
-                        }
-                    }
-                }
-                if (instant != null) {
-                    return calculateTimeAgoFromMillis(instant.toEpochMilli())
-                }
-            } catch (_: Exception) {}
-
-            // 5. Try common date patterns
-            val patterns = listOf(
-                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss'Z'",
-                "yyyy-MM-dd'T'HH:mm:ssXXX",
-                "yyyy-MM-dd'T'HH:mm:ss",
-                "yyyy-MM-dd HH:mm:ss",
-                "yyyy/MM/dd HH:mm:ss",
-                "yyyy-MM-dd",
-                "yyyy/MM/dd",
-                "yyyy.MM.dd",
-                "dd-MM-yyyy",
-                "dd/MM/yyyy",
-                "MMM dd, yyyy",
-                "dd MMM yyyy",
-                "MMMM dd, yyyy",
-                "dd MMMM yyyy"
-            )
-
-            for (pattern in patterns) {
+            // 4. Try parsing ISO-8601 when it contains 'T' or date separators without deep nested throws
+            if (trimmed.contains('T') && (trimmed.endsWith("Z") || trimmed.contains('+'))) {
                 try {
-                    val sdf = SimpleDateFormat(pattern, Locale.ENGLISH)
-                    sdf.isLenient = true
-                    val parsedDate = sdf.parse(trimmed)
-                    if (parsedDate != null) {
+                    return calculateTimeAgoFromMillis(OffsetDateTime.parse(trimmed).toInstant().toEpochMilli())
+                } catch (_: Exception) {}
+            } else if (trimmed.length == 10 && trimmed[4] == '-' && trimmed[7] == '-') {
+                try {
+                    return calculateTimeAgoFromMillis(LocalDate.parse(trimmed).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                } catch (_: Exception) {}
+            }
+
+            // 5. Fallback using cached ThreadLocal formatters (zero SimpleDateFormat allocations per card)
+            val formatters = THREAD_LOCAL_FORMATS.get()
+            if (formatters != null) {
+                val pos = java.text.ParsePosition(0)
+                for (sdf in formatters) {
+                    pos.index = 0
+                    pos.errorIndex = -1
+                    val parsedDate = try {
+                        sdf.parse(trimmed, pos)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (parsedDate != null && pos.index > 0) {
                         return calculateTimeAgoFromMillis(parsedDate.time)
                     }
-                } catch (_: Exception) {}
+                }
             }
         }
 
@@ -261,9 +275,7 @@ object DateUtils {
      */
     fun cleanChannelName(channelName: String): String {
         if (channelName.isBlank()) return ""
-        val cleaned = channelName
-            .replace(Regex("""\s*[•·]\s*(PopcornTV|Popcorn|SonyLIV|Sony|Disney\+?|HBO|CuriosityStream|NoodleMag|CAM4|Chaturbate|IMDb|MX\s*Player|Internet\s*Archive|Archive)$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+        val cleaned = channelName.replace(CLEAN_CHANNEL_REGEX, "").trim()
         return cleaned.ifBlank { channelName.trim() }
     }
 

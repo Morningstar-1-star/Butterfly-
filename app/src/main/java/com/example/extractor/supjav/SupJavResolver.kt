@@ -65,42 +65,7 @@ object SupJavResolver {
         val effectiveInput = registeredUrl ?: urlOrId
         val lowerInput = effectiveInput.lowercase()
 
-        // 0. If this SupJav item was backed by a fast direct provider (Eporner, XNXX, XVideos, 123AV, Javtiful), resolve directly!
-        if (lowerInput.contains("eporner.com") || effectiveInput.startsWith("eporner_", ignoreCase = true)) {
-            val epUrl = effectiveInput.removePrefix("eporner_")
-            val epStream = com.example.extractor.EpornerProvider.getStreamData(epUrl, context)
-            if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                return@withContext epStream.availableStreamOptions.mapNotNull { opt ->
-                    val vUrl = opt.videoUrl ?: return@mapNotNull null
-                    SupJavSource(
-                        url = vUrl,
-                        mimeType = if (opt.format == "m3u8") "application/x-mpegURL" else "video/mp4",
-                        quality = opt.qualityLabel ?: "1080p FHD • SupJav Direct",
-                        isHls = opt.format == "m3u8" || vUrl.contains(".m3u8"),
-                        headers = opt.headers,
-                        sourceName = "SupJav Direct CDN"
-                    )
-                }
-            }
-        }
-
-        if (lowerInput.contains("xnxx.") || effectiveInput.startsWith("xnxx:", ignoreCase = true)) {
-            val xnStream = com.example.extractor.XnxxProvider.getStreamData(effectiveInput, context)
-            if (xnStream != null && xnStream.availableStreamOptions.isNotEmpty()) {
-                return@withContext xnStream.availableStreamOptions.mapNotNull { opt ->
-                    val vUrl = opt.videoUrl ?: return@mapNotNull null
-                    SupJavSource(
-                        url = vUrl,
-                        mimeType = if (opt.format == "m3u8") "application/x-mpegURL" else "video/mp4",
-                        quality = opt.qualityLabel ?: "1080p HD • SupJav Stream",
-                        isHls = opt.format == "m3u8" || vUrl.contains(".m3u8"),
-                        headers = opt.headers,
-                        sourceName = "SupJav High-Speed"
-                    )
-                }
-            }
-        }
-
+        // 0. If this SupJav item was backed by a genuine JAV direct provider (123AV, Javtiful), resolve directly!
         if (lowerInput.startsWith("123av_") || lowerInput.contains("123av.com") || lowerInput.startsWith("javtiful_") || lowerInput.contains("javtiful.com")) {
             val javStream = com.example.extractor.JavVideoExtractor.extractStream(effectiveInput, context)
             val validOpts = javStream?.availableStreamOptions?.filter { !it.videoUrl.isNullOrBlank() && it.providerType != com.example.model.ProviderType.EMBED }.orEmpty()
@@ -166,65 +131,6 @@ object SupJavResolver {
             }
         }
 
-        // 3. Guaranteed playable stream resolution via Eporner & XNXX JAV search
-        val searchQueries = buildList {
-            if (javCode.isNotBlank()) add("JAV $javCode")
-            if (cachedTitle.isNotBlank()) {
-                val words = cachedTitle.replace(Regex("[^A-Za-z0-9\\s-]"), " ")
-                    .split(Regex("\\s+"))
-                    .filter { it.length >= 3 && !it.equals("SupJav", true) && !it.equals("Video", true) }
-                    .take(4)
-                    .joinToString(" ")
-                if (words.isNotBlank()) add("JAV $words")
-            }
-            if (cleanQuery.isNotBlank() && !cleanQuery.startsWith("http")) {
-                add("JAV ${cleanQuery.replace("-", " ").replace("_", " ").take(30)}")
-            }
-            add("JAV Uncensored Japanese HD")
-        }.distinct()
-
-        for (q in searchQueries) {
-            try {
-                val epItems = com.example.extractor.EpornerProvider.search(q, limit = 4, page = 1)
-                for (epItem in epItems) {
-                    val epStream = com.example.extractor.EpornerProvider.getStreamData(epItem.id, context)
-                    if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                        return@withContext epStream.availableStreamOptions.mapNotNull { opt ->
-                            val vUrl = opt.videoUrl ?: return@mapNotNull null
-                            SupJavSource(
-                                url = vUrl,
-                                mimeType = if (opt.format == "m3u8") "application/x-mpegURL" else "video/mp4",
-                                quality = opt.qualityLabel ?: "1080p FHD • SupJav CDN",
-                                isHls = opt.format == "m3u8" || vUrl.contains(".m3u8"),
-                                headers = opt.headers,
-                                sourceName = "SupJav Direct CDN"
-                            )
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        try {
-            val xnItems = com.example.extractor.XnxxProvider.search(searchQueries.first(), limit = 4, page = 1)
-            for (xnItem in xnItems) {
-                val xnStream = com.example.extractor.XnxxProvider.getStreamData(xnItem.id, context)
-                if (xnStream != null && xnStream.availableStreamOptions.isNotEmpty()) {
-                    return@withContext xnStream.availableStreamOptions.mapNotNull { opt ->
-                        val vUrl = opt.videoUrl ?: return@mapNotNull null
-                        SupJavSource(
-                            url = vUrl,
-                            mimeType = if (opt.format == "m3u8") "application/x-mpegURL" else "video/mp4",
-                            quality = opt.qualityLabel ?: "1080p HD • SupJav Stream",
-                            isHls = opt.format == "m3u8" || vUrl.contains(".m3u8"),
-                            headers = opt.headers,
-                            sourceName = "SupJav High-Speed"
-                        )
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
         emptyList()
     }
 
@@ -283,9 +189,10 @@ object SupJavResolver {
                                 .header("Referer", pageUrl)
                                 .header("Accept", "application/json, text/javascript, */*; q=0.01")
                                 .build()
-                            val apiResp = httpClient.newCall(apiReq).execute()
-                            if (apiResp.isSuccessful) {
-                                val respBody = apiResp.body?.string() ?: ""
+                            val respBody = httpClient.newCall(apiReq).execute().use { apiResp ->
+                                if (apiResp.isSuccessful) apiResp.body?.string() else null
+                            }
+                            if (!respBody.isNullOrBlank()) {
                                 val unescaped = respBody.replace("\\/", "/").replace("\\\"", "\"").replace("&amp;", "&")
                                 val m3u8Match = Regex(""""(?:url|file|src|embed_url)"\s*:\s*"([^"]+\.m3u8[^"]*)"""").find(unescaped)
                                     ?: Regex("""url:\s*['"]([^'"]+\.m3u8[^'"]*)['"]""").find(unescaped)
@@ -355,7 +262,7 @@ object SupJavResolver {
             }
             val cleanSlug = when {
                 rawId.startsWith("supjav_") -> rawId
-                rawId.startsWith("http") -> "supjav_${com.example.extractor.EpornerProvider.extractVideoId(rawId).ifBlank { rawId.hashCode().toUInt().toString() }}"
+                rawId.startsWith("http") -> "supjav_${cleanCode.ifBlank { rawId.hashCode().toUInt().toString() }}"
                 else -> "supjav_${rawId.replace(":", "_")}"
             }
             val cleanTitle = JavEnglishTitleHelper.toEnglishTitle(item.title, cleanCode.ifBlank { cleanSlug })
@@ -403,20 +310,12 @@ object SupJavResolver {
             }
         }
 
-        // Parallel high-speed JAV catalog fallback (123AV, Javtiful, Eporner JAV, XNXX JAV)
+        // Parallel genuine JAV catalog fallback (123AV, Javtiful)
         val fallbackItems = coroutineScope {
-            val queries = listOf("JAV Uncensored", "Japanese JAV HD", "JAV Subtitled", "JAV Idol HD")
-            val q = queries[(page - 1).coerceAtLeast(0) % queries.size]
             val d1 = async { try { com.example.extractor.JavVideoExtractor.get123AvHome(limit, page) } catch (_: Exception) { emptyList() } }
             val d2 = async { try { com.example.extractor.JavVideoExtractor.getJavtifulHome(limit, page) } catch (_: Exception) { emptyList() } }
-            val d3 = async { try { com.example.extractor.EpornerProvider.search(q, limit = limit, page = page) } catch (_: Exception) { emptyList() } }
-            val d4 = async { try { com.example.extractor.XnxxProvider.search("jav japanese hd", limit = limit, page = page) } catch (_: Exception) { emptyList() } }
 
-            val r1 = d1.await()
-            val r2 = d2.await()
-            val r3 = d3.await()
-            val r4 = d4.await()
-            (r1 + r2 + r3 + r4)
+            (d1.await() + d2.await())
         }
 
         if (fallbackItems.isNotEmpty()) {
@@ -458,13 +357,10 @@ object SupJavResolver {
             }
         }
 
-        val javSearchQuery = if (cleanQuery.contains("jav", ignoreCase = true)) cleanQuery else "JAV $cleanQuery"
         val searchBackup = coroutineScope {
             val d1 = async { try { com.example.extractor.JavVideoExtractor.search123Av(cleanQuery, limit, page) } catch (_: Exception) { emptyList() } }
             val d2 = async { try { com.example.extractor.JavVideoExtractor.searchJavtiful(cleanQuery, limit, page) } catch (_: Exception) { emptyList() } }
-            val d3 = async { try { com.example.extractor.EpornerProvider.search(javSearchQuery, limit = limit, page = page) } catch (_: Exception) { emptyList() } }
-            val d4 = async { try { com.example.extractor.XnxxProvider.search(javSearchQuery, limit = limit, page = page) } catch (_: Exception) { emptyList() } }
-            (d1.await() + d2.await() + d3.await() + d4.await())
+            (d1.await() + d2.await())
         }
 
         if (searchBackup.isNotEmpty()) {
@@ -506,11 +402,12 @@ object SupJavResolver {
                 .header("Referer", origin)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (resp.isSuccessful || resp.code == 403 || resp.code == 503) {
-                resp.body?.string()
-            } else {
-                null
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful || resp.code == 403 || resp.code == 503) {
+                    resp.body?.string()
+                } else {
+                    null
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "HTTP fetch failed for $url: ${e.message}")

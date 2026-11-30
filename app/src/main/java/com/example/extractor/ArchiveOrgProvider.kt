@@ -10,6 +10,7 @@ import com.example.model.VideoItem
 import com.example.model.parseDurationToSeconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -224,9 +225,11 @@ object ArchiveOrgProvider {
         // If no direct video options were found in metadata, fallback to YtDlpResolver
         if (options.isEmpty() && context != null) {
             val archiveUrl = if (idOrUrl.startsWith("http")) idOrUrl else "https://archive.org/details/$identifier"
-            val ytdlResult = YtDlpResolver.extractStreamInfo(context, archiveUrl)
+            val ytdlResult = withTimeoutOrNull(12_000L) {
+                YtDlpResolver.extractStreamInfo(context, archiveUrl)
+            }
             if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
-                return@withContext ytdlResult.streamData
+                return@withContext ytdlResult.streamData.copy(providerId = PROVIDER_ID)
             }
         }
 

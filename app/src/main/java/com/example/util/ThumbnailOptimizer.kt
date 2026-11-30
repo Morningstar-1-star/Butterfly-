@@ -531,20 +531,20 @@ object ThumbnailOptimizer {
 
         preloadScope.launch {
             try {
-                urls.filterNotNull().take(maxCount).forEach { rawUrl ->
+                urls.asSequence().filterNotNull().distinct().take(maxCount).forEach { rawUrl ->
                     val request = buildPosterRequest(context, rawUrl, crossfadeMillis = 0)
                     if (request != null) {
                         imageLoader.enqueue(request)
                     }
                 }
-            } catch (ignored: Exception) {
+            } catch (_: Exception) {
             }
         }
     }
 
     /**
-     * Preloads a batch of thumbnail URLs in parallel into Coil's RAM & disk cache
-     * for visible and upcoming items, eliminating scrolling stutter and pop-in.
+     * Preloads a batch of compact thumbnail URLs into Coil's RAM & disk cache
+     * matching the exact compact size & key requested by feed cards.
      */
     fun preloadThumbnails(context: Context, videos: List<VideoItem>, maxCount: Int = 12) {
         if (videos.isEmpty()) return
@@ -552,34 +552,13 @@ object ThumbnailOptimizer {
 
         preloadScope.launch {
             try {
-                videos.take(maxCount).forEach { video ->
-                    val request = buildThumbnailRequest(context, video.thumbnailUrl, crossfadeMillis = 0, preferCompact = false)
+                videos.asSequence().distinctBy { it.thumbnailUrl }.take(maxCount).forEach { video ->
+                    val request = buildThumbnailRequest(context, video.thumbnailUrl, crossfadeMillis = 0, preferCompact = true)
                     if (request != null) {
                         imageLoader.enqueue(request)
                     }
                 }
-            } catch (ignored: Exception) {
-                // Ignore background prefetch errors gracefully
-            }
-        }
-    }
-
-    /**
-     * Preloads a list of raw thumbnail URLs directly into cache.
-     */
-    fun preloadUrls(context: Context, urls: List<String?>, maxCount: Int = 12) {
-        if (urls.isEmpty()) return
-        val imageLoader = Coil.imageLoader(context)
-
-        preloadScope.launch {
-            try {
-                urls.filterNotNull().take(maxCount).forEach { rawUrl ->
-                    val request = buildThumbnailRequest(context, rawUrl, crossfadeMillis = 0, preferCompact = false)
-                    if (request != null) {
-                        imageLoader.enqueue(request)
-                    }
-                }
-            } catch (ignored: Exception) {
+            } catch (_: Exception) {
                 // Ignore background prefetch errors gracefully
             }
         }

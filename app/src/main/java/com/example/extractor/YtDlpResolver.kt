@@ -21,6 +21,11 @@ object YtDlpResolver {
     private var isInitialized = false
     private val initLock = Any()
     private val processSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+    private const val STREAM_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val FAILED_CACHE_TTL_MS = 60 * 1000L
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, YouTubeExtractorHelper.ExtractionResult.Success>>()
+    private val failedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, YouTubeExtractorHelper.ExtractionResult.Error>>()
+    private val inFlightExtractions = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<YouTubeExtractorHelper.ExtractionResult>>()
 
     fun ensureInitialized(ctx: Context) {
         if (!isInitialized) {
@@ -271,7 +276,29 @@ object YtDlpResolver {
     }
 
     suspend fun extractStreamInfo(ctx: Context, targetUrl: String): YouTubeExtractorHelper.ExtractionResult = withContext(Dispatchers.IO) {
-        try {
+        val cacheKey = targetUrl.trim()
+        streamCache[cacheKey]?.let { (ts, cachedRes) ->
+            if ((System.currentTimeMillis() - ts) < STREAM_CACHE_TTL_MS &&
+                cachedRes.streamData.availableStreamOptions.isNotEmpty()
+            ) {
+                return@withContext cachedRes
+            }
+            streamCache.remove(cacheKey)
+        }
+        failedCache[cacheKey]?.let { (ts, cachedErr) ->
+            if ((System.currentTimeMillis() - ts) < FAILED_CACHE_TTL_MS) {
+                return@withContext cachedErr
+            }
+            failedCache.remove(cacheKey)
+        }
+
+        val freshDeferred = kotlinx.coroutines.CompletableDeferred<YouTubeExtractorHelper.ExtractionResult>()
+        val existingDeferred = inFlightExtractions.putIfAbsent(cacheKey, freshDeferred)
+        if (existingDeferred != null) {
+            return@withContext existingDeferred.await()
+        }
+
+        val finalResult: YouTubeExtractorHelper.ExtractionResult = try {
             val isYouTube = targetUrl.contains("youtube.com") || targetUrl.contains("youtu.be") || (targetUrl.length == 11 && !targetUrl.startsWith("http") && !targetUrl.contains(" "))
             val videoUrl = when {
                 targetUrl.startsWith("http://") || targetUrl.startsWith("https://") -> targetUrl
@@ -476,6 +503,8 @@ object YtDlpResolver {
             }
             request.addOption("--ignore-errors")
             request.addOption("--no-warnings")
+            request.addOption("--no-check-certificates")
+            request.addOption("--no-write-subs")
             request.addOption("--user-agent", DEFAULT_USER_AGENT)
             request.addOption("--add-header", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             request.addOption("--add-header", "Accept-Language: en-US,en;q=0.9")
@@ -486,7 +515,7 @@ object YtDlpResolver {
             val lowerUrl = videoUrl.lowercase()
             when {
                 lowerUrl.contains("youtube.com") || lowerUrl.contains("youtu.be") -> {
-                    request.addOption("--extractor-args", "youtube:player_client=android,web,mweb")
+                    request.addOption("--extractor-args", "youtube:player_client=android,ios;skip=translated_subs")
                 }
                 lowerUrl.contains("vimeo") || lowerUrl.contains("vimeocdn") -> {
                     request.addOption("--add-header", "Referer: https://vimeo.com/")
@@ -746,26 +775,12 @@ object YtDlpResolver {
                 Log.w(TAG, "Failed injecting cookies into yt-dlp request: ${e.message}")
             }
 
-            val updatedDir = java.io.File(ctx.filesDir, "yt_dlp_updated")
-            if (updatedDir.exists() && java.io.File(updatedDir, "yt_dlp").exists()) {
-                synchronized(initLock) {
-                    try {
-                        android.system.Os.setenv(
-                            "PYTHONPATH",
-                            "${updatedDir.absolutePath}:${ctx.filesDir.absolutePath}",
-                            true
-                        )
-                    } catch (_: Throwable) {}
-                }
-                Log.d(TAG, "Using OTA updated yt-dlp package at: ${updatedDir.absolutePath}")
-            }
             val pluginsDir = java.io.File(ctx.filesDir, "yt_dlp_plugins")
             if (pluginsDir.exists()) {
                 request.addOption("--plugin-dirs", ctx.filesDir.absolutePath)
             }
-            request.addOption("--socket-timeout", "10")
+            request.addOption("--socket-timeout", "8")
 
-            ensureInitialized(ctx)
             val response: YtDlpResponse = processSemaphore.withPermit {
                 YtDlp.execute(request, null)
             }
@@ -1292,10 +1307,16 @@ object YtDlpResolver {
             )
 
             Log.i(TAG, "yt-dlp success: found ${distinctOptions.size} streams, selected '${bestOption.qualityLabel}'")
-            YouTubeExtractorHelper.ExtractionResult.Success(streamData)
+            val successRes = YouTubeExtractorHelper.ExtractionResult.Success(streamData)
+            if (streamData.availableStreamOptions.isNotEmpty()) {
+                failedCache.remove(cacheKey)
+                streamCache[cacheKey] = Pair(System.currentTimeMillis(), successRes)
+            }
+            freshDeferred.complete(successRes)
+            successRes
         } catch (e: Throwable) {
             Log.e(TAG, "yt-dlp execution failed: ${e.message}", e)
-            YouTubeExtractorHelper.ExtractionResult.Error(
+            val errRes = YouTubeExtractorHelper.ExtractionResult.Error(
                 ExtractorErrorDetails(
                     errorType = ExtractorErrorType.NETWORK_ERROR,
                     message = e.message ?: "yt-dlp extraction failed",
@@ -1306,7 +1327,28 @@ object YtDlpResolver {
                     technicalFixSuggestion = "Check internet connection or retry."
                 )
             )
+            if (e !is kotlinx.coroutines.CancellationException) {
+                failedCache[cacheKey] = Pair(System.currentTimeMillis(), errRes)
+            }
+            freshDeferred.complete(errRes)
+            errRes
+        } finally {
+            inFlightExtractions.remove(cacheKey, freshDeferred)
+            if (!freshDeferred.isCompleted) {
+                freshDeferred.complete(
+                    YouTubeExtractorHelper.ExtractionResult.Error(
+                        ExtractorErrorDetails(
+                            errorType = ExtractorErrorType.NETWORK_ERROR,
+                            message = "Extraction cancelled or failed",
+                            rawExceptionName = "ExtractionCancelled",
+                            fullStackTrace = "",
+                            urlOrId = targetUrl
+                        )
+                    )
+                )
+            }
         }
+        return@withContext finalResult
     }
 
     private fun friendlyCodec(codec: String): String {
@@ -1321,15 +1363,11 @@ object YtDlpResolver {
         }
     }
 
-    suspend fun fetchTrending(ctx: Context, limit: Int = 25): List<VideoItem> = withContext(Dispatchers.IO) {
-        YouTubeExtractorHelper.fetchYouTubeTrending(ctx)
-    }
-
     suspend fun search(ctx: Context, query: String, limit: Int = 25, providerId: String = "youtube"): List<VideoItem> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val pid = providerId.lowercase()
         if (pid == "youtube") {
-            YouTubeExtractorHelper.searchYouTube(query, ctx)
+            YouTubeExtractorHelper.searchYouTube(query, ctx, allowYtDlpFallback = false)
         } else if (pid == "bilibili" || query.startsWith("bilisearch", ignoreCase = true)) {
             BilibiliProvider.searchBilibili(query, limit = limit)
         } else {

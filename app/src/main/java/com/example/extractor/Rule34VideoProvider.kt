@@ -60,23 +60,9 @@ object Rule34VideoProvider {
             "Referer" to "https://rule34video.com/"
         )
 
-        // 1. First attempt: yt-dlp resolver
-        if (context != null) {
-            try {
-                Log.i(TAG, "[Rule34Video] Step 1: Attempting YtDlpResolver for $targetUrl")
-                val res = YtDlpResolver.extractStreamInfo(context, targetUrl)
-                if (res is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    Log.i(TAG, "[Rule34Video] YtDlpResolver extraction successful for $targetUrl")
-                    return@withContext res.streamData.copy(providerId = PROVIDER_ID)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "[Rule34Video] YtDlpResolver failed: ${e.message}")
-            }
-        }
-
-        // 2. Direct HTML / KVS Player Fallback if yt-dlp fails
+        // 1. Fast direct HTML / KVS Player extraction first (avoids slow yt-dlp cold start)
         try {
-            Log.i(TAG, "[Rule34Video] Step 2: Attempting direct HTML extraction for $targetUrl")
+            Log.i(TAG, "[Rule34Video] Step 1: Attempting direct HTML/KVS extraction for $targetUrl")
             val req = Request.Builder()
                 .url(targetUrl)
                 .header("User-Agent", DEFAULT_USER_AGENT)
@@ -86,81 +72,126 @@ object Rule34VideoProvider {
 
             val html = httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() else null
-            } ?: return@withContext null
-
-            // Extract title
-            var title = "Rule34Video #$id"
-            val titleMatch = Pattern.compile("<h1[^>]*>([^<]+)</h1>", Pattern.CASE_INSENSITIVE).matcher(html)
-            if (titleMatch.find()) {
-                title = titleMatch.group(1)?.trim() ?: title
             }
 
-            // Extract direct video source URLs (MP4 / HLS)
-            val mp4Urls = mutableListOf<String>()
-            
-            // Pattern A: <source src="https://...mp4" ...>
-            val sourceMatcher = Pattern.compile("<source[^>]+src=\"([^\"]+\\.mp4[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(html)
-            while (sourceMatcher.find()) {
-                val u = sourceMatcher.group(1) ?: continue
-                if (!mp4Urls.contains(u)) mp4Urls.add(u)
+            if (!html.isNullOrBlank()) {
+                var title = "Rule34Video #$id"
+                val titleMatch = Pattern.compile("<h1[^>]*>([^<]+)</h1>", Pattern.CASE_INSENSITIVE).matcher(html)
+                if (titleMatch.find()) {
+                    title = titleMatch.group(1)?.trim() ?: title
+                }
+
+                val scrapedThumb = Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.get(1)
+                    ?: Regex("""poster\s*[:=]\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.get(1)
+
+                val flashvars = KvsFlashvarsDecoder.parseFlashvars(html)
+                val licenseCode = flashvars["license_code"]
+                val foundUrls = linkedMapOf<String, String>() // url -> label
+
+                for ((k, rawVal) in flashvars) {
+                    if (k.contains("video_url", ignoreCase = true) || k.contains("video_alt_url", ignoreCase = true)) {
+                        val decoded = KvsFlashvarsDecoder.decodeKvsUrl(rawVal, licenseCode)
+                        if (decoded.startsWith("http", ignoreCase = true) && !decoded.contains("preview", ignoreCase = true)) {
+                            val qualityHint = flashvars["${k}_text"]
+                                ?: Regex("""\[([^\]]+)\]""").find(k)?.groupValues?.get(1)
+                                ?: ""
+                            foundUrls.putIfAbsent(decoded, qualityHint)
+                        }
+                    }
+                }
+
+                // Pattern A: <source src="https://...(mp4|m3u8)" ...>
+                val sourceMatcher = Pattern.compile("<source[^>]+src=['\"]([^'\"]+\\.(?:mp4|m3u8)[^'\"]*)['\"]", Pattern.CASE_INSENSITIVE).matcher(html)
+                while (sourceMatcher.find()) {
+                    val u = sourceMatcher.group(1) ?: continue
+                    if (!u.contains("preview", ignoreCase = true)) foundUrls.putIfAbsent(u, "")
+                }
+
+                // Pattern B: get_file download links
+                val downloadMatcher = Pattern.compile("href=['\"]([^'\"]*get_file[^'\"]*)['\"]", Pattern.CASE_INSENSITIVE).matcher(html)
+                while (downloadMatcher.find()) {
+                    val u = downloadMatcher.group(1) ?: continue
+                    val fullUrl = if (u.startsWith("/")) "https://rule34video.com$u" else u
+                    val decoded = KvsFlashvarsDecoder.decodeKvsUrl(fullUrl, licenseCode)
+                    if (!decoded.contains("preview", ignoreCase = true)) foundUrls.putIfAbsent(decoded, "")
+                }
+
+                if (foundUrls.isNotEmpty()) {
+                    val options = foundUrls.entries.mapIndexed { index, (streamUrl, hint) ->
+                        val isHls = streamUrl.contains(".m3u8", ignoreCase = true)
+                        val label = when {
+                            hint.isNotBlank() -> "$hint (${if (isHls) "HLS" else "MP4"})"
+                            streamUrl.contains("1080p") -> "1080p Full HD (${if (isHls) "HLS" else "MP4"})"
+                            streamUrl.contains("720p") -> "720p HD (${if (isHls) "HLS" else "MP4"})"
+                            streamUrl.contains("480p") -> "480p SD (${if (isHls) "HLS" else "MP4"})"
+                            else -> "Direct Stream #${index + 1}"
+                        }
+
+                        PlayableStreamOption(
+                            qualityLabel = label,
+                            format = if (isHls) "hls" else "mp4",
+                            isMuxed = true,
+                            videoUrl = streamUrl,
+                            providerType = ProviderType.DIRECT,
+                            headers = defaultHeaders
+                        )
+                    }.sortedByDescending { opt ->
+                        when {
+                            opt.qualityLabel.contains("1080") -> 3
+                            opt.qualityLabel.contains("720") -> 2
+                            opt.qualityLabel.contains("480") -> 1
+                            else -> 0
+                        }
+                    }
+
+                    val bestOption = options.first()
+                    val numId = id.toLongOrNull() ?: 0L
+                    val thumb = scrapedThumb?.takeIf { it.isNotBlank() }?.let {
+                        when {
+                            it.startsWith("//") -> "https:$it"
+                            it.startsWith("/") -> "https://rule34video.com$it"
+                            else -> it
+                        }
+                    } ?: "https://rule34video.com/contents/videos_screenshots/${numId / 1000L * 1000L}/$id/preview.jpg"
+
+                    Log.i(TAG, "[Rule34Video] Direct extraction successful with ${options.size} stream options")
+                    return@withContext StreamData(
+                        videoId = id,
+                        videoUrl = bestOption.videoUrl ?: "",
+                        title = title,
+                        channelName = "Rule34Video",
+                        thumbnailUrl = thumb,
+                        hlsUrl = if (bestOption.format == "hls") bestOption.videoUrl else null,
+                        availableStreamOptions = options,
+                        selectedStreamOption = bestOption,
+                        providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
+                        headers = defaultHeaders
+                    )
+                }
             }
-
-            // Pattern B: video_url: 'https://...' or video_url='...'
-            val jsMatcher = Pattern.compile("video_url\\s*:\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE).matcher(html)
-            while (jsMatcher.find()) {
-                val u = jsMatcher.group(1) ?: continue
-                if (!mp4Urls.contains(u)) mp4Urls.add(u)
-            }
-
-            // Pattern C: get_file / download links
-            val downloadMatcher = Pattern.compile("href=\"([^\"]*get_file[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(html)
-            while (downloadMatcher.find()) {
-                val u = downloadMatcher.group(1) ?: continue
-                val fullUrl = if (u.startsWith("/")) "https://rule34video.com$u" else u
-                if (!mp4Urls.contains(fullUrl)) mp4Urls.add(fullUrl)
-            }
-
-            if (mp4Urls.isEmpty()) {
-                Log.w(TAG, "[Rule34Video] No video streams discovered in HTML for $targetUrl")
-                return@withContext null
-            }
-
-            val options = mp4Urls.mapIndexed { index, streamUrl ->
-                val label = if (streamUrl.contains("720p")) "720p HD (mp4)"
-                else if (streamUrl.contains("1080p")) "1080p Full HD (mp4)"
-                else if (streamUrl.contains("480p")) "480p SD (mp4)"
-                else "Direct MP4 #${index + 1}"
-
-                PlayableStreamOption(
-                    qualityLabel = label,
-                    format = "mp4",
-                    isMuxed = true,
-                    videoUrl = streamUrl,
-                    providerType = ProviderType.DIRECT,
-                    headers = defaultHeaders
-                )
-            }
-
-            val bestOption = options.first()
-            val thumb = "https://rule34video.com/contents/videos_screenshots/${(id.toIntOrNull() ?: 0) / 1000 * 1000}/$id/preview.jpg"
-
-            Log.i(TAG, "[Rule34Video] Direct extraction successful with ${options.size} stream options")
-            StreamData(
-                videoId = id,
-                videoUrl = bestOption.videoUrl ?: "",
-                title = title,
-                channelName = "Rule34Video",
-                thumbnailUrl = thumb,
-                availableStreamOptions = options,
-                selectedStreamOption = bestOption,
-                providerId = PROVIDER_ID,
-                providerType = ProviderType.DIRECT,
-                headers = defaultHeaders
-            )
         } catch (e: Exception) {
-            Log.e(TAG, "[Rule34Video] Direct extraction failed: ${e.message}", e)
-            null
+            Log.w(TAG, "[Rule34Video] Direct HTML extraction note: ${e.message}")
         }
+
+        // 2. Fallback: yt-dlp resolver (bounded)
+        if (context != null) {
+            try {
+                Log.i(TAG, "[Rule34Video] Step 2: Attempting YtDlpResolver fallback for $targetUrl")
+                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
+                if (res is YouTubeExtractorHelper.ExtractionResult.Success) {
+                    Log.i(TAG, "[Rule34Video] YtDlpResolver extraction successful for $targetUrl")
+                    return@withContext res.streamData.copy(providerId = PROVIDER_ID)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "[Rule34Video] YtDlpResolver failed: ${e.message}")
+            }
+        }
+        null
     }
 
     suspend fun getHome(context: Context, limit: Int = 25): List<VideoItem> = withContext(Dispatchers.IO) {

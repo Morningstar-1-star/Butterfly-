@@ -16,14 +16,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class ResolvedPlayback(
-    val candidate: SourceCandidate,
-    val mediaUri: String,
-    val headers: Map<String, String> = emptyMap(),
-    val format: String = "mp4",
-    val isTorrentStream: Boolean = false
-)
-
 /**
  * High-performance playback engine with Multi-Stage Intelligent Fallback.
  * (Adapted from Cauldron resilient playback & Nuvio mirror failover specifications).
@@ -394,4 +386,12 @@ class UnifiedPlaybackResolver private constructor(private val context: Context) 
     fun release() {
         _activeCandidate.value = null
     }
+
+    private data class ResolvedPlayback(
+        val candidate: SourceCandidate,
+        val mediaUri: String,
+        val headers: Map<String, String> = emptyMap(),
+        val format: String = "mp4",
+        val isTorrentStream: Boolean = false
+    )
 }

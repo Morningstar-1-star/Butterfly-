@@ -38,6 +38,8 @@ import com.example.model.VideoItem
 import com.example.ui.MainViewModel
 import com.example.ui.components.VideoCard
 import com.example.util.ChannelLogoHelper
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +55,6 @@ fun ChannelScreen(
     val isChannelLoading by viewModel.isChannelLoading.collectAsState()
     val selectedChannelName by viewModel.selectedChannelName.collectAsState()
     val selectedChannelAvatarUrl by viewModel.selectedChannelAvatarUrl.collectAsState()
-    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val tabTitles = listOf("Home", "Videos", "Shorts", "Playlists", "About")
@@ -456,6 +457,9 @@ fun ChannelScreen(
                         // Featured / Latest video
                         item {
                             val hero = displayedVideos.first()
+                            val heroProgress by remember(hero.id) {
+                                viewModel.watchProgressMap.map { it[hero.id] ?: 0f }.distinctUntilChanged()
+                            }.collectAsState(initial = viewModel.watchProgressMap.value[hero.id] ?: 0f)
                             Column(modifier = Modifier.padding(top = 12.dp)) {
                                 Text(
                                     text = "Latest Release",
@@ -465,7 +469,7 @@ fun ChannelScreen(
                                 )
                                 VideoCard(
                                     video = hero,
-                                    watchProgressFraction = watchProgressMap[hero.id] ?: 0f,
+                                    watchProgressFraction = heroProgress,
                                     showProviderBadge = false,
                                     onClick = { onSelectVideo(hero) },
                                     modifier = Modifier.fillMaxWidth()
@@ -498,7 +502,11 @@ fun ChannelScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        items(currentDetails.shorts) { short ->
+                                        items(
+                                            items = currentDetails.shorts,
+                                            key = { "ch_short_${it.providerId}_${it.id}" },
+                                            contentType = { "shorts_card" }
+                                        ) { short ->
                                             ShortsCard(
                                                 video = short,
                                                 onClick = { onSelectVideo(short) }
@@ -519,10 +527,17 @@ fun ChannelScreen(
                             )
                         }
 
-                        items(displayedVideos.drop(1)) { video ->
+                        items(
+                            items = displayedVideos.drop(1),
+                            key = { "ch_up_${it.providerId}_${it.id}" },
+                            contentType = { "video_card" }
+                        ) { video ->
+                            val videoProgress by remember(video.id) {
+                                viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                            }.collectAsState(initial = viewModel.watchProgressMap.value[video.id] ?: 0f)
                             VideoCard(
                                 video = video,
-                                watchProgressFraction = watchProgressMap[video.id] ?: 0f,
+                                watchProgressFraction = videoProgress,
                                 showProviderBadge = false,
                                 onClick = { onSelectVideo(video) },
                                 modifier = Modifier.fillMaxWidth()
@@ -538,21 +553,23 @@ fun ChannelScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Latest", "Popular", "Oldest").forEach { chip ->
-                                item {
-                                    FilterChip(
-                                        selected = videoFilterChip == chip,
-                                        onClick = { videoFilterChip = chip },
-                                        label = { Text(chip, fontSize = 13.sp) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.onBackground,
-                                            selectedLabelColor = MaterialTheme.colorScheme.background,
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                        ),
-                                        border = null
-                                    )
-                                }
+                            items(
+                                items = listOf("Latest", "Popular", "Oldest"),
+                                key = { "ch_chip_$it" },
+                                contentType = { "filter_chip" }
+                            ) { chip ->
+                                FilterChip(
+                                    selected = videoFilterChip == chip,
+                                    onClick = { videoFilterChip = chip },
+                                    label = { Text(chip, fontSize = 13.sp) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+                                        selectedLabelColor = MaterialTheme.colorScheme.background,
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    ),
+                                    border = null
+                                )
                             }
                         }
                     }
@@ -573,10 +590,17 @@ fun ChannelScreen(
                             ChannelEmptyState(creatorName = currentDetails.name)
                         }
                     } else {
-                        items(displayedVideos) { video ->
+                        items(
+                            items = displayedVideos,
+                            key = { "ch_vid_${it.providerId}_${it.id}" },
+                            contentType = { "video_card" }
+                        ) { video ->
+                            val videoProgress by remember(video.id) {
+                                viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                            }.collectAsState(initial = viewModel.watchProgressMap.value[video.id] ?: 0f)
                             VideoCard(
                                 video = video,
-                                watchProgressFraction = watchProgressMap[video.id] ?: 0f,
+                                watchProgressFraction = videoProgress,
                                 showProviderBadge = false,
                                 onClick = { onSelectVideo(video) },
                                 modifier = Modifier.fillMaxWidth()

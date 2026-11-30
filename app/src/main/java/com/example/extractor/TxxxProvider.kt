@@ -326,7 +326,7 @@ object TxxxProvider {
             }
         }
 
-        // 3. Resilient fallback to native Yt-Dlp if context is provided
+        // 3. Resilient fallback to native Yt-Dlp if context is provided (bounded)
         if (context != null) {
             try {
                 val fullUrl = when {
@@ -334,7 +334,9 @@ object TxxxProvider {
                     !numericId.isNullOrBlank() -> "$BASE_URL/videos/$numericId/"
                     else -> "$BASE_URL/$cleanId"
                 }
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -343,29 +345,6 @@ object TxxxProvider {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Txxx yt-dlp fallback note: ${e.message}")
-            }
-        }
-
-        // 4. Cross-Provider title matching fallback
-        if (!realTitle.isNullOrBlank() && realTitle != "Txxx Video") {
-            try {
-                val cleanSearch = realTitle!!.replace(Regex("""[^a-zA-Z0-9\s]"""), " ").trim()
-                val epResults = EpornerProvider.search(cleanSearch, limit = 3, page = 1)
-                for (item in epResults) {
-                    val epStream = EpornerProvider.getStreamData(item.id, context)
-                    if (epStream != null && epStream.availableStreamOptions.isNotEmpty()) {
-                        Log.i(TAG, "Successfully resolved fallback stream for Txxx via Eporner: ${item.title}")
-                        return@withContext epStream.copy(
-                            videoId = urlOrId,
-                            title = realTitle ?: item.title,
-                            channelName = "Txxx HD Official",
-                            thumbnailUrl = realThumb ?: epStream.thumbnailUrl,
-                            providerId = PROVIDER_ID
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Txxx Eporner fallback note: ${e.message}")
             }
         }
 

@@ -33,6 +33,8 @@ import com.example.model.SubscribedChannel
 import com.example.model.VideoItem
 import com.example.ui.MainViewModel
 import com.example.ui.components.VideoCard
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +53,6 @@ fun SubscriptionsScreen(
     val filterChip by viewModel.subscriptionFilterChip.collectAsState()
     val subscriptionVideos by viewModel.subscriptionVideos.collectAsState()
     val isSubscriptionLoading by viewModel.isSubscriptionLoading.collectAsState()
-    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
     val trendingVideos by viewModel.trendingVideos.collectAsState()
 
     var showManageSubscriptionsSheet by remember { mutableStateOf(false) }
@@ -76,7 +77,10 @@ fun SubscriptionsScreen(
         when (filterChip) {
             "Shorts" -> creatorFiltered.filter { it.durationSeconds in 1..65 }
             "Videos" -> creatorFiltered.filterNot { it.durationSeconds in 1..65 }
-            "Unwatched" -> creatorFiltered.filter { (watchProgressMap[it.id] ?: 0f) < 0.1f }
+            "Unwatched" -> {
+                val progressSnapshot = viewModel.watchProgressMap.value
+                creatorFiltered.filter { (progressSnapshot[it.id] ?: 0f) < 0.1f }
+            }
             else -> creatorFiltered
         }
     }
@@ -199,21 +203,23 @@ fun SubscriptionsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        filterChips.forEach { chip ->
-                            item {
-                                FilterChip(
-                                    selected = filterChip == chip,
-                                    onClick = { viewModel.setSubscriptionFilterChip(chip) },
-                                    label = { Text(chip, fontSize = 13.sp) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.onBackground,
-                                        selectedLabelColor = MaterialTheme.colorScheme.background,
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    ),
-                                    border = null
-                                )
-                            }
+                        items(
+                            items = filterChips,
+                            key = { "sub_chip_$it" },
+                            contentType = { "filter_chip" }
+                        ) { chip ->
+                            FilterChip(
+                                selected = filterChip == chip,
+                                onClick = { viewModel.setSubscriptionFilterChip(chip) },
+                                label = { Text(chip, fontSize = 13.sp) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+                                    selectedLabelColor = MaterialTheme.colorScheme.background,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                border = null
+                            )
                         }
                     }
                 }
@@ -277,9 +283,12 @@ fun SubscriptionsScreen(
                     key = { "sub_${it.id}" },
                     contentType = { "video_card" }
                 ) { video ->
+                    val watchProgress by remember(video.id) {
+                        viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                    }.collectAsState(initial = viewModel.watchProgressMap.value[video.id] ?: 0f)
                     VideoCard(
                         video = video,
-                        watchProgressFraction = watchProgressMap[video.id] ?: 0f,
+                        watchProgressFraction = watchProgress,
                         showProviderBadge = false,
                         onClick = { onSelectVideo(video) },
                         onChannelClick = { chName ->

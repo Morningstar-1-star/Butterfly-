@@ -39,6 +39,8 @@ import com.example.model.AppScreen
 import com.example.model.UserPlaylist
 import com.example.model.VideoItem
 import com.example.ui.MainViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -59,7 +61,6 @@ fun AccountScreen(
     val userPlaylists by viewModel.userPlaylists.collectAsState()
     val rawLikedVideos by viewModel.likedVideos.collectAsState()
     val downloads by viewModel.offlineDownloads.collectAsState()
-    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
     val adultContentEnabled by viewModel.adultContentEnabled.collectAsState()
     val showThumbnailTags by viewModel.showThumbnailTags.collectAsState()
 
@@ -273,10 +274,17 @@ fun AccountScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(watchHistory.take(15), key = { "hist_${it.id}" }) { video ->
+                        items(
+                            items = watchHistory.take(15),
+                            key = { "hist_${it.id}" },
+                            contentType = { "history_card" }
+                        ) { video ->
+                            val histProgress by remember(video.id) {
+                                viewModel.watchProgressMap.map { map -> map[video.id] ?: 0.3f }.distinctUntilChanged()
+                            }.collectAsState(initial = viewModel.watchProgressMap.value[video.id] ?: 0.3f)
                             HistoryVideoCard(
                                 video = video,
-                                progressFraction = watchProgressMap[video.id] ?: 0.3f,
+                                progressFraction = histProgress,
                                 onClick = { onSelectVideo(video) },
                                 onPlayNext = { viewModel.playNextInQueue(video) },
                                 onAddToQueue = { viewModel.addToQueue(video) },
@@ -1876,7 +1884,11 @@ private fun VideoListBottomSheet(
                         .heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredVideos, key = { it.id }) { video ->
+                    items(
+                        items = filteredVideos,
+                        key = { "${it.providerId}_${it.id}" },
+                        contentType = { "playlist_video_item" }
+                    ) { video ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -518,7 +518,9 @@ object BigoProvider {
         // 3. Try YtDlpResolver (yt-dlp has native Bigo extractor support)
         if (context != null) {
             try {
-                val ytRes = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullUrl)
+                }
                 if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.videoUrl.isNotBlank()) {
                     return@withContext ytRes.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -528,35 +530,6 @@ object BigoProvider {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "YtDlpResolver bigo extraction note: ${e.message}")
-            }
-        }
-
-        // 4. If requested room is offline/ended, find another currently live active room from Bigo
-        val activeRooms = getOrFetchRooms()
-        for (room in activeRooms.take(10)) {
-            if (room.bigoId == bigoId) continue
-            val altStudio = fetchStudioInfo(room.bigoId)
-            if (altStudio != null && altStudio.hlsUrl.isNotBlank() && altStudio.hlsUrl.startsWith("http")) {
-                val option = PlayableStreamOption(
-                    qualityLabel = "Bigo Live 1080p (Live HLS)",
-                    format = "m3u8",
-                    isMuxed = true,
-                    videoUrl = altStudio.hlsUrl,
-                    headers = defaultHeaders
-                )
-                return@withContext StreamData(
-                    videoId = "https://www.bigo.tv/${room.bigoId}",
-                    videoUrl = altStudio.hlsUrl,
-                    title = "🔴 LIVE: ${altStudio.roomTopic.ifBlank { altStudio.nickName }}",
-                    channelName = "${altStudio.nickName} (Bigo)",
-                    channelAvatarUrl = altStudio.avatar.ifBlank { room.coverUrl },
-                    viewCount = altStudio.userCount,
-                    availableStreamOptions = listOf(option),
-                    selectedStreamOption = option,
-                    hlsUrl = altStudio.hlsUrl,
-                    providerId = PROVIDER_ID,
-                    headers = defaultHeaders
-                )
             }
         }
 

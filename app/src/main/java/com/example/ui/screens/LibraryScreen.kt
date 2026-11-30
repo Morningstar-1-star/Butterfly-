@@ -22,10 +22,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +49,6 @@ fun LibraryScreen(
 ) {
     val savedList by viewModel.watchLaterList.collectAsState()
     val userVideoStates by viewModel.userVideoStates.collectAsState()
-    val watchProgressMap by viewModel.watchProgressMap.collectAsState()
     val smartSearchState by viewModel.smartSearchState.collectAsState()
     val isAiTaggingInProgress by viewModel.isAiTaggingInProgress.collectAsState()
     val firebaseUser by viewModel.firebaseUser.collectAsState()
@@ -187,6 +187,10 @@ fun LibraryScreen(
         }
     }
 
+    val distinctFilteredList = remember(filteredList) {
+        filteredList.distinctBy { "${it.providerId}_${it.id}" }
+    }
+
     val firstVideoThumb = savedList.firstOrNull()?.thumbnailUrl
 
     Box(
@@ -220,9 +224,7 @@ fun LibraryScreen(
                             model = heroThumbReq ?: firstVideoThumb,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(28.dp)
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     
@@ -881,13 +883,17 @@ fun LibraryScreen(
                 }
             } else {
                 items(
-                    filteredList.distinctBy { "${it.providerId}_${it.id}" },
-                    key = { "${it.providerId}_${it.id}" }
+                    items = distinctFilteredList,
+                    key = { "${it.providerId}_${it.id}" },
+                    contentType = { "library_video_item" }
                 ) { video ->
                     val videoState = userVideoStates[video.id]
+                    val flowProgress by remember(video.id) {
+                        viewModel.watchProgressMap.map { it[video.id] ?: 0f }.distinctUntilChanged()
+                    }.collectAsState(initial = viewModel.watchProgressMap.value[video.id] ?: 0f)
                     val progressFrac = maxOf(
                         (videoState?.watchProgress ?: 0) / 100f,
-                        watchProgressMap[video.id] ?: 0f
+                        flowProgress
                     )
                     YouTubePlaylistListItem(
                         video = video,

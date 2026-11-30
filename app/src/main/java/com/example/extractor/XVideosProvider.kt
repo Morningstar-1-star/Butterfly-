@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -293,13 +294,15 @@ object XVideosProvider {
         val targetUrl = when {
             cleanInput.startsWith("http") -> cleanInput
             cleanInput.startsWith("/") -> "https://www.xvideos.com$cleanInput"
-            else -> "https://www.xvideos.com/video$cleanInput/"
+            cleanInput.startsWith("video", ignoreCase = true) -> "https://www.xvideos.com/$cleanInput"
+            else -> "https://www.xvideos.com/video.$cleanInput/"
         }
 
         val xvHeaders = mapOf(
             "User-Agent" to DEFAULT_USER_AGENT,
             "Cookie" to "age_verified=1; platform=pc; has_consent=1",
-            "Referer" to "https://www.xvideos.com/"
+            "Referer" to "https://www.xvideos.com/",
+            "Origin" to "https://www.xvideos.com"
         )
 
         try {
@@ -457,12 +460,6 @@ object XVideosProvider {
                     val avatarUrl = brand.logoUrls.firstOrNull()
                         ?: "https://ui-avatars.com/api/?name=$encName&background=C2185B&color=fff&size=256&bold=true"
 
-                    val related = try {
-                        search(uploaderName, limit = 12).filter { !it.id.contains(targetUrl) }
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-
                     return@withContext StreamData(
                         videoId = targetUrl,
                         videoUrl = bestOption.videoUrl ?: "",
@@ -474,7 +471,7 @@ object XVideosProvider {
                         thumbnailUrl = thumb,
                         availableStreamOptions = options,
                         selectedStreamOption = bestOption,
-                        relatedVideos = related,
+                        relatedVideos = emptyList(),
                         providerId = PROVIDER_ID,
                         providerType = ProviderType.DIRECT,
                         headers = xvHeaders
@@ -489,7 +486,9 @@ object XVideosProvider {
         if (context != null) {
             try {
                 Log.i(TAG, "Falling back to YtDlpResolver for XVideos URL: $targetUrl")
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytDlpRes = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytDlpRes.streamData.copy(
                         providerId = PROVIDER_ID,

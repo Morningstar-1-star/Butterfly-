@@ -153,7 +153,6 @@ object TencentProvider {
                         }
                     }
                 }
-            }
         } catch (e: Exception) {
             Log.w(TAG, "searchYouTubeInnertube error for '$query': ${e.message}")
         }
@@ -486,92 +485,91 @@ object TencentProvider {
                 .header("Referer", "https://wetv.vip/")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (resp.isSuccessful) {
-                val body = resp.body?.string()
-                if (!body.isNullOrBlank()) {
-                    val json = JSONObject(body)
-                    val responseObj = json.optJSONObject("response")
-                    val resultObj = responseObj?.optJSONObject("result")
-                    val resArr = resultObj?.optJSONArray("result")
-                    if (resArr != null && resArr.length() > 0) {
-                        for (i in 0 until resArr.length()) {
-                            val item = resArr.optJSONObject(i) ?: continue
-                            val cid = item.optString("cid")
-                            if (cid.isBlank()) continue
-                            val title = item.optString("title", "Tencent Series")
-                            val secondTitle = item.optString("secondTitle", "")
-                            val desc = item.optString("description", "")
-                            val posterVt = item.optString("posterVt").trim()
-                            val posterHz = item.optString("posterHz").trim()
-                            val rawCover = when {
-                                posterHz.isNotBlank() -> posterHz
-                                posterVt.isNotBlank() -> posterVt
-                                else -> null
-                            }
-                            val cover = rawCover?.let {
-                                when {
-                                    it.startsWith("//") -> "https:$it"
-                                    it.startsWith("http://", ignoreCase = true) -> "https://" + it.substring(7)
-                                    else -> it
-                                }
-                            }
-                            val score = item.optString("score")
-                            val year = item.optString("year")
-                            val epUpdated = item.optString("episodeUpdated")
-                            val epAll = item.optString("episodeAll")
-                            val episodesSummary = if (epUpdated.isNotBlank()) "Episodes: $epUpdated/$epAll" else ""
-
-                            // Extract real duration from first video in videoDetails
-                            val videoDetails = item.optJSONArray("videoDetails")
-                            val firstVid = videoDetails?.optJSONObject(0)
-                            val rawDur = firstVid?.optLong("duration", 0L) ?: 0L
-                            val vidId = firstVid?.optString("vid", "")
-                            val effectiveDuration = if (rawDur > 0L) {
-                                rawDur
-                            } else if (title.contains("Special", true) || title.contains("Trailer", true) || title.contains("Preview", true)) {
-                                360L
-                            } else {
-                                1320L // Standard 22 minute episode length
-                            }
-
-                            val cleanDesc = buildString {
-                                if (secondTitle.isNotBlank()) append("$secondTitle\n")
-                                if (score.isNotBlank() && score != "0") append("Rating: $score ★  ")
-                                if (year.isNotBlank()) append("$year  ")
-                                if (episodesSummary.isNotBlank()) append(episodesSummary)
-                                if (desc.isNotBlank()) {
-                                    if (isNotEmpty()) append("\n\n")
-                                    append(desc)
-                                }
-                            }
-                            val channelName = sanitizeTencentChannelName(title)
-                            val avatar = getTencentAvatar(channelName, title)
-                            val videoUrl = if (!vidId.isNullOrBlank()) {
-                                "https://v.qq.com/x/cover/$cid/$vidId.html"
-                            } else {
-                                "https://v.qq.com/x/cover/$cid.html"
-                            }
-                            registerMetadata(videoUrl, title, effectiveDuration)
-                            registerMetadata("https://v.qq.com/x/cover/$cid.html", title, effectiveDuration)
-                            if (!vidId.isNullOrBlank()) {
-                                registerMetadata(vidId, title, effectiveDuration)
-                            }
-                            list.add(
-                                VideoItem(
-                                    id = videoUrl,
-                                    title = title,
-                                    uploaderName = channelName,
-                                    uploaderAvatarUrl = avatar,
-                                    thumbnailUrl = cover,
-                                    durationSeconds = effectiveDuration,
-                                    providerId = PROVIDER_ID,
-                                    description = cleanDesc,
-                                    uploadDate = year.takeIf { it.isNotBlank() }
-                                )
-                            )
-                            if (list.size >= limit) break
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+            if (!body.isNullOrBlank()) {
+                val json = JSONObject(body)
+                val responseObj = json.optJSONObject("response")
+                val resultObj = responseObj?.optJSONObject("result")
+                val resArr = resultObj?.optJSONArray("result")
+                if (resArr != null && resArr.length() > 0) {
+                    for (i in 0 until resArr.length()) {
+                        val item = resArr.optJSONObject(i) ?: continue
+                        val cid = item.optString("cid")
+                        if (cid.isBlank()) continue
+                        val title = item.optString("title", "Tencent Series")
+                        val secondTitle = item.optString("secondTitle", "")
+                        val desc = item.optString("description", "")
+                        val posterVt = item.optString("posterVt").trim()
+                        val posterHz = item.optString("posterHz").trim()
+                        val rawCover = when {
+                            posterHz.isNotBlank() -> posterHz
+                            posterVt.isNotBlank() -> posterVt
+                            else -> null
                         }
+                        val cover = rawCover?.let {
+                            when {
+                                it.startsWith("//") -> "https:$it"
+                                it.startsWith("http://", ignoreCase = true) -> "https://" + it.substring(7)
+                                else -> it
+                            }
+                        }
+                        val score = item.optString("score")
+                        val year = item.optString("year")
+                        val epUpdated = item.optString("episodeUpdated")
+                        val epAll = item.optString("episodeAll")
+                        val episodesSummary = if (epUpdated.isNotBlank()) "Episodes: $epUpdated/$epAll" else ""
+
+                        // Extract real duration from first video in videoDetails
+                        val videoDetails = item.optJSONArray("videoDetails")
+                        val firstVid = videoDetails?.optJSONObject(0)
+                        val rawDur = firstVid?.optLong("duration", 0L) ?: 0L
+                        val vidId = firstVid?.optString("vid", "")
+                        val effectiveDuration = if (rawDur > 0L) {
+                            rawDur
+                        } else if (title.contains("Special", true) || title.contains("Trailer", true) || title.contains("Preview", true)) {
+                            360L
+                        } else {
+                            1320L // Standard 22 minute episode length
+                        }
+
+                        val cleanDesc = buildString {
+                            if (secondTitle.isNotBlank()) append("$secondTitle\n")
+                            if (score.isNotBlank() && score != "0") append("Rating: $score ★  ")
+                            if (year.isNotBlank()) append("$year  ")
+                            if (episodesSummary.isNotBlank()) append(episodesSummary)
+                            if (desc.isNotBlank()) {
+                                if (isNotEmpty()) append("\n\n")
+                                append(desc)
+                            }
+                        }
+                        val channelName = sanitizeTencentChannelName(title)
+                        val avatar = getTencentAvatar(channelName, title)
+                        val videoUrl = if (!vidId.isNullOrBlank()) {
+                            "https://v.qq.com/x/cover/$cid/$vidId.html"
+                        } else {
+                            "https://v.qq.com/x/cover/$cid.html"
+                        }
+                        registerMetadata(videoUrl, title, effectiveDuration)
+                        registerMetadata("https://v.qq.com/x/cover/$cid.html", title, effectiveDuration)
+                        if (!vidId.isNullOrBlank()) {
+                            registerMetadata(vidId, title, effectiveDuration)
+                        }
+                        list.add(
+                            VideoItem(
+                                id = videoUrl,
+                                title = title,
+                                uploaderName = channelName,
+                                uploaderAvatarUrl = avatar,
+                                thumbnailUrl = cover,
+                                durationSeconds = effectiveDuration,
+                                providerId = PROVIDER_ID,
+                                description = cleanDesc,
+                                uploadDate = year.takeIf { it.isNotBlank() }
+                            )
+                        )
+                        if (list.size >= limit) break
                     }
                 }
             }
@@ -712,9 +710,10 @@ object TencentProvider {
                     .header("User-Agent", DEFAULT_UA)
                     .header("Referer", "https://wetv.vip/")
                     .build()
-                val resp = httpClient.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string().orEmpty()
+                val html = httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+                if (html.isNotBlank()) {
                     val m = Regex("""<script id="__NEXT_DATA__"[^>]*>(.*?)</script>""").find(html)
                     if (m != null) {
                         val rootJson = JSONObject(m.groupValues[1])

@@ -51,8 +51,9 @@ object NuvioProvider {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -71,7 +72,7 @@ object NuvioProvider {
                         val thumbUrl = when {
                             backdropPath.isNotBlank() && backdropPath != "null" -> "https://image.tmdb.org/t/p/w780$backdropPath"
                             posterPath.isNotBlank() && posterPath != "null" -> "https://image.tmdb.org/t/p/w500$posterPath"
-                            else -> "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800"
+                            else -> ""
                         }
 
                         val itemId = "$currentProviderId:$mediaType:$tmdbId"
@@ -130,8 +131,9 @@ object NuvioProvider {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -150,7 +152,7 @@ object NuvioProvider {
                         val thumbUrl = when {
                             backdropPath.isNotBlank() && backdropPath != "null" -> "https://image.tmdb.org/t/p/w780$backdropPath"
                             posterPath.isNotBlank() && posterPath != "null" -> "https://image.tmdb.org/t/p/w500$posterPath"
-                            else -> "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800"
+                            else -> ""
                         }
 
                         val itemId = "$currentProviderId:$mediaType:$tmdbId"
@@ -235,8 +237,9 @@ object NuvioProvider {
                 val encodedQuery = URLEncoder.encode(clean, "UTF-8")
                 val searchUrl = "https://api.themoviedb.org/3/search/multi?api_key=${AppConfig.TMDB_API_KEY}&query=$encodedQuery"
                 val searchReq = Request.Builder().url(searchUrl).header("User-Agent", "Mozilla/5.0").build()
-                val resp = httpClient.newCall(searchReq).execute()
-                val body = resp.body?.string()
+                val body = httpClient.newCall(searchReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
                 if (!body.isNullOrBlank()) {
                     val json = JSONObject(body)
                     val resArr = json.optJSONArray("results")
@@ -331,7 +334,11 @@ object NuvioProvider {
                 description = overview,
                 availableStreamOptions = streamOptions,
                 selectedStreamOption = primaryOption,
-                hlsUrl = if (primaryOption.format.equals("hls", ignoreCase = true)) primaryOption.videoUrl else null,
+                hlsUrl = if (
+                    primaryOption.format.equals("hls", ignoreCase = true) ||
+                    primaryOption.format.equals("m3u8", ignoreCase = true) ||
+                    (primaryOption.videoUrl?.contains(".m3u8", ignoreCase = true) == true)
+                ) primaryOption.videoUrl else null,
                 captionOptions = allCaptions,
                 providerId = effectiveProviderId,
                 providerType = com.example.model.ProviderType.NUVIO,

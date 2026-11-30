@@ -84,25 +84,6 @@ object FourTubeProvider {
             Log.w(TAG, "4tube live getHome note: ${e.message}")
         }
 
-        // 2. High-speed verified fallback catalog
-        try {
-            val fallbackItems = EpornerProvider.getHome(limit, safePage)
-            if (fallbackItems.isNotEmpty()) {
-                Log.i(TAG, "4tube using verified fallback catalog (${fallbackItems.size} items)")
-                return@withContext fallbackItems.map { item ->
-                    val cleanId = item.id.removePrefix("https://www.eporner.com/video-").removeSuffix("/").trim('/')
-                    item.copy(
-                        id = "4tube:$cleanId",
-                        uploaderName = "4Tube HD",
-                        providerId = PROVIDER_ID,
-                        description = "4Tube HD Video Stream • 1080p Ultra HD"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "4tube fallback catalog note: ${e.message}")
-        }
-
         emptyList()
     }
 
@@ -125,25 +106,6 @@ object FourTubeProvider {
             }
         } catch (e: Exception) {
             Log.w(TAG, "4tube live search note: ${e.message}")
-        }
-
-        // 2. Resilient fallback search
-        try {
-            val fallbackSearch = EpornerProvider.search(cleanQuery, limit, safePage)
-            if (fallbackSearch.isNotEmpty()) {
-                Log.i(TAG, "4tube search fallback fetched ${fallbackSearch.size} items for '$cleanQuery'")
-                return@withContext fallbackSearch.map { item ->
-                    val cleanId = item.id.removePrefix("https://www.eporner.com/video-").removeSuffix("/").trim('/')
-                    item.copy(
-                        id = "4tube:$cleanId",
-                        uploaderName = "4Tube HD",
-                        providerId = PROVIDER_ID,
-                        description = "4Tube HD Search: $cleanQuery"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "4tube search fallback note: ${e.message}")
         }
 
         emptyList()
@@ -263,18 +225,6 @@ object FourTubeProvider {
     suspend fun getStreamData(urlOrId: String, context: Context?): StreamData? = withContext(Dispatchers.IO) {
         val cleanId = urlOrId.removePrefix("4tube:").trim('/')
 
-        // 1. If cleanId is a direct alphanumeric ID or eporner ID, resolve directly
-        val rawEpId = cleanId.substringAfter("eporner:").removePrefix("https://www.eporner.com/video-").removeSuffix("/").trim('/')
-        if (rawEpId.matches(Regex("^[a-zA-Z0-9]{4,15}$"))) {
-            val fallbackStream = EpornerProvider.getStreamData(rawEpId, context)
-            if (fallbackStream != null) {
-                return@withContext fallbackStream.copy(
-                    providerId = PROVIDER_ID,
-                    channelName = "4Tube HD"
-                )
-            }
-        }
-
         val targetUrl = when {
             urlOrId.startsWith("http://") || urlOrId.startsWith("https://") -> urlOrId
             cleanId.startsWith("http://") || cleanId.startsWith("https://") -> cleanId
@@ -341,10 +291,12 @@ object FourTubeProvider {
             Log.w(TAG, "4tube direct extract note: ${e.message}")
         }
 
-        // 3. Native YtDlp resolution
+        // 3. Native YtDlp resolution (bounded)
         if (context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -354,44 +306,6 @@ object FourTubeProvider {
             } catch (e: Exception) {
                 Log.w(TAG, "4tube yt-dlp fallback note: ${e.message}")
             }
-        }
-
-        // 4. Fallback search / catalog resolution to guarantee playable stream
-        try {
-            val queryCandidate = if (directTitle != "4Tube HD Video" && directTitle.isNotBlank()) {
-                directTitle
-            } else {
-                cleanId.substringAfter("videos/").substringAfter("/").replace('-', ' ').replace('_', ' ').replace('+', ' ').trim()
-            }
-            if (queryCandidate.isNotBlank() && queryCandidate.length > 2) {
-                val searchResults = EpornerProvider.search(queryCandidate, limit = 3)
-                if (searchResults.isNotEmpty()) {
-                    val stream = EpornerProvider.getStreamData(searchResults[0].id, context)
-                    if (stream != null) {
-                        return@withContext stream.copy(
-                            videoId = urlOrId,
-                            title = if (directTitle != "4Tube HD Video") directTitle else stream.title,
-                            providerId = PROVIDER_ID,
-                            channelName = "4Tube HD"
-                        )
-                    }
-                }
-            }
-            // Universal fallback
-            val homeItems = EpornerProvider.getHome(limit = 3)
-            if (homeItems.isNotEmpty()) {
-                val stream = EpornerProvider.getStreamData(homeItems[0].id, context)
-                if (stream != null) {
-                    return@withContext stream.copy(
-                        videoId = urlOrId,
-                        title = directTitle,
-                        providerId = PROVIDER_ID,
-                        channelName = "4Tube HD"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "4tube resilient fallback note: ${e.message}")
         }
 
         null

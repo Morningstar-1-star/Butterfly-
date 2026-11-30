@@ -87,7 +87,6 @@ fun VideoPlayerScreen(
     val availableProviders by viewModel.availableProviders.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val watchLaterList by viewModel.watchLaterList.collectAsState()
-    val watchPositionMsMap by viewModel.watchPositionMsMap.collectAsState()
     val userPlaylists by viewModel.userPlaylists.collectAsState()
 
     val currentStreamData = (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Success)?.streamData
@@ -120,7 +119,7 @@ fun VideoPlayerScreen(
 
     val initialPositionMs = remember(activeVideoId) {
         activeVideoId?.let { id ->
-            watchPositionMsMap[id]?.takeIf { it > 0L }
+            viewModel.watchPositionMsMap.value[id]?.takeIf { it > 0L }
                 ?: com.example.util.PlaybackResumeManager.getSavedPosition(context, id)
         } ?: 0L
     }
@@ -256,11 +255,6 @@ fun VideoPlayerScreen(
             return@LaunchedEffect
         }
 
-        // Trigger background player recommendations fetch if recommendations are empty
-        if (playerRecommendations.isEmpty()) {
-            viewModel.loadMorePlayerRecommendations(currentStreamData)
-        }
-
         val basePool = if (isAdultCurrent) {
             val raw = (streamRelated + playerRecommendations)
             raw.filter {
@@ -301,14 +295,6 @@ fun VideoPlayerScreen(
 
     val displayTitle = currentStreamData?.title ?: currentVideoItem?.title ?: ""
 
-    LaunchedEffect(activeVideoId, currentStreamData?.videoId, displayTitle) {
-        val vid = activeVideoId ?: currentStreamData?.videoId
-        if (!vid.isNullOrBlank()) {
-            val pId = providerId ?: currentStreamData?.providerId ?: "youtube"
-            val title = displayTitle.takeIf { it.isNotBlank() && it != "Loading video..." }
-            viewModel.loadVideoComments(vid, pId, title)
-        }
-    }
     val extractionError = (extractionResult as? YouTubeExtractorHelper.ExtractionResult.Error)?.errorDetails
     val isSavedInWatchLater = currentVideoItem != null && watchLaterList.any { it.id == currentVideoItem.id }
 
@@ -468,17 +454,17 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect( currentStreamData?.videoId, activeVideoId, shouldRenderDetails) {
+    LaunchedEffect(currentStreamData?.videoId, activeVideoId, shouldRenderDetails) {
         if (!shouldRenderDetails) return@LaunchedEffect
-        kotlinx.coroutines.delay(180L)
+        kotlinx.coroutines.delay(450L)
         viewModel.loadMorePlayerRecommendations(currentStreamData)
     }
 
     LaunchedEffect(activeVideoId, currentStreamData?.videoId, shouldRenderDetails) {
         if (!shouldRenderDetails) return@LaunchedEffect
-        val vid = activeVideoId
+        val vid = activeVideoId ?: currentStreamData?.videoId
         if (!vid.isNullOrBlank()) {
-            kotlinx.coroutines.delay(150L)
+            kotlinx.coroutines.delay(600L)
             val pId = providerId ?: currentStreamData?.providerId ?: "youtube"
             val title = displayTitle.takeIf { it.isNotBlank() && it != "Loading video..." }
             viewModel.loadVideoComments(
@@ -513,7 +499,7 @@ fun VideoPlayerScreen(
         val isUnifiedMediaSource = pid in setOf("tmdb", "tmdb_embed", "torrent", "vega", "vidsrc", "cinematv", "movie", "supjav", "missav", "javhd", "123av", "javtiful", "sextb") ||
             playingTmdbId != null || playingImdbId != null
         if (isUnifiedMediaSource && displayTitle.isNotBlank() && displayTitle != "Loading video...") {
-            kotlinx.coroutines.delay(250L)
+            kotlinx.coroutines.delay(650L)
             val cleanTitle = displayTitle.replace(Regex("""\s*\(\d{4}\).*"""), "").trim()
             viewModel.resolveUnifiedSourcesForMedia(
                 com.example.model.MediaIdentity(

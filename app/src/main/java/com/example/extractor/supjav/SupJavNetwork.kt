@@ -97,7 +97,7 @@ object SupJavNetwork {
                 if (original.header("Sec-Fetch-Site") == null) {
                     requestBuilder.header("Sec-Fetch-Site", "cross-site")
                 }
-                if (original.url.host.contains("supjav")) {
+                if (original.url.host.contains("supjav") && original.header("Cookie") == null) {
                     requestBuilder.header("Cookie", "lang=en; language=en; wp_lang=en_US; age_verified=1")
                 }
 

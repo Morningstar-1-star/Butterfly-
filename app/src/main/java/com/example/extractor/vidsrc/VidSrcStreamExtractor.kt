@@ -223,8 +223,9 @@ object VidSrcStreamExtractor {
                 .header("Referer", if (isTv) "https://vsembed.ru/embed/tv/$tmdbId/$season/$episode/" else "https://vsembed.ru/embed/movie/$tmdbId/")
                 .header("User-Agent", DEFAULT_UA)
                 .build()
-            val vsResp = httpClient.newCall(vsReq).execute()
-            val vsBody = vsResp.body?.string().orEmpty()
+            val vsBody = httpClient.newCall(vsReq).execute().use { vsResp ->
+                if (vsResp.isSuccessful) vsResp.body?.string().orEmpty() else ""
+            }
             if (vsBody.contains("src")) {
                 val embedSrc = JSONObject(vsBody).optString("src")
                 if (embedSrc.isNotBlank()) {
@@ -240,7 +241,9 @@ object VidSrcStreamExtractor {
                         .header("Referer", "https://vsembed.ru/")
                         .header("User-Agent", DEFAULT_UA)
                         .build()
-                    val orchHtml = httpClient.newCall(orchReq).execute().body?.string().orEmpty()
+                    val orchHtml = httpClient.newCall(orchReq).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
                     val playerUrlMatch = Regex("""["']playerUrl["']\s*:\s*["']([^"']+)["']""").find(orchHtml)
                     if (playerUrlMatch != null) {
                         val raw = playerUrlMatch.groupValues[1]
@@ -252,7 +255,9 @@ object VidSrcStreamExtractor {
                             .header("Referer", embedSrc)
                             .header("User-Agent", DEFAULT_UA)
                             .build()
-                        val pHtml = httpClient.newCall(pReq).execute().body?.string().orEmpty()
+                        val pHtml = httpClient.newCall(pReq).execute().use { r ->
+                            if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                        }
 
                         val tokenMatch = Regex("""["']apiToken["']\s*:\s*["']([^"']+)["']""").find(pHtml)
                         val apiMatch = Regex("""["']api["']\s*:\s*["']([^"']+)["']""").find(pHtml)
@@ -282,7 +287,9 @@ object VidSrcStreamExtractor {
                                 .header("Origin", orchOrigin)
                                 .header("User-Agent", DEFAULT_UA)
                                 .build()
-                            val dynBody = httpClient.newCall(dynReq).execute().body?.string().orEmpty()
+                            val dynBody = httpClient.newCall(dynReq).execute().use { r ->
+                                if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                            }
                             if (dynBody.contains("stream_urls")) {
                                 jsonBody = JSONObject(dynBody)
                             }
@@ -340,8 +347,9 @@ object VidSrcStreamExtractor {
                     .header("User-Agent", DEFAULT_UA)
                     .build()
 
-                val tokenResp = httpClient.newCall(tokenReq).execute()
-                val tokenBody = tokenResp.body?.string().orEmpty().trim()
+                val tokenBody = httpClient.newCall(tokenReq).execute().use { tokenResp ->
+                    if (tokenResp.isSuccessful) tokenResp.body?.string().orEmpty().trim() else ""
+                }
                 val token = parseJwtToken(tokenBody)
 
                 if (token.isNotBlank()) {

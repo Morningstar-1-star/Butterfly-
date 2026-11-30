@@ -53,8 +53,9 @@ object VidSrcProvider {
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -134,8 +135,9 @@ object VidSrcProvider {
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -242,8 +244,9 @@ object VidSrcProvider {
                 .url("https://api.themoviedb.org/3/$mType/$tmdbId?api_key=$apiKey")
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 mediaTitle = json.optString(if (isTv) "name" else "title", mediaTitle)

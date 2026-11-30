@@ -113,7 +113,9 @@ object CuriosityStreamProvider {
         if (context != null && !isYouTubeId && !isYouTubeUrl && (clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("curiositystream:") || clean.startsWith("curiosity:"))) {
             try {
                 val target = if (clean.startsWith("http")) clean else "https://curiositystream.com/video/${clean.removePrefix("curiositystream:").removePrefix("curiosity:")}"
-                val ytdlRes = YtDlpResolver.extractStreamInfo(context, target)
+                val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, target)
+                }
                 if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success && ytdlRes.streamData.availableStreamOptions.isNotEmpty()) {
                     return@withContext ytdlRes.streamData.copy(
                         providerId = PROVIDER_ID,

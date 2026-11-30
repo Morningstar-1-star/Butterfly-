@@ -101,7 +101,9 @@ object ImdbProvider {
         if (context != null && !isYouTubeId && !isYouTubeUrl && (clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("imdb:"))) {
             try {
                 val target = if (clean.startsWith("http")) clean else "https://www.imdb.com/video/${clean.removePrefix("imdb:")}"
-                val ytdlRes = YtDlpResolver.extractStreamInfo(context, target)
+                val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, target)
+                }
                 if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success && ytdlRes.streamData.availableStreamOptions.isNotEmpty()) {
                     return@withContext ytdlRes.streamData.copy(
                         providerId = PROVIDER_ID,

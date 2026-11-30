@@ -95,8 +95,6 @@ fun SearchScreen(
     val trendingTopics by viewModel.trendingTopics.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     val directUrlMatchItem by viewModel.directUrlMatchItem.collectAsState()
-    val detectedCategoryTags by viewModel.detectedCategoryTags.collectAsState()
-    val clipboardUrlSuggestion by viewModel.clipboardUrlSuggestion.collectAsState()
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
 
@@ -615,16 +613,18 @@ fun SearchScreen(
             }
             val context = androidx.compose.ui.platform.LocalContext.current
             val isAdultSearchContext = adultContentEnabled || viewModel.isAdultSearchQuery(searchQuery)
-            val baseResults = searchResults
-                .filter {
-                    if (isAdultSearchContext) {
-                        (viewModel.isAdultVideoItem(it) || viewModel.isAdultProviderId(it.providerId)) && !viewModel.isNormalProvider(it.providerId)
-                    } else {
-                        !viewModel.isAdultVideoItem(it) && !viewModel.isAdultProviderId(it.providerId)
+            val baseResults = remember(searchResults, isAdultSearchContext) {
+                searchResults
+                    .filter {
+                        if (isAdultSearchContext) {
+                            (viewModel.isAdultVideoItem(it) || viewModel.isAdultProviderId(it.providerId)) && !viewModel.isNormalProvider(it.providerId)
+                        } else {
+                            !viewModel.isAdultVideoItem(it) && !viewModel.isAdultProviderId(it.providerId)
+                        }
                     }
-                }
-                .filter { com.example.util.LanguageFilterHelper.isAllowedVideoItem(it) }
-                .distinctBy { "${it.providerId}_${it.id}" }
+                    .filter { com.example.util.LanguageFilterHelper.isAllowedVideoItem(it) }
+                    .distinctBy { "${it.providerId}_${it.id}" }
+            }
             val filteredResults = remember(baseResults, searchFilter, watchedVideoIds) {
                 searchFilter.applyTo(baseResults, watchedVideoIds)
             }
@@ -1441,88 +1441,6 @@ private fun ProviderSourceChip(
                     modifier = Modifier.size(13.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun RecentSearchPill(
-    text: String,
-    onClick: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = text,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        role = Role.Button,
-                        onClick = onDelete
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Remove search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrendingSearchItem(
-    title: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

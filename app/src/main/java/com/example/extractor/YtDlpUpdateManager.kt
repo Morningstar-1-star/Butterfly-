@@ -52,7 +52,11 @@ object YtDlpUpdateManager {
     private val _isAutoUpdateEnabled = MutableStateFlow<Boolean>(true)
     val isAutoUpdateEnabled: StateFlow<Boolean> = _isAutoUpdateEnabled.asStateFlow()
 
-    fun injectUpdatedPathIntoPython(context: Context) {
+    @Volatile
+    private var isPathInjected = false
+
+    fun injectUpdatedPathIntoPython(context: Context, force: Boolean = false) {
+        if (isPathInjected && !force) return
         try {
             val updatedBaseDir = File(context.filesDir, "yt_dlp_updated")
             val targetDir = File(updatedBaseDir, "yt_dlp")
@@ -142,6 +146,7 @@ object YtDlpUpdateManager {
             } catch (e: Throwable) {
                 Log.d(TAG, "Plugin extractor injection notice: ${e.message}")
             }
+            isPathInjected = true
         } catch (e: Throwable) {
             Log.d(TAG, "OTA update path notice: ${e.message}")
         }
@@ -150,7 +155,7 @@ object YtDlpUpdateManager {
     suspend fun refreshVersion(context: Context): String = withContext(Dispatchers.IO) {
         _updateState.value = UpdateState.Checking
         try {
-            injectUpdatedPathIntoPython(context)
+            injectUpdatedPathIntoPython(context, force = true)
             val engVer = YtDlpResolver.getEngineVersion(context)
             _engineVersion.value = engVer
             _wrapperVersion.value = "2.0.2"

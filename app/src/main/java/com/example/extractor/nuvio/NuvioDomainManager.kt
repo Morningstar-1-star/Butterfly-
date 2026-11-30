@@ -76,21 +76,22 @@ object NuvioDomainManager {
                 .header("User-Agent", "Butterfly-Nuvio/1.0")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (resp.isSuccessful) {
-                val body = resp.body?.string()
-                if (!body.isNullOrBlank()) {
-                    val json = JSONObject(body)
-                    val keys = json.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        val value = json.optString(key, "")
-                        if (value.isNotBlank() && value.startsWith("http")) {
-                            domainCache[key.lowercase()] = value
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string()
+                    if (!body.isNullOrBlank()) {
+                        val json = JSONObject(body)
+                        val keys = json.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val value = json.optString(key, "")
+                            if (value.isNotBlank() && value.startsWith("http")) {
+                                domainCache[key.lowercase()] = value
+                            }
                         }
+                        lastFetchTime = System.currentTimeMillis()
+                        Log.d(TAG, "Refreshed ${domainCache.size} dynamic Nuvio domains from online config.")
                     }
-                    lastFetchTime = System.currentTimeMillis()
-                    Log.d(TAG, "Refreshed ${domainCache.size} dynamic Nuvio domains from online config.")
                 }
             }
         } catch (e: Exception) {

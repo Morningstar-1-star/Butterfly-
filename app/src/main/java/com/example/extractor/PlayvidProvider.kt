@@ -324,7 +324,7 @@ object PlayvidProvider {
                         availableOptions.addAll(rawOptions)
                     }
 
-                    if (availableOptions.isNotEmpty() || !directTitle.contains("Playvid HD")) {
+                    if (availableOptions.isNotEmpty()) {
                         break
                     }
                 }
@@ -381,13 +381,16 @@ object PlayvidProvider {
         // 4. Fallback to native yt-dlp resolution
         if (context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
                         title = directTitle.ifBlank { ytdlResult.streamData.title },
                         channelName = "Playvid HD",
-                        thumbnailUrl = directThumb ?: ytdlResult.streamData.thumbnailUrl
+                        thumbnailUrl = directThumb ?: ytdlResult.streamData.thumbnailUrl,
+                        headers = defaultHeaders
                     )
                 }
             } catch (e: Exception) {

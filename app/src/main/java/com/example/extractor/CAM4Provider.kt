@@ -50,8 +50,17 @@ object CAM4Provider {
         val streamUrl: String?,
         val posterUrl: String,
         val viewers: Long,
-        val gender: String
+        val gender: String,
+        val timestamp: Long = System.currentTimeMillis()
     )
+
+    private const val CACHE_TTL_MS = 120_000L
+
+    private fun JSONObject.optSafeString(key: String, fallback: String = ""): String {
+        if (isNull(key)) return fallback
+        val v = optString(key, fallback)
+        return if (v.equals("null", ignoreCase = true)) fallback else v
+    }
 
     private val liveStreamCache = ConcurrentHashMap<String, CachedCam4Stream>()
 
@@ -212,8 +221,10 @@ object CAM4Provider {
 
         if (username.isBlank()) return@withContext null
 
-        // 1. Check in-memory stream cache
-        val cached = liveStreamCache[username.lowercase()]
+        // 1. Check in-memory stream cache (only when fresh)
+        val cached = liveStreamCache[username.lowercase()]?.takeIf {
+            (System.currentTimeMillis() - it.timestamp) < CACHE_TTL_MS
+        }
         if (cached != null && !cached.streamUrl.isNullOrBlank()) {
             val opt = PlayableStreamOption(
                 qualityLabel = "CAM4 Live HD (Direct HLS)",
@@ -284,12 +295,12 @@ object CAM4Provider {
                 if (itemsArr != null && itemsArr.length() > 0) {
                     val bc = itemsArr.optJSONObject(0)
                     val preview = bc?.optJSONObject("preview")
-                    val streamUrl = preview?.optString("src", "")
-                    val poster = preview?.optString("poster", "") ?: ""
-                    val profileImg = bc?.optString("profileImageURL", "") ?: ""
+                    val streamUrl = preview?.optSafeString("src", "")
+                    val poster = preview?.optSafeString("poster", "") ?: ""
+                    val profileImg = bc?.optSafeString("profileImageURL", "") ?: ""
                     val finalPoster = when {
-                        !poster.isNullOrBlank() -> poster
-                        !profileImg.isNullOrBlank() -> profileImg
+                        poster.isNotBlank() -> poster
+                        profileImg.isNotBlank() -> profileImg
                         else -> "https://snapshots.xcdnpro.com/thumbnails/$username"
                     }
 

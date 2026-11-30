@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -404,11 +405,6 @@ object BeegProvider {
                 if (options.isNotEmpty()) {
                     val primaryOption = options.first()
                     val hlsUrl = options.firstOrNull { it.format == "m3u8" }?.videoUrl
-                    val related = try {
-                        search(uploader, limit = 12).filter { !it.id.contains(fileId) }
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
 
                     return@withContext StreamData(
                         videoId = fileId,
@@ -423,7 +419,7 @@ object BeegProvider {
                         availableStreamOptions = options,
                         selectedStreamOption = primaryOption,
                         hlsUrl = hlsUrl,
-                        relatedVideos = related,
+                        relatedVideos = emptyList(),
                         providerId = PROVIDER_ID,
                         thumbnailUrl = thumb,
                         headers = beegHeaders
@@ -439,7 +435,9 @@ object BeegProvider {
             try {
                 val targetUrl = "https://beeg.com/$fileId"
                 Log.i(TAG, "Resolving Beeg video ID via YtDlpResolver: $fileId ($targetUrl)")
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytDlpRes = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytDlpRes.streamData.copy(
                         providerId = PROVIDER_ID,

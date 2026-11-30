@@ -526,10 +526,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val appCacheSizeBytes: StateFlow<Long> = _appCacheSizeBytes.asStateFlow()
 
     init {
-        com.example.recommendation.UserActivityMemory.init(application)
-        com.example.util.TimeAndDataManager.init(application)
-        com.example.util.SecureDnsManager.init(application)
         viewModelScope.launch(Dispatchers.IO) {
+            com.example.recommendation.UserActivityMemory.init(application)
+            com.example.util.TimeAndDataManager.init(application)
             _appCacheSizeBytes.value = batterySaverManager.calculateCacheSizeBytes()
         }
     }
@@ -1334,13 +1333,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (currentNode != null) {
             selectServerNode(currentNode.id)
         }
-    }
-
-    private val _showShortsFeed = MutableStateFlow(false)
-    val showShortsFeed: StateFlow<Boolean> = _showShortsFeed.asStateFlow()
-
-    fun setShowShortsFeed(show: Boolean) {
-        _showShortsFeed.value = show
     }
 
     private val _playbackQueue = MutableStateFlow<List<VideoItem>>(emptyList())
@@ -3340,8 +3332,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateToScreen(screen: AppScreen) {
         _currentScreen.value = screen
     }
-
-    fun getActiveProvider(): Any? = null
 
     fun updateVegaServerUrl(newUrl: String) {
         val cleanUrl = newUrl.trim().trimEnd('/')
@@ -6274,28 +6264,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isYtId && (currentMatch == null || currentMatch.title == cleanIdOrUrl)) {
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    val client = okhttp3.OkHttpClient.Builder()
-                        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
+                    val client = com.example.network.NetworkManager.apiClient
                     val req = okhttp3.Request.Builder()
                         .url("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$cleanIdOrUrl&format=json")
                         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                         .build()
-                    val resp = client.newCall(req).execute()
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string()
-                        if (!body.isNullOrEmpty()) {
-                            val json = org.json.JSONObject(body)
-                            val title = json.optString("title")
-                            val author = json.optString("author_name")
-                            val thumb = json.optString("thumbnail_url")
-                            if (title.isNotBlank()) {
-                                _activeVideoItem.value = _activeVideoItem.value?.copy(
-                                    title = title,
-                                    uploaderName = if (author.isNotBlank()) author else _activeVideoItem.value?.uploaderName ?: "YouTube",
-                                    thumbnailUrl = if (thumb.isNotBlank()) thumb else _activeVideoItem.value?.thumbnailUrl
-                                )
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string()
+                            if (!body.isNullOrEmpty()) {
+                                val json = org.json.JSONObject(body)
+                                val title = json.optString("title")
+                                val author = json.optString("author_name")
+                                val thumb = json.optString("thumbnail_url")
+                                if (title.isNotBlank()) {
+                                    _activeVideoItem.value = _activeVideoItem.value?.copy(
+                                        title = title,
+                                        uploaderName = if (author.isNotBlank()) author else _activeVideoItem.value?.uploaderName ?: "YouTube",
+                                        thumbnailUrl = if (thumb.isNotBlank()) thumb else _activeVideoItem.value?.thumbnailUrl
+                                    )
+                                }
                             }
                         }
                     }
@@ -6336,15 +6324,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mediaType = mediaType,
                         title = cleanTitle
                     )
-                    val directOptions = mutableListOf<PlayableStreamOption>()
+                    val directOptions = java.util.Collections.synchronizedList(mutableListOf<PlayableStreamOption>())
                     try {
-                        directOptions.addAll(
-                            com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(getApplication(), tmdbReq)
-                        )
-                        if (nuvioRepository.isMasterEnabled.value) {
-                            directOptions.addAll(
-                                com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(getApplication(), tmdbReq)
-                            )
+                        coroutineScope {
+                            val tmdbJob = async {
+                                try {
+                                    com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(getApplication(), tmdbReq)
+                                } catch (_: Exception) { emptyList() }
+                            }
+                            val nuvioJob = if (nuvioRepository.isMasterEnabled.value) {
+                                async {
+                                    try {
+                                        com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(getApplication(), tmdbReq)
+                                    } catch (_: Exception) { emptyList() }
+                                }
+                            } else null
+                            directOptions.addAll(tmdbJob.await())
+                            if (nuvioJob != null) {
+                                directOptions.addAll(nuvioJob.await())
+                            }
                         }
                     } catch (_: Exception) {}
 
@@ -6483,7 +6481,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         val resolution = vegaDeferred.await()
-                        val fallbackOptions = fallbackDeferred.await()
 
                         val vegaOptions = if (resolution != null && resolution.success && resolution.streams.isNotEmpty()) {
                             resolution.streams.map { st ->
@@ -6504,6 +6501,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                         } else emptyList()
+
+                        // Only await slower embed/WASM fallbacks if Vega returned no playable streams
+                        val fallbackOptions = if (vegaOptions.isNotEmpty()) {
+                            fallbackDeferred.cancel()
+                            emptyList()
+                        } else {
+                            fallbackDeferred.await()
+                        }
 
                         val combinedOptions = (vegaOptions + fallbackOptions).distinctBy { it.videoUrl }
                         if (combinedOptions.isNotEmpty()) {

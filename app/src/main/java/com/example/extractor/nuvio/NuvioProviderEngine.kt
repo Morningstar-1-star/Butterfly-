@@ -43,21 +43,22 @@ object NuvioProviderEngine {
                 val mediaType = if (request.isTv) "tv" else "movie"
                 val url = "$TMDB_BASE_URL/$mediaType/$currentTmdbId?api_key=$TMDB_API_KEY&append_to_response=external_ids"
                 val req = Request.Builder().url(url).header("User-Agent", "Butterfly/1.0").build()
-                val resp = tmdbHttpClient.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string()
-                    if (!body.isNullOrBlank()) {
-                        val json = JSONObject(body)
-                        if (currentTitle.isBlank()) {
-                            currentTitle = json.optString("title", "").ifBlank { json.optString("name", "") }
-                        }
-                        if (currentYear.isBlank()) {
-                            val relDate = json.optString("release_date", "").ifBlank { json.optString("first_air_date", "") }
-                            if (relDate.length >= 4) currentYear = relDate.substring(0, 4)
-                        }
-                        if (currentImdbId.isNullOrBlank()) {
-                            val ext = json.optJSONObject("external_ids")
-                            currentImdbId = ext?.optString("imdb_id", null)
+                tmdbHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            val json = JSONObject(body)
+                            if (currentTitle.isBlank()) {
+                                currentTitle = json.optString("title", "").ifBlank { json.optString("name", "") }
+                            }
+                            if (currentYear.isBlank()) {
+                                val relDate = json.optString("release_date", "").ifBlank { json.optString("first_air_date", "") }
+                                if (relDate.length >= 4) currentYear = relDate.substring(0, 4)
+                            }
+                            if (currentImdbId.isNullOrBlank()) {
+                                val ext = json.optJSONObject("external_ids")
+                                currentImdbId = ext?.optString("imdb_id", null)
+                            }
                         }
                     }
                 }
@@ -68,20 +69,21 @@ object NuvioProviderEngine {
                 val encodedQuery = URLEncoder.encode(currentTitle, StandardCharsets.UTF_8.toString())
                 val url = "$TMDB_BASE_URL/search/multi?api_key=$TMDB_API_KEY&query=$encodedQuery"
                 val req = Request.Builder().url(url).header("User-Agent", "Butterfly/1.0").build()
-                val resp = tmdbHttpClient.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string()
-                    if (!body.isNullOrBlank()) {
-                        val json = JSONObject(body)
-                        val results = json.optJSONArray("results")
-                        if (results != null && results.length() > 0) {
-                            val first = results.getJSONObject(0)
-                            if (currentTmdbId.isBlank() || !currentTmdbId.all { it.isDigit() }) {
-                                currentTmdbId = first.optInt("id", 0).takeIf { it > 0 }?.toString() ?: currentTmdbId
-                            }
-                            if (currentYear.isBlank()) {
-                                val relDate = first.optString("release_date", "").ifBlank { first.optString("first_air_date", "") }
-                                if (relDate.length >= 4) currentYear = relDate.substring(0, 4)
+                tmdbHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            val json = JSONObject(body)
+                            val results = json.optJSONArray("results")
+                            if (results != null && results.length() > 0) {
+                                val first = results.getJSONObject(0)
+                                if (currentTmdbId.isBlank() || !currentTmdbId.all { it.isDigit() }) {
+                                    currentTmdbId = first.optInt("id", 0).takeIf { it > 0 }?.toString() ?: currentTmdbId
+                                }
+                                if (currentYear.isBlank()) {
+                                    val relDate = first.optString("release_date", "").ifBlank { first.optString("first_air_date", "") }
+                                    if (relDate.length >= 4) currentYear = relDate.substring(0, 4)
+                                }
                             }
                         }
                     }

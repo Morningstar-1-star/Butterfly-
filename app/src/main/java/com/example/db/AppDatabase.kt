@@ -4,51 +4,9 @@ import android.content.Context
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.flow.Flow
-
-@Dao
-interface ResponseCacheDao {
-    @Query("SELECT * FROM response_cache WHERE key = :key LIMIT 1")
-    suspend fun getCache(key: String): ResponseCacheEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCache(cache: ResponseCacheEntity)
-
-    @Query("DELETE FROM response_cache WHERE timestamp + ttlMs < :currentTime")
-    suspend fun deleteExpired(currentTime: Long = System.currentTimeMillis())
-
-    @Query("DELETE FROM response_cache")
-    suspend fun clearAll()
-}
-
-@Dao
-interface SourceMetricsDao {
-    @Query("SELECT * FROM source_metrics")
-    fun getAllMetrics(): Flow<List<SourceMetricsEntity>>
-
-    @Query("SELECT * FROM source_metrics")
-    suspend fun getAllMetricsList(): List<SourceMetricsEntity>
-
-    @Query("SELECT * FROM source_metrics WHERE metricKey = :key LIMIT 1")
-    suspend fun getMetricsByKey(key: String): SourceMetricsEntity?
-
-    @Query("SELECT * FROM source_metrics WHERE providerId = :providerId")
-    suspend fun getMetricsForProvider(providerId: String): List<SourceMetricsEntity>
-
-    @Query("SELECT * FROM source_metrics WHERE providerId = :providerId LIMIT 1")
-    suspend fun getFirstMetricForProvider(providerId: String): SourceMetricsEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertOrUpdateMetrics(metrics: SourceMetricsEntity)
-
-    @Query("DELETE FROM source_metrics")
-    suspend fun resetAllMetrics()
-}
 
 @Database(
     entities = [
-        ResponseCacheEntity::class,
-        SourceMetricsEntity::class,
         WatchHistoryEntity::class,
         BookmarkEntity::class,
         LikedVideoEntity::class,
@@ -57,22 +15,16 @@ interface SourceMetricsDao {
         SearchHistoryEntity::class,
         VideoMetadataCacheEntity::class,
         PreloadedVideoCacheEntity::class,
-        TranslationCacheEntity::class,
-        com.example.db.SyncQueueEntity::class,
-        com.example.db.SavedLinkEntity::class
+        TranslationCacheEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun responseCacheDao(): ResponseCacheDao
-    abstract fun sourceMetricsDao(): SourceMetricsDao
     abstract fun userDataDao(): UserDataDao
     abstract fun searchHistoryDao(): SearchHistoryDao
     abstract fun videoCacheDao(): VideoCacheDao
     abstract fun translationCacheDao(): TranslationCacheDao
-    abstract fun syncQueueDao(): com.example.db.SyncQueueDao
-    abstract fun savedLinkDao(): com.example.db.SavedLinkDao
 
     companion object {
         @Volatile
@@ -404,6 +356,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                runCatching { db.execSQL("DROP TABLE IF EXISTS `response_cache`") }
+                runCatching { db.execSQL("DROP TABLE IF EXISTS `source_metrics`") }
+                runCatching { db.execSQL("DROP TABLE IF EXISTS `sync_queue`") }
+                runCatching { db.execSQL("DROP TABLE IF EXISTS `saved_links`") }
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -414,7 +375,8 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                     MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-                    MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
+                    MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+                    MIGRATION_13_14
                 )
                 .fallbackToDestructiveMigration()
                 .fallbackToDestructiveMigrationOnDowngrade()

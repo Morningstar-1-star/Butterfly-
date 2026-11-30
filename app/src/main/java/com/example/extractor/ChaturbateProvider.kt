@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -300,7 +301,9 @@ object ChaturbateProvider {
         // 2. Try yt-dlp resolver if available
         if (context != null) {
             try {
-                val ytRes = YtDlpResolver.extractStreamInfo(context, "https://chaturbate.com/$username")
+                val ytRes = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, "https://chaturbate.com/$username")
+                }
                 if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytRes.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -312,30 +315,7 @@ object ChaturbateProvider {
             }
         }
 
-        // 3. Fallback direct stream endpoint
-        val fallbackHls = "https://edge-hls.doppiocdn.com/hls/live/mystream/$username/master.m3u8"
-        val option = PlayableStreamOption(
-            qualityLabel = "Chaturbate Live Adaptive (Auto)",
-            format = "m3u8",
-            isMuxed = true,
-            videoUrl = fallbackHls,
-            providerType = ProviderType.DIRECT,
-            headers = headers
-        )
-
-        StreamData(
-            videoId = "https://chaturbate.com/$username",
-            videoUrl = fallbackHls,
-            title = "● LIVE: $username on Chaturbate",
-            channelName = "$username (Chaturbate)",
-            thumbnailUrl = "https://roomimg.stream.highwebmedia.com/ri/$username.jpg",
-            availableStreamOptions = listOf(option),
-            selectedStreamOption = option,
-            hlsUrl = fallbackHls,
-            providerId = PROVIDER_ID,
-            providerType = ProviderType.DIRECT,
-            headers = headers
-        )
+        null
     }
 
     private fun getFallbackRooms(limit: Int, page: Int): List<VideoItem> {

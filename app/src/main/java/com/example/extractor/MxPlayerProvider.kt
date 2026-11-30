@@ -178,7 +178,9 @@ object MxPlayerProvider {
             // 2. Direct yt-dlp extraction for MX Player URLs
             if (context != null && (clean.contains("mxplayer") || clean.contains("mxplay") || clean.startsWith("http"))) {
                 try {
-                    val ytdlRes = YtDlpResolver.extractStreamInfo(context, clean)
+                    val ytdlRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                        YtDlpResolver.extractStreamInfo(context, clean)
+                    }
                     if (ytdlRes is YouTubeExtractorHelper.ExtractionResult.Success && ytdlRes.streamData.availableStreamOptions.isNotEmpty()) {
                         return@withContext ytdlRes.streamData.copy(
                             providerId = PROVIDER_ID,

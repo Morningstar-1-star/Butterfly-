@@ -462,12 +462,35 @@ object YouPornProvider {
 
                 val streamOptions = mutableListOf<PlayableStreamOption>()
 
-                // 1. Extract mediaDefinitions JSON
-                val mediaDefPattern = Pattern.compile("\"mediaDefinitions\"\\s*:\\s*(\\[.*?\\])\\s*,\\s*\"", Pattern.DOTALL)
-                val mediaDefMatcher = mediaDefPattern.matcher(html)
+                // 1. Extract mediaDefinitions JSON (balanced bracket parsing so nested quality arrays don't truncate)
+                val mdAnchor = Regex(""""mediaDefinitions"\s*:\s*\[""", RegexOption.IGNORE_CASE).find(html)
+                val mediaDefsJson = if (mdAnchor != null) {
+                    val startIdx = mdAnchor.range.last
+                    var depth = 0
+                    var endIdx = -1
+                    for (idx in startIdx until html.length) {
+                        val c = html[idx]
+                        if (c == '[') depth++
+                        else if (c == ']') {
+                            depth--
+                            if (depth == 0) {
+                                endIdx = idx
+                                break
+                            }
+                        }
+                    }
+                    if (endIdx > startIdx) html.substring(startIdx, endIdx + 1) else ""
+                } else ""
 
-                if (mediaDefMatcher.find()) {
-                    val mediaDefsJson = mediaDefMatcher.group(1) ?: ""
+                fun parseQualityLabel(rawQ: Any?, fmt: String): String {
+                    val qNum = when (rawQ) {
+                        is JSONArray -> (0 until rawQ.length()).mapNotNull { rawQ.opt(it)?.toString()?.toIntOrNull() }.maxOrNull()?.toString().orEmpty()
+                        else -> Regex("""\d+""").find(rawQ?.toString().orEmpty())?.value.orEmpty()
+                    }
+                    return if (qNum.isNotBlank()) "${qNum}p (${fmt.uppercase()})" else fmt.uppercase()
+                }
+
+                if (mediaDefsJson.isNotBlank()) {
                     try {
                         val arr = JSONArray(mediaDefsJson)
                         for (i in 0 until arr.length()) {
@@ -488,19 +511,18 @@ object YouPornProvider {
                                             .build()
 
                                         val remoteJsonStr = httpClient.newCall(remoteReq).execute().use { rResp ->
-                                            if (rResp.isSuccessful) rResp.body?.string() else null
+                                            if (rResp.isSuccessful) rResp.body?.string()?.trim() else null
                                         }
 
-                                        if (!remoteJsonStr.isNullOrBlank()) {
+                                        if (!remoteJsonStr.isNullOrBlank() && remoteJsonStr.startsWith("[")) {
                                             val subArr = JSONArray(remoteJsonStr)
                                             for (j in 0 until subArr.length()) {
                                                 val streamObj = subArr.getJSONObject(j)
                                                 val streamUrl = streamObj.optString("videoUrl", "").replace("\\/", "/")
                                                 if (streamUrl.isNotBlank() && streamUrl.startsWith("http")) {
-                                                    val q = streamObj.optString("quality", "720")
                                                     val fmt = streamObj.optString("format", formatType).lowercase()
                                                     val isHls = fmt == "hls" || streamUrl.contains(".m3u8")
-                                                    val label = if (q.isNotBlank()) "${q}p (${fmt.uppercase()})" else fmt.uppercase()
+                                                    val label = parseQualityLabel(streamObj.opt("quality"), fmt)
 
                                                     streamOptions.add(
                                                         PlayableStreamOption(
@@ -508,7 +530,7 @@ object YouPornProvider {
                                                             format = if (isHls) "m3u8" else "mp4",
                                                             isMuxed = true,
                                                             videoUrl = streamUrl,
-                                                            providerType = ProviderType.OTHER,
+                                                            providerType = ProviderType.DIRECT,
                                                             headers = COMMON_HEADERS
                                                         )
                                                     )
@@ -519,15 +541,14 @@ object YouPornProvider {
                                         Log.w(TAG, "Error fetching remote media endpoint $rawVideoUrl: ${remoteErr.message}")
                                     }
                                 } else {
-                                    val q = mdObj.optString("quality", "720")
                                     val isHls = formatType.equals("hls", ignoreCase = true) || rawVideoUrl.contains(".m3u8")
                                     streamOptions.add(
                                         PlayableStreamOption(
-                                            qualityLabel = if (q.isNotBlank()) "${q}p (${formatType.uppercase()})" else formatType.uppercase(),
+                                            qualityLabel = parseQualityLabel(mdObj.opt("quality"), formatType),
                                             format = if (isHls) "m3u8" else "mp4",
                                             isMuxed = true,
                                             videoUrl = rawVideoUrl,
-                                            providerType = ProviderType.OTHER,
+                                            providerType = ProviderType.DIRECT,
                                             headers = COMMON_HEADERS
                                         )
                                     )
@@ -604,7 +625,9 @@ object YouPornProvider {
         if (context != null) {
             try {
                 Log.i(TAG, "Falling back to YtDlpResolver for YouPorn URL: $targetUrl")
-                val ytDlpRes = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytDlpRes.streamData.copy(
                         providerId = PROVIDER_ID,

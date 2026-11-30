@@ -48,22 +48,9 @@ class MainApplication : Application() {
                 Log.w("MainApplication", "SourceAccountManager init note: ${e.message}")
             }
             try {
-                com.example.util.PlaybackResumeManager.getRawSavedPosition(this@MainApplication, "_warmup")
-            } catch (e: Exception) {
-                Log.w("MainApplication", "PlaybackResumeManager warmup note: ${e.message}")
-            }
-            try {
-                // Pre-warm DNS queries in background thread for instant thumbnail & media streaming
-                java.net.InetAddress.getAllByName("www.youtube.com")
-                java.net.InetAddress.getAllByName("i.ytimg.com")
-                java.net.InetAddress.getAllByName("yt3.ggpht.com")
-                java.net.InetAddress.getAllByName("googlevideo.com")
-                java.net.InetAddress.getAllByName("rutube.ru")
-            } catch (_: Exception) {}
-            try {
-                // Pre-warm ExoPlayer media disk cache off main thread; defer heavy yt-dlp Python extraction until after Home feed loads
+                // Pre-warm ExoPlayer media disk cache off main thread, then pre-initialize yt-dlp shortly after first frame
                 com.example.ui.player.cache.MediaCacheManager.getCache(this@MainApplication)
-                kotlinx.coroutines.delay(12_000L)
+                kotlinx.coroutines.delay(1_500L)
                 YtDlpResolver.prewarm(this@MainApplication)
             } catch (_: Throwable) {}
         }

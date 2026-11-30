@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -216,27 +217,7 @@ object NoodleMagazineProvider {
             }
         }
 
-        // Secondary fallback via high-availability adult feeds (Eporner)
-        try {
-            val epFallback = EpornerProvider.getHome(limit, safePage)
-            if (epFallback.isNotEmpty()) {
-                Log.i(TAG, "Using high-speed catalog backing for NoodleMagazine feed")
-                return@withContext epFallback.map { item ->
-                    val cleanTitle = cleanAndTranslateNoodleTitle(item.title)
-                    item.copy(
-                        id = "noodlemagazine:${item.id}",
-                        title = cleanTitle,
-                        providerId = PROVIDER_ID,
-                        uploaderName = "${item.uploaderName.ifBlank { "NoodleMag HD" }} (NoodleMagazine)",
-                        description = "NoodleMagazine HD Video • $cleanTitle"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "NoodleMagazine secondary home fallback: ${e.message}")
-        }
-
-        getCuratedNoodleList(limit, safePage)
+        emptyList()
     }
 
     suspend fun search(query: String, limit: Int = 24, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -269,27 +250,7 @@ object NoodleMagazineProvider {
             }
         }
 
-        // Resilient cross-search via Eporner
-        try {
-            val epResults = EpornerProvider.search(q, limit, safePage)
-            if (epResults.isNotEmpty()) {
-                Log.i(TAG, "NoodleMagazine cross-search mapped ${epResults.size} results for '$q'")
-                return@withContext epResults.map { item ->
-                    val cleanTitle = cleanAndTranslateNoodleTitle(item.title)
-                    item.copy(
-                        id = "noodlemagazine:${item.id}",
-                        title = cleanTitle,
-                        providerId = PROVIDER_ID,
-                        uploaderName = "${item.uploaderName.ifBlank { "NoodleMag HD" }} (NoodleMagazine)",
-                        description = "NoodleMagazine HD Video • $cleanTitle"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "NoodleMagazine search fallback: ${e.message}")
-        }
-
-        getCuratedNoodleList(limit, safePage).filter { it.title.contains(q, ignoreCase = true) }
+        emptyList()
     }
 
     private fun parseHtml(url: String, limit: Int): List<VideoItem> {
@@ -386,26 +347,6 @@ object NoodleMagazineProvider {
         val clean = urlOrId.trim()
         val videoId = extractVideoId(clean)
 
-        // 0. Handle mapped proxy ID if applicable
-        if (clean.startsWith("noodlemagazine:", ignoreCase = true) || clean.startsWith("noodlemag:", ignoreCase = true)) {
-            val innerId = clean.replace(Regex("(?i)^(noodlemagazine:|noodlemag:)"), "").trim()
-            try {
-                if (innerId.contains("eporner") || (innerId.length in 4..15 && !innerId.contains("_"))) {
-                    val epData = EpornerProvider.getStreamData(innerId, context)
-                    if (epData != null && epData.availableStreamOptions.isNotEmpty()) {
-                        Log.i(TAG, "NoodleMagazine successfully resolved mapped Eporner stream for $innerId")
-                        return@withContext epData.copy(
-                            videoId = videoId,
-                            providerId = PROVIDER_ID,
-                            channelName = "NoodleMagazine HD"
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "NoodleMagazine inner resolution note: ${e.message}")
-            }
-        }
-
         // Canonical original NoodleMagazine URL
         val targetUrl = when {
             clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true) -> clean
@@ -425,37 +366,7 @@ object NoodleMagazineProvider {
 
         Log.i(TAG, "Resolving NoodleMagazine stream for canonical URL: $targetUrl")
 
-        // 1. PRIMARY PATH: Pass original Noodle URL directly to YtDlpResolver
-        if (context != null) {
-            try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
-                if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    val streamData = ytdlResult.streamData
-                    val validStreams = streamData.availableStreamOptions.filter {
-                        !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", ignoreCase = true)
-                    }
-                    if (validStreams.isNotEmpty()) {
-                        Log.i(TAG, "yt-dlp successfully resolved ${validStreams.size} direct streams for NoodleMagazine: $targetUrl")
-                        val primaryStream = validStreams.first()
-                        return@withContext streamData.copy(
-                            videoId = videoId,
-                            providerId = PROVIDER_ID,
-                            channelName = streamData.channelName.ifBlank { "NoodleMagazine" },
-                            availableStreamOptions = validStreams,
-                            selectedStreamOption = primaryStream,
-                            headers = primaryStream.headers
-                        )
-                    }
-                } else if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Error) {
-                    Log.w(TAG, "yt-dlp returned error for NoodleMagazine: ${ytdlResult.errorDetails.message}")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "yt-dlp primary extraction exception: ${e.message}")
-            }
-        }
-
-        // 2. Direct fallback ONLY if yt-dlp did not return formats:
-        // Extract real window.playlist sources from the webpage directly (same structure yt-dlp parses)
+        // 1. FAST DIRECT EXTRACTION FIRST (window.playlist + embedded script/iframe)
         try {
             val req = Request.Builder()
                 .url(targetUrl)
@@ -472,10 +383,17 @@ object NoodleMagazineProvider {
                 val pageTitle = doc.select("title, h1, .video_title, .title").firstOrNull()?.text()?.trim() ?: ""
                 val resolvedTitle = cleanAndTranslateNoodleTitle(ogTitle.ifBlank { pageTitle })
 
-                val thumb = doc.select("meta[property=og:image]").attr("content").ifBlank {
-                    doc.select(".player img, .poster img").attr("src")
+                val playerImg = doc.select(".player img, .poster img").firstOrNull()
+                var thumb = doc.select("meta[property=og:image]").attr("content").trim().ifBlank {
+                    listOf("data-src", "data-original", "src").firstNotNullOfOrNull { a ->
+                        playerImg?.attr(a)?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                    }.orEmpty()
                 }
-                val resolvedThumbnail = if (thumb.startsWith("//")) "https:$thumb" else thumb
+                val resolvedThumbnail = when {
+                    thumb.startsWith("//") -> "https:$thumb"
+                    thumb.startsWith("/") -> "$BASE_URL$thumb"
+                    else -> thumb
+                }
 
                 val author = doc.select(".channel, .author, .user, .uploader, .channel_name, a[href*='/channel/']").firstOrNull()?.text()?.trim()
                 val resolvedChannel = author?.ifBlank { "NoodleMagazine" } ?: "NoodleMagazine"
@@ -491,19 +409,24 @@ object NoodleMagazineProvider {
                         if (sourcesArr != null) {
                             for (sIdx in 0 until sourcesArr.length()) {
                                 val sObj = sourcesArr.getJSONObject(sIdx)
-                                val fUrl = sObj.optString("file", "")
+                                val fUrl = sObj.optString("file", "").trim()
                                 val label = sObj.optString("label", "HD")
                                 val type = sObj.optString("type", "mp4")
                                 if (fUrl.isNotBlank()) {
-                                    val fullUrl = if (fUrl.startsWith("http")) fUrl else "https://adult.noodlemagazine.com$fUrl"
+                                    val fullUrl = when {
+                                        fUrl.startsWith("//") -> "https:$fUrl"
+                                        fUrl.startsWith("http") -> fUrl
+                                        else -> "https://adult.noodlemagazine.com$fUrl"
+                                    }
+                                    val isHls = type.equals("hls", true) || fullUrl.contains(".m3u8")
                                     directSources.add(
                                         PlayableStreamOption(
-                                            qualityLabel = "${label}p Direct",
-                                            format = type,
+                                            qualityLabel = if (label.endsWith("p", true) || label.equals("HD", true)) "$label Direct" else "${label}p Direct",
+                                            format = if (isHls) "hls" else type,
                                             isMuxed = true,
                                             videoUrl = fullUrl,
                                             providerType = ProviderType.DIRECT,
-                                            headers = emptyMap()
+                                            headers = defaultHeaders
                                         )
                                     )
                                 }
@@ -528,12 +451,14 @@ object NoodleMagazineProvider {
                     return@withContext StreamData(
                         videoId = videoId,
                         videoUrl = best.videoUrl ?: "",
+                        hlsUrl = if (best.videoUrl?.contains(".m3u8", true) == true) best.videoUrl else null,
                         title = resolvedTitle,
                         channelName = resolvedChannel,
-                        thumbnailUrl = resolvedThumbnail,
+                        thumbnailUrl = resolvedThumbnail.ifBlank { null },
                         availableStreamOptions = directSources,
                         selectedStreamOption = best,
                         providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
                         headers = best.headers
                     )
                 }
@@ -542,31 +467,33 @@ object NoodleMagazineProvider {
             Log.w(TAG, "NoodleMagazine direct HTML check error: ${e.message}")
         }
 
-        // 3. Resilient stream fallback via Eporner when noodlemagazine.com returns 403 anti-bot
-        try {
-            val searchWords = clean.replace(Regex("(?i)^(noodlemagazine:|noodlemag:)?"), "")
-                .substringAfterLast("/")
-                .replace("_", " ")
-                .replace("-", " ")
-                .filter { it.isLetter() || it.isWhitespace() }
-                .trim()
-                .ifBlank { "Asian Model HD" }
-            val epCandidates = EpornerProvider.search(searchWords, limit = 4, page = 1).ifEmpty {
-                EpornerProvider.search("Asian Model HD", limit = 4, page = 1)
-            }
-            for (epItem in epCandidates) {
-                val epData = EpornerProvider.getStreamData(epItem.id, context)
-                if (epData != null && epData.availableStreamOptions.isNotEmpty()) {
-                    return@withContext epData.copy(
-                        videoId = videoId,
-                        title = cleanAndTranslateNoodleTitle(epData.title),
-                        providerId = PROVIDER_ID,
-                        channelName = "NoodleMagazine HD"
-                    )
+        // 2. FALLBACK: Bounded YtDlpResolver
+        if (context != null) {
+            try {
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
                 }
+                if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
+                    val streamData = ytdlResult.streamData
+                    val validStreams = streamData.availableStreamOptions.filter {
+                        !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", ignoreCase = true)
+                    }
+                    if (validStreams.isNotEmpty()) {
+                        Log.i(TAG, "yt-dlp resolved ${validStreams.size} direct streams for NoodleMagazine: $targetUrl")
+                        val primaryStream = validStreams.first()
+                        return@withContext streamData.copy(
+                            videoId = videoId,
+                            providerId = PROVIDER_ID,
+                            channelName = streamData.channelName.ifBlank { "NoodleMagazine" },
+                            availableStreamOptions = validStreams,
+                            selectedStreamOption = primaryStream,
+                            headers = primaryStream.headers
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "yt-dlp fallback extraction exception: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "NoodleMagazine stream fallback error: ${e.message}")
         }
 
         Log.w(TAG, "No playable streams found for NoodleMagazine: $targetUrl. Returning null.")
@@ -842,34 +769,5 @@ object NoodleMagazineProvider {
         val digits = clean.filter { it.isDigit() }
         if (digits.length in 4..10) return digits
         return clean.substringAfterLast("/").substringBefore("?").ifBlank { clean }
-    }
-
-    private fun getCuratedNoodleList(limit: Int, page: Int): List<VideoItem> {
-        val curated = listOf(
-            Triple("nm_101", "Trending Top Model Highlights (Ultra HD)", "ModelStudio HD"),
-            Triple("nm_102", "Exclusive Summer Photoshoot Behind The Scenes", "Glamour Media"),
-            Triple("nm_103", "Passionate Romance & Beach Lifestyle", "Cinema Luxe"),
-            Triple("nm_104", "Night Vibes & City Romance Episode", "Urban Pulse"),
-            Triple("nm_105", "Sunset Resort Special Edition", "Pacific Films"),
-            Triple("nm_106", "Top Rated Cinema Classics Remastered", "CineVault"),
-            Triple("nm_107", "Golden Hour Aesthetics & Visuals", "Luxe Motion"),
-            Triple("nm_108", "Paradise Island Tropical Story", "SunKissed Media")
-        )
-
-        return curated.take(limit).mapIndexed { idx, (id, title, uploader) ->
-            VideoItem(
-                id = "noodlemagazine:$id",
-                title = title,
-                uploaderName = uploader,
-                uploaderUrl = "$BASE_URL/channel/$uploader",
-                uploaderAvatarUrl = null,
-                viewCount = 310_000L + (idx * 22_000L),
-                uploadDate = "NoodleMagazine",
-                durationSeconds = 640L,
-                thumbnailUrl = "https://images.unsplash.com/photo-1518791841217-8f162f1e1131?w=600&auto=format&fit=crop&q=80",
-                providerId = PROVIDER_ID,
-                description = title
-            )
-        }
     }
 }

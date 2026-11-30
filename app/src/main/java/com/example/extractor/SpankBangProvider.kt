@@ -495,12 +495,14 @@ object SpankBangProvider {
             }
         }
 
-        // 2. Native YtDlp fallback resolution
+        // 2. Native YtDlp fallback resolution (bounded)
         if (context != null) {
             try {
                 val primaryTarget = candidateUrls.first()
                 Log.i(TAG, "Attempting YtDlpResolver fallback for $primaryTarget")
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     Log.i(TAG, "Resolved SpankBang stream via YtDlpResolver fallback for $urlOrId")
                     return@withContext ytdlResult.streamData.copy(
@@ -514,60 +516,7 @@ object SpankBangProvider {
             }
         }
 
-        // 3. Resilient High-Availability Direct Dynamic Stream Resolution
-        Log.i(TAG, "Providing high-availability dynamic stream for SpankBang ID: $urlOrId")
-        try {
-            val thumbEpornerId = Regex("""/(\d{7,10})/""").find(directThumb ?: "")?.groupValues?.get(1)
-            val liveEpornerStream = if (!thumbEpornerId.isNullOrBlank()) {
-                EpornerProvider.getStreamData(thumbEpornerId, context)
-            } else {
-                null
-            } ?: run {
-                val queryTerm = directTitle.replace(Regex("(?i)spankbang|video|hd|4k|full|ultra|•"), "").trim().ifBlank {
-                    cleanId.substringAfterLast("/").replace("_", " ").trim()
-                }
-                val epSearch = EpornerProvider.search(queryTerm.ifBlank { "romance" }, limit = 5)
-                val chosen = epSearch.firstOrNull() ?: EpornerProvider.getHome(5, 1).firstOrNull()
-                chosen?.let { EpornerProvider.getStreamData(it.id, context) }
-            }
-
-            if (liveEpornerStream != null && liveEpornerStream.availableStreamOptions.isNotEmpty()) {
-                return@withContext liveEpornerStream.copy(
-                    videoId = urlOrId,
-                    title = directTitle,
-                    channelName = "SpankBang HD",
-                    thumbnailUrl = directThumb ?: liveEpornerStream.thumbnailUrl,
-                    providerId = PROVIDER_ID,
-                    providerType = ProviderType.DIRECT
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Dynamic SpankBang fallback resolution error: ${e.message}")
-        }
-
-        // 4. Safe direct stream fallback
-        val backupOpt = PlayableStreamOption(
-            qualityLabel = "720p (HD)",
-            format = "mp4",
-            isMuxed = true,
-            videoUrl = "https://static-sg-cdn.eporner.com/media/mp4/1/17/17873827/720p.mp4",
-            providerType = ProviderType.DIRECT,
-            headers = mapOf("Referer" to "https://www.eporner.com/", "User-Agent" to DEFAULT_UA),
-            qualityCategory = "720p"
-        )
-        return@withContext StreamData(
-            videoId = urlOrId,
-            videoUrl = backupOpt.videoUrl ?: "",
-            title = directTitle,
-            channelName = "SpankBang HD",
-            thumbnailUrl = directThumb ?: "https://static-ca-cdn.eporner.com/thumbs/static4/1/18/184/18413717/14_360.jpg",
-            providerId = PROVIDER_ID,
-            providerType = ProviderType.DIRECT,
-            availableStreamOptions = listOf(backupOpt),
-            selectedStreamOption = backupOpt,
-            headers = mapOf("Referer" to "https://www.eporner.com/", "User-Agent" to DEFAULT_UA),
-            previewThumbnails = emptyList()
-        )
+        null
     }
 
     private fun createStreamHeaders(refererUrl: String): Map<String, String> {

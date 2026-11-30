@@ -4,6 +4,9 @@ import android.util.Log
 import com.example.model.ChannelDetails
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -253,7 +256,7 @@ object AdultChannelExtractor {
     ): ChannelDetails? {
         try {
             val brand = com.example.util.ChannelLogoHelper.getBrandInfo(channelName, fallbackAvatar)
-            val videos = searchAdultVideosByCreator(channelName)
+            val videos = Rule34VideoProvider.search(channelName, limit = 24)
 
             val realAvatar = fallbackAvatar
                 ?: videos.firstOrNull { !it.uploaderAvatarUrl.isNullOrBlank() }?.uploaderAvatarUrl
@@ -481,19 +484,17 @@ object AdultChannelExtractor {
     }
 
     private suspend fun searchAdultVideosByCreator(creatorName: String): List<VideoItem> {
-        val result = mutableListOf<VideoItem>()
-        try {
-            val epVideos = EpornerProvider.search(creatorName, limit = 15)
-            result.addAll(epVideos)
-
-            val phVideos = PornhubProvider.search(creatorName, limit = 15)
-            result.addAll(phVideos)
-
-            val xvVideos = XVideosProvider.search(creatorName, limit = 15)
-            result.addAll(xvVideos)
+        return try {
+            coroutineScope {
+                listOf(
+                    async { EpornerProvider.search(creatorName, limit = 15) },
+                    async { PornhubProvider.search(creatorName, limit = 15) },
+                    async { XVideosProvider.search(creatorName, limit = 15) }
+                ).awaitAll().flatten().distinctBy { it.id }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "searchAdultVideosByCreator error: ${e.message}")
+            emptyList()
         }
-        return result.distinctBy { it.id }
     }
 }

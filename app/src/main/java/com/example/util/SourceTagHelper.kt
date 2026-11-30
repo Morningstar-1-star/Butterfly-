@@ -726,15 +726,18 @@ object SourceTagHelper {
         return false
     }
 
+    private val ADULT_SOURCE_IDS = hashSetOf(
+        "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "xhamster",
+        "redtube", "youporn", "eporner", "spankbang", "playvid",
+        "tnaflix", "txxx", "thisvid", "noodlemagazine", "noodlemag", "cam4",
+        "cammodels", "chaturbate", "hanime1", "hanime",
+        "beeg", "4tube", "rule34video", "123av", "javplayer", "javtiful",
+        "jav_all", "all_jav", "javbus", "javapi", "javdex", "sextb", "supjav"
+    )
+
     fun isAdultSource(providerId: String?): Boolean {
-        val pid = (providerId ?: "").trim().lowercase(java.util.Locale.ROOT)
-        return pid in setOf(
-            "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "xhamster",
-            "redtube", "youporn", "eporner", "spankbang", "playvid",
-            "tnaflix", "txxx", "thisvid", "noodlemagazine", "noodlemag", "cam4",
-            "cammodels", "chaturbate", "hanime1", "hanime",
-            "beeg", "4tube", "rule34video", "123av", "javplayer", "javtiful",
-            "jav_all", "all_jav", "javbus", "javapi", "javdex", "sextb", "supjav"
-        )
+        if (providerId.isNullOrBlank()) return false
+        val pid = providerId.trim().lowercase(java.util.Locale.ROOT)
+        return pid in ADULT_SOURCE_IDS
     }
 }

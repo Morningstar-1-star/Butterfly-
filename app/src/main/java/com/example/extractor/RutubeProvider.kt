@@ -357,6 +357,10 @@ object RutubeProvider {
                     }
                 } catch (_: Exception) {}
 
+                if (!playlistOk) {
+                    return null
+                }
+
                 val captions = mutableListOf<CaptionOption>()
                 val capArr = json.optJSONArray("captions")
                 if (capArr != null) {

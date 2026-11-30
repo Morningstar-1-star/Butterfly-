@@ -80,6 +80,7 @@ object TwitchProvider {
                         clip(slug: "$slug") {
                             id
                             title
+                            thumbnailURL
                             durationSeconds
                             viewCount
                             createdAt
@@ -109,12 +110,14 @@ object TwitchProvider {
                 .build()
 
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
+                if (!resp.isSuccessful) return@use
+                val body = resp.body?.string() ?: return@use
                 val json = JSONObject(body)
-                val clip = json.optJSONObject("data")?.optJSONObject("clip") ?: return@use null
+                val clip = json.optJSONObject("data")?.optJSONObject("clip") ?: return@use
 
                 val title = clip.optString("title", "Twitch Clip $slug")
+                val thumbUrl = clip.optString("thumbnailURL").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                    ?.replace("{width}", "640")?.replace("{height}", "360")
                 val durationSec = clip.optLong("durationSeconds", 30L)
                 val views = clip.optLong("viewCount", 1000L)
                 val broadcaster = clip.optJSONObject("broadcaster")
@@ -143,6 +146,7 @@ object TwitchProvider {
                                 format = "mp4",
                                 isMuxed = true,
                                 videoUrl = fullUrl,
+                                providerType = ProviderType.DIRECT,
                                 headers = mapOf("Referer" to "https://www.twitch.tv/")
                             )
                         )
@@ -153,6 +157,7 @@ object TwitchProvider {
                     val selected = options.maxByOrNull { parseQualityScore(it.qualityLabel) } ?: options.first()
                     return@withContext StreamData(
                         videoId = slug,
+                        videoUrl = selected.videoUrl ?: "",
                         title = title,
                         channelName = channelName,
                         channelAvatarUrl = avatar,
@@ -160,9 +165,12 @@ object TwitchProvider {
                         viewCount = views,
                         uploadDate = "Twitch Clip",
                         description = "Twitch Clip: $title by $channelName",
+                        thumbnailUrl = thumbUrl,
                         availableStreamOptions = options,
                         selectedStreamOption = selected,
-                        providerId = PROVIDER_ID
+                        providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
+                        headers = mapOf("Referer" to "https://www.twitch.tv/")
                     )
                 }
             }
@@ -186,6 +194,7 @@ object TwitchProvider {
                                 id
                                 title
                                 viewersCount
+                                previewImageURL(width: 640, height: 360)
                                 type
                                 game {
                                     name
@@ -208,13 +217,15 @@ object TwitchProvider {
                 .build()
 
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
+                if (!resp.isSuccessful) return@use
+                val body = resp.body?.string() ?: return@use
                 val json = JSONObject(body)
-                val user = json.optJSONObject("data")?.optJSONObject("user") ?: return@use null
-                val stream = user.optJSONObject("stream") ?: return@use null
+                val user = json.optJSONObject("data")?.optJSONObject("user") ?: return@use
+                val stream = user.optJSONObject("stream") ?: return@use
 
                 val title = stream.optString("title", "${user.optString("displayName")} Live Stream")
+                val previewThumb = stream.optString("previewImageURL").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                    ?.replace("{width}", "640")?.replace("{height}", "360")
                 val viewers = stream.optLong("viewersCount", 1000L)
                 val channelName = user.optString("displayName", channelLogin)
                 val avatar = user.optString("profileImageURL")
@@ -233,11 +244,13 @@ object TwitchProvider {
                         format = "m3u8",
                         isMuxed = true,
                         videoUrl = usherUrl,
+                        providerType = ProviderType.DIRECT,
                         headers = mapOf("Referer" to "https://www.twitch.tv/")
                     )
 
                     return@withContext StreamData(
                         videoId = channelLogin,
+                        videoUrl = usherUrl,
                         title = "🔴 $title",
                         channelName = channelName,
                         channelAvatarUrl = avatar,
@@ -245,9 +258,13 @@ object TwitchProvider {
                         viewCount = viewers,
                         uploadDate = "Live Now",
                         description = "Twitch Live: $title\nPlaying $gameName for $viewers viewers.",
+                        thumbnailUrl = previewThumb ?: avatar,
                         availableStreamOptions = listOf(option),
                         selectedStreamOption = option,
-                        providerId = PROVIDER_ID
+                        hlsUrl = usherUrl,
+                        providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
+                        headers = mapOf("Referer" to "https://www.twitch.tv/")
                     )
                 }
             }

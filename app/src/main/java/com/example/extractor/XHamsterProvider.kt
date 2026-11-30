@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -310,11 +311,16 @@ object XHamsterProvider {
 
                     // Thumbnail
                     var thumb = ""
-                    val imgMatcher = Pattern.compile("<img[^>]+(?:src|data-src)=[\"']([^\"']+)[\"']").matcher(c)
-                    if (imgMatcher.find()) {
+                    val imgMatcher = Pattern.compile("<img[^>]+(?:data-src|data-original|src)=[\"']([^\"']+)[\"']").matcher(c)
+                    while (imgMatcher.find()) {
                         val cand = imgMatcher.group(1)?.trim() ?: ""
-                        if (cand.startsWith("http") && !cand.contains("data:image")) {
-                            thumb = cand
+                        if (cand.isNotBlank() && !cand.contains("data:image", ignoreCase = true) && !cand.contains("placeholder", ignoreCase = true)) {
+                            thumb = when {
+                                cand.startsWith("//") -> "https:$cand"
+                                cand.startsWith("/") -> "https://xhamster.com$cand"
+                                else -> cand
+                            }
+                            if (thumb.startsWith("http")) break
                         }
                     }
                     if (thumb.isBlank()) {
@@ -657,7 +663,7 @@ object XHamsterProvider {
                             format = "m3u8",
                             isMuxed = true,
                             videoUrl = m3u8Url,
-                            providerType = ProviderType.OTHER,
+                            providerType = ProviderType.DIRECT,
                             headers = headers
                         )
                     )
@@ -699,36 +705,18 @@ object XHamsterProvider {
         // 2. YtDlp extraction
         if (context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlResult = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    return@withContext ytdlResult.streamData.copy(providerId = PROVIDER_ID)
+                    return@withContext ytdlResult.streamData.copy(
+                        providerId = PROVIDER_ID,
+                        headers = headers
+                    )
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "YtDlp extraction error for xHamster: ${e.message}")
             }
-        }
-
-        // 3. Fallback search resolver
-        try {
-            val cleanTitle = urlOrId.substringAfterLast("/").replace("-", " ").replace(Regex("""(?i)(?:xhamster|video|hd|4k|\d{5,})"""), "").trim()
-            if (cleanTitle.isNotBlank()) {
-                val searchResults = EpornerProvider.search(cleanTitle, page = 1, limit = 5)
-                if (searchResults.isNotEmpty()) {
-                    val streamData = EpornerProvider.getStreamData(searchResults.first().id, context)
-                    if (streamData != null && streamData.availableStreamOptions.isNotEmpty()) {
-                        return@withContext streamData.copy(
-                            videoId = targetUrl,
-                            videoUrl = targetUrl,
-                            title = cleanTitle.replaceFirstChar { it.uppercase() },
-                            channelName = "xHamster",
-                            providerId = PROVIDER_ID,
-                            headers = streamData.headers
-                        )
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fallback resolver error: ${e.message}")
         }
 
         return@withContext null

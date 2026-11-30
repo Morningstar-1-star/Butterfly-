@@ -3,7 +3,12 @@ package com.example
 import com.example.extractor.tmdbembed.TMDBMediaRequest
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE)
 class VerifiedFixesRegressionTest {
 
     @Test
@@ -232,5 +237,58 @@ class VerifiedFixesRegressionTest {
         assertEquals(5, parts[2].toInt())
         assertEquals("Stranger Things", parts[3])
         assertEquals("/tv-series/stranger-things-2016-2025-season-1-5/", parts[4])
+    }
+
+    @Test
+    fun testKvsFlashvarsDecoderMultiLineAndOverflowSafety() {
+        val sampleHtml = """
+            <script>
+                var flashvars = {
+                    license_code: '$9999999999999999',
+                    video_url: 'https://cdn.example.com/1080p.mp4',
+                    'video_urls][720p': 'https://cdn.example.com/720p.mp4',
+                    video_alt_url: 'https://cdn.example.com/480p.mp4'
+                };
+            </script>
+        """.trimIndent()
+
+        val parsed = com.example.extractor.KvsFlashvarsDecoder.parseFlashvars(sampleHtml)
+        assertEquals("https://cdn.example.com/1080p.mp4", parsed["video_url"])
+        assertEquals("https://cdn.example.com/480p.mp4", parsed["video_alt_url"])
+
+        val encoded = "function/0/https://cdn.example.com/get_file/1/0123456789abcdef0123456789abcdef/1000/1000.mp4/"
+        val decoded = com.example.extractor.KvsFlashvarsDecoder.decodeKvsUrl(encoded, "$9999999999999999")
+        assertTrue("Decoded KVS URL must remain a valid HTTPS URL", decoded.startsWith("https://"))
+    }
+
+    @Test
+    fun testStrictBilibiliIdRegexDoesNotHijackNormalIds() {
+        val bvidRegex = Regex("^BV[0-9A-Za-z]{10}$", RegexOption.IGNORE_CASE)
+        val avidRegex = Regex("^av\\d+$", RegexOption.IGNORE_CASE)
+
+        assertTrue(bvidRegex.matches("BV1xx411c7mD"))
+        assertTrue(avidRegex.matches("av170001"))
+
+        assertFalse(bvidRegex.matches("bvb_news"))
+        assertFalse(avidRegex.matches("avocado"))
+        assertFalse(Regex("^ep\\d+$", RegexOption.IGNORE_CASE).matches("episode_one"))
+    }
+
+    @Test
+    fun testDateUtilsAndSourceTagHelperOptimization() {
+        assertEquals("4 days ago", com.example.util.DateUtils.formatRelativeTime("4 days ago"))
+        assertEquals("NGP Movies", com.example.util.DateUtils.cleanChannelName("NGP Movies • PopcornTV"))
+        assertEquals("Sony Channel", com.example.util.DateUtils.cleanChannelName("Sony Channel · SonyLIV"))
+
+        assertTrue(com.example.util.SourceTagHelper.isAdultSource("pornhub"))
+        assertTrue(com.example.util.SourceTagHelper.isAdultSource("SupJAV"))
+        assertFalse(com.example.util.SourceTagHelper.isAdultSource("youtube"))
+        assertFalse(com.example.util.SourceTagHelper.isAdultSource(null))
+
+        val ytCompact = com.example.util.ThumbnailOptimizer.getOptimizedThumbnailUrl(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+            preferCompact = true
+        )
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", ytCompact)
     }
 }

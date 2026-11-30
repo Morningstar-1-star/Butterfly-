@@ -152,16 +152,33 @@ object RedTubeProvider {
                     channelAvatar = avatarMatch.group(1)?.trim()
                 }
 
-                // Extract Media Definitions JSON
-                val mediaDefPattern = Pattern.compile("""mediaDefinitions?\s*:\s*(\[[^\]]+\])""", Pattern.DOTALL)
-                val mDef = mediaDefPattern.matcher(html)
-                if (mDef.find()) {
+                // Extract Media Definitions JSON (use balanced bracket array matching so nested quality arrays don't truncate)
+                val defAnchor = Regex("""mediaDefinitions?\s*:\s*\[""", RegexOption.IGNORE_CASE).find(html)
+                val mediaDefJson = if (defAnchor != null) {
+                    val startIdx = defAnchor.range.last
+                    var depth = 0
+                    var endIdx = -1
+                    for (idx in startIdx until html.length) {
+                        val c = html[idx]
+                        if (c == '[') depth++
+                        else if (c == ']') {
+                            depth--
+                            if (depth == 0) {
+                                endIdx = idx
+                                break
+                            }
+                        }
+                    }
+                    if (endIdx > startIdx) html.substring(startIdx, endIdx + 1) else null
+                } else null
+
+                if (!mediaDefJson.isNullOrBlank()) {
                     try {
-                        val arr = JSONArray(mDef.group(1))
+                        val arr = JSONArray(mediaDefJson)
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
                             val format = obj.optString("format", "")
-                            var videoEndpoint = obj.optString("videoUrl", "")
+                            var videoEndpoint = obj.optString("videoUrl", "").replace("\\/", "/")
                             if (videoEndpoint.isBlank()) continue
 
                             if (videoEndpoint.startsWith("/")) {
@@ -178,28 +195,31 @@ object RedTubeProvider {
                                         .header("Referer", fullUrl)
                                         .build()
 
-                                    val mRespStr = httpClient.newCall(mReq).execute().use { it.body?.string() }
+                                    val mRespStr = httpClient.newCall(mReq).execute().use { r ->
+                                        if (r.isSuccessful) r.body?.string()?.trim() else null
+                                    }
                                     if (!mRespStr.isNullOrBlank() && mRespStr.startsWith("[")) {
                                         val streamArr = JSONArray(mRespStr)
                                         for (j in 0 until streamArr.length()) {
                                             val sObj = streamArr.optJSONObject(j) ?: continue
                                             val sFormat = sObj.optString("format", "mp4")
-                                            val sQuality = sObj.optString("quality", "720")
-                                            val sUrl = sObj.optString("videoUrl", "")
+                                            val rawQ = sObj.opt("quality")
+                                            val sQuality = when (rawQ) {
+                                                is JSONArray -> (0 until rawQ.length()).mapNotNull { rawQ.opt(it)?.toString()?.toIntOrNull() }.maxOrNull()?.toString() ?: "720"
+                                                else -> Regex("""\d+""").find(rawQ?.toString() ?: "")?.value ?: "720"
+                                            }
+                                            val sUrl = sObj.optString("videoUrl", "").replace("\\/", "/")
 
-                                            if (sUrl.isNotBlank()) {
-                                                if (sFormat.equals("hls", ignoreCase = true) || sUrl.contains(".m3u8")) {
-                                                    if (hlsMasterUrl == null) hlsMasterUrl = sUrl
-                                                }
-                                                val qInt = sQuality.toIntOrNull() ?: 720
-                                                val isDefault = sObj.optBoolean("defaultQuality", false)
+                                            if (sUrl.isNotBlank() && sUrl.startsWith("http")) {
+                                                val sIsHls = sFormat.equals("hls", ignoreCase = true) || sUrl.contains(".m3u8")
+                                                if (sIsHls && hlsMasterUrl == null) hlsMasterUrl = sUrl
                                                 streamOptions.add(
                                                     PlayableStreamOption(
                                                         qualityLabel = "${sQuality}p",
-                                                        format = if (sFormat.equals("hls", true)) "m3u8" else "mp4",
+                                                        format = if (sIsHls) "m3u8" else "mp4",
                                                         isMuxed = true,
                                                         videoUrl = sUrl,
-                                                        providerType = ProviderType.OTHER,
+                                                        providerType = ProviderType.DIRECT,
                                                         headers = defaultHeaders
                                                     )
                                                 )
@@ -210,20 +230,18 @@ object RedTubeProvider {
                                     Log.w(TAG, "Error resolving RedTube media endpoint $videoEndpoint: ${e.message}")
                                 }
                             } else if (videoEndpoint.startsWith("http")) {
-                                if (format.equals("hls", ignoreCase = true) || videoEndpoint.contains(".m3u8")) {
-                                    hlsMasterUrl = videoEndpoint
-                                } else {
-                                    streamOptions.add(
-                                        PlayableStreamOption(
-                                            qualityLabel = "Auto Quality",
-                                            format = "mp4",
-                                            isMuxed = true,
-                                            videoUrl = videoEndpoint,
-                                            providerType = ProviderType.OTHER,
-                                            headers = defaultHeaders
-                                        )
+                                val isHls = format.equals("hls", ignoreCase = true) || videoEndpoint.contains(".m3u8")
+                                if (isHls && hlsMasterUrl == null) hlsMasterUrl = videoEndpoint
+                                streamOptions.add(
+                                    PlayableStreamOption(
+                                        qualityLabel = if (isHls) "Auto HLS" else "Auto Quality",
+                                        format = if (isHls) "m3u8" else "mp4",
+                                        isMuxed = true,
+                                        videoUrl = videoEndpoint,
+                                        providerType = ProviderType.DIRECT,
+                                        headers = defaultHeaders
                                     )
-                                }
+                                )
                             }
                         }
                     } catch (e: Exception) {
@@ -235,9 +253,9 @@ object RedTubeProvider {
                 if (streamOptions.isNotEmpty() || hlsMasterUrl != null) {
                     val sortedOptions = streamOptions
                         .distinctBy { it.videoUrl }
-                        .sortedByDescending { it.qualityLabel.replace("p", "").toIntOrNull() ?: 0 }
+                        .sortedByDescending { Regex("""\d+""").find(it.qualityLabel)?.value?.toIntOrNull() ?: 0 }
 
-                    val primaryStream = sortedOptions.firstOrNull { it.qualityLabel == "720p" || it.qualityLabel == "1080p" }
+                    val primaryStream = sortedOptions.firstOrNull { it.qualityLabel == "1080p" || it.qualityLabel == "720p" }
                         ?: sortedOptions.firstOrNull()
 
                     val primaryUrl = primaryStream?.videoUrl ?: hlsMasterUrl ?: ""
@@ -251,11 +269,12 @@ object RedTubeProvider {
                         title = title,
                         channelName = channelName,
                         channelAvatarUrl = channelAvatar,
-                        thumbnailUrl = thumb,
+                        thumbnailUrl = thumb.ifBlank { null },
                         availableStreamOptions = sortedOptions,
                         selectedStreamOption = primaryStream,
                         hlsUrl = hlsMasterUrl,
                         providerId = PROVIDER_ID,
+                        providerType = ProviderType.DIRECT,
                         headers = defaultHeaders,
                         heatmap = heatmapData
                     )
@@ -265,10 +284,12 @@ object RedTubeProvider {
             Log.w(TAG, "Direct RedTube scraping error: ${e.message}")
         }
 
-        // 2. YtDlp fallback
+        // 2. YtDlp fallback (bounded)
         if (context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, fullUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlResult.streamData.copy(providerId = PROVIDER_ID, headers = defaultHeaders)
                 }
@@ -277,29 +298,7 @@ object RedTubeProvider {
             }
         }
 
-        // 3. Fallback search resolver via title across MultiSource
-        try {
-            val cleanQuery = cleanId.replace(Regex("""[-_]"""), " ").replace(Regex("""(?i)(?:redtube|video|hd|4k|1080p|720p|\d{6,})"""), "").trim()
-            if (cleanQuery.isNotBlank()) {
-                val searchResults = EpornerProvider.search(cleanQuery, page = 1, limit = 5)
-                if (searchResults.isNotEmpty()) {
-                    val streamData = EpornerProvider.getStreamData(searchResults.first().id, context)
-                    if (streamData != null && streamData.availableStreamOptions.isNotEmpty()) {
-                        return@withContext streamData.copy(
-                            videoId = cleanId,
-                            videoUrl = fullUrl,
-                            title = streamData.title,
-                            providerId = PROVIDER_ID,
-                            headers = streamData.headers
-                        )
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fallback search error: ${e.message}")
-        }
-
-        throw java.io.IOException("Unable to extract stream for RedTube video $cleanId")
+        null
     }
 
     private fun extractVideoId(urlOrId: String): String {

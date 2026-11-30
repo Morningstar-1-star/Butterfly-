@@ -364,7 +364,9 @@ object BilibiliProvider {
             if (context != null) {
                 try {
                     val fullBiliUrl = if (targetUrl.startsWith("http")) targetUrl else "https://www.bilibili.com/video/$targetUrl"
-                    val ytRes = YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    val ytRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    }
                     if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.availableStreamOptions.isNotEmpty()) {
                         return@withContext ytRes.streamData.copy(providerId = PROVIDER_ID)
                     }
@@ -402,10 +404,10 @@ object BilibiliProvider {
         }
 
         if (bvid.isBlank() && aid.isBlank()) {
-            if (targetUrl.startsWith("BV", ignoreCase = true)) {
-                bvid = targetUrl.substringBefore("?").substringBefore("/")
-            } else if (targetUrl.startsWith("av", ignoreCase = true)) {
-                aid = targetUrl.substringAfter("av").substringBefore("?").substringBefore("/")
+            val cleanId = targetUrl.substringBefore("?").substringBefore("/")
+            when {
+                cleanId.matches(Regex("^BV[0-9A-Za-z]{10}$", RegexOption.IGNORE_CASE)) -> bvid = cleanId
+                cleanId.matches(Regex("^av\\d+$", RegexOption.IGNORE_CASE)) -> aid = cleanId.substring(2)
             }
         }
 
@@ -431,7 +433,9 @@ object BilibiliProvider {
                 } else {
                     "https://www.bilibili.com/video/${bvid.ifBlank { "av$aid" }}"
                 }
-                val ytRes = YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                val ytRes = withTimeoutOrNull(12_000L) {
+                    YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                }
                 if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success &&
                     ytRes.streamData.availableStreamOptions.isNotEmpty()) {
                     return@withContext ytRes.streamData.copy(providerId = PROVIDER_ID)
@@ -521,22 +525,7 @@ object BilibiliProvider {
             ?: "Bilibili Video"
         val cleanTitle = rawTitle.replace(Regex("<[^>]*>"), "").trim()
         val cachedTranslation = com.example.util.SubtitleTranslator.translationCache.get("$cleanTitle|en")
-        val translatedEnglishTitle = if (!cachedTranslation.isNullOrBlank()) {
-            cachedTranslation
-        } else {
-            try {
-                withTimeoutOrNull(400L) {
-                    com.example.util.SubtitleTranslator.translateText(cleanTitle, targetLang = "en", sourceLang = "zh")
-                } ?: cleanTitle
-            } catch (e: Exception) {
-                cleanTitle
-            }
-        }
-        val title = if (translatedEnglishTitle.isNotBlank() && translatedEnglishTitle != cleanTitle) {
-            translatedEnglishTitle
-        } else {
-            cleanTitle
-        }
+        val title = cachedTranslation?.takeIf { it.isNotBlank() } ?: cleanTitle
 
         val rawPic = customThumb?.takeIf { it.isNotBlank() }
             ?: dataObj?.optString("pic", "")?.takeIf { it.isNotBlank() }
@@ -617,7 +606,9 @@ object BilibiliProvider {
             if (context != null) {
                 try {
                     val fullBiliUrl = "https://www.bilibili.com/video/${resolvedBvid.ifBlank { "av$resolvedAid" }}"
-                    val ytDlpRes = YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    val ytDlpRes = withTimeoutOrNull(12_000L) {
+                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    }
                     if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success && ytDlpRes.streamData.availableStreamOptions.isNotEmpty()) {
                         return@withContext ytDlpRes.streamData.copy(
                             providerId = PROVIDER_ID,
@@ -633,8 +624,14 @@ object BilibiliProvider {
             return@withContext null
         }
 
-        // Subtitles extraction
-        val captionOptions = if (cid > 0L) extractSubtitles(resolvedBvid, cid, dataObj) else emptyList()
+        // Subtitles extraction (bounded so slow subtitle endpoints never delay video playback)
+        val captionOptions = if (cid > 0L) {
+            kotlinx.coroutines.withTimeoutOrNull(600L) {
+                extractSubtitles(resolvedBvid, cid, dataObj)
+            } ?: emptyList()
+        } else {
+            emptyList()
+        }
 
         // Stream options logic: try Bangumi/PGC endpoints if redirect_url exists or UGC returns empty
         val redirectUrl = dataObj?.optString("redirect_url", "") ?: ""
@@ -662,7 +659,9 @@ object BilibiliProvider {
                 try {
                     Log.i(TAG, "Falling back to YtDlpResolver for Bilibili video: $resolvedBvid")
                     val fullBiliUrl = "https://www.bilibili.com/video/$resolvedBvid"
-                    val ytDlpRes = YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    val ytDlpRes = withTimeoutOrNull(12_000L) {
+                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
+                    }
                     if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success && ytDlpRes.streamData.availableStreamOptions.isNotEmpty()) {
                         return@withContext ytDlpRes.streamData.copy(
                             providerId = PROVIDER_ID,
@@ -2712,6 +2711,7 @@ object BilibiliProvider {
                         resolvedName = userObj.optString("uname", resolvedName)
                         var upic = userObj.optString("upic", "")
                         if (upic.startsWith("//")) upic = "https:$upic"
+        else if (upic.startsWith("http://", ignoreCase = true)) upic = "https://${upic.removePrefix("http://").removePrefix("HTTP://")}"
                         if (upic.isNotBlank()) resolvedAvatar = upic
 
                         val fans = userObj.optLong("fans", 0L)
@@ -2749,7 +2749,7 @@ object BilibiliProvider {
             name = resolvedName,
             handle = "@${resolvedName.replace(" ", "").lowercase()}",
             avatarUrl = resolvedAvatar,
-            bannerUrl = "https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=1200&auto=format&fit=crop&q=80",
+            bannerUrl = null,
             subscriberCount = subscriberCountText,
             videoCount = if (channelVideos.isNotEmpty()) "${channelVideos.size} videos" else videoCountText,
             description = descriptionText,

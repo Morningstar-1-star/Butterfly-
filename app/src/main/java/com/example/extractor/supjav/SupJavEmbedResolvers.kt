@@ -120,10 +120,9 @@ object SupJavEmbedResolvers {
                 .header("Referer", parentPageUrl)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-
-            val html = resp.body?.string() ?: return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@withContext emptyList()
             var processed = html
             if (JsUnpacker.isPacked(html)) {
                 processed = JsUnpacker.unpack(html)
@@ -207,10 +206,9 @@ object SupJavEmbedResolvers {
                 .header("Referer", parentPageUrl)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-
-            val html = resp.body?.string() ?: return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@withContext emptyList()
             var processed = html
 
             // Unpack Dean Edwards javascript
@@ -282,10 +280,9 @@ object SupJavEmbedResolvers {
                 .header("Referer", parentPageUrl)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-
-            val html = resp.body?.string() ?: return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@withContext emptyList()
             val host = extractHost(embedUrl)
             val headers = mapOf(
                 "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
@@ -366,10 +363,9 @@ object SupJavEmbedResolvers {
                 .header("Referer", parentPageUrl)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-
-            val html = resp.body?.string() ?: return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@withContext emptyList()
             val host = extractHost(embedUrl)
 
             // DoodStream /pass_md5/ endpoint extraction
@@ -385,28 +381,27 @@ object SupJavEmbedResolvers {
                     .header("Referer", embedUrl)
                     .build()
 
-                val passResp = httpClient.newCall(passReq).execute()
-                if (passResp.isSuccessful) {
-                    val passBody = passResp.body?.string() ?: ""
-                    if (passBody.isNotBlank()) {
-                        val randomStr = generateRandomString(10)
-                        val expiry = System.currentTimeMillis()
-                        val streamUrl = "$passBody$randomStr?token=$token&expiry=$expiry"
+                val passBody = httpClient.newCall(passReq).execute().use { passResp ->
+                    if (passResp.isSuccessful) passResp.body?.string() ?: "" else ""
+                }
+                if (passBody.isNotBlank()) {
+                    val randomStr = generateRandomString(10)
+                    val expiry = System.currentTimeMillis()
+                    val streamUrl = "$passBody$randomStr?token=$token&expiry=$expiry"
 
-                        sources.add(
-                            SupJavSource(
-                                url = streamUrl,
-                                mimeType = "video/mp4",
-                                quality = "1080p HD • DoodStream",
-                                isHls = false,
-                                headers = mapOf(
-                                    "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
-                                    "Referer" to embedUrl
-                                ),
-                                sourceName = "DoodStream (SupJav Server)"
-                            )
+                    sources.add(
+                        SupJavSource(
+                            url = streamUrl,
+                            mimeType = "video/mp4",
+                            quality = "1080p HD • DoodStream",
+                            isHls = false,
+                            headers = mapOf(
+                                "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
+                                "Referer" to embedUrl
+                            ),
+                            sourceName = "DoodStream (SupJav Server)"
                         )
-                    }
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -427,10 +422,9 @@ object SupJavEmbedResolvers {
                 .header("Referer", parentPageUrl)
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-
-            val html = resp.body?.string() ?: return@withContext emptyList()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@withContext emptyList()
             var processed = html
 
             if (JsUnpacker.isPacked(html)) {

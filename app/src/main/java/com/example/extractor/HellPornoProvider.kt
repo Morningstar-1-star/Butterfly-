@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,11 +78,8 @@ object HellPornoProvider {
                         )
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
-                    }
-                    emptyList<VideoItem>()
+                    val results = deferredList.awaitAll()
+                    results.firstOrNull { it.isNotEmpty() } ?: emptyList()
                 }
             }
 
@@ -120,11 +118,8 @@ object HellPornoProvider {
                         }
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
-                    }
-                    emptyList<VideoItem>()
+                    val results = deferredList.awaitAll()
+                    results.firstOrNull { it.isNotEmpty() } ?: emptyList()
                 }
             }
 
@@ -260,8 +255,20 @@ object HellPornoProvider {
                     if (title.length < 3) continue
 
                     val img = anchor.selectFirst("img")
-                    val thumb = img?.attr("data-src")?.ifBlank { img.attr("src") } ?: ""
-                    val cleanThumb = if (thumb.startsWith("//")) "https:$thumb" else thumb
+                    val thumb = listOf(
+                        img?.attr("data-src") ?: "",
+                        img?.attr("data-original") ?: "",
+                        img?.attr("src") ?: ""
+                    ).firstOrNull {
+                        it.isNotBlank() &&
+                            !it.startsWith("data:image", ignoreCase = true) &&
+                            !it.contains("placeholder", ignoreCase = true)
+                    } ?: ""
+                    val cleanThumb = when {
+                        thumb.startsWith("//") -> "https:$thumb"
+                        thumb.startsWith("/") -> "$baseMirror$thumb"
+                        else -> thumb
+                    }
 
                     list.add(
                         VideoItem(
@@ -290,7 +297,7 @@ object HellPornoProvider {
             if (cleanId.startsWith("http")) cleanId else "https://hellporno.com/videos/$cleanId/",
             if (cleanId.startsWith("http")) cleanId else "https://hellporno.net/videos/$cleanId/",
             if (cleanId.startsWith("http")) cleanId else "https://hellporno.net/v/$cleanId/"
-        )
+        ).distinct()
 
         for (targetUrl in candidateUrls) {
             try {
@@ -416,7 +423,9 @@ object HellPornoProvider {
         if (context != null) {
             try {
                 val primaryTarget = candidateUrls.first()
-                val result = YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                val result = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                }
                 if (result is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext result.streamData.copy(
                         providerId = PROVIDER_ID,

@@ -58,8 +58,9 @@ object DecryptorProvider {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -139,8 +140,9 @@ object DecryptorProvider {
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
 
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 val results = json.optJSONArray("results")
@@ -260,8 +262,9 @@ object DecryptorProvider {
                 .url("https://api.themoviedb.org/3/$mType/$tmdbId?api_key=$apiKey")
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
-            val resp = httpClient.newCall(req).execute()
-            val body = resp.body?.string()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
             if (!body.isNullOrBlank()) {
                 val json = JSONObject(body)
                 mediaTitle = json.optString(if (isTv) "name" else "title", mediaTitle)
@@ -298,17 +301,27 @@ object DecryptorProvider {
                     }
                     captionOptions.addAll(subs)
 
-                    val isEmbed = server.type.equals("embed", ignoreCase = true) ||
-                            (playUrl.contains("/embed/", ignoreCase = true) && !playUrl.contains(".m3u8", ignoreCase = true) && !playUrl.contains(".mp4", ignoreCase = true))
+                    val isMagnet = playUrl.startsWith("magnet:", ignoreCase = true)
+                    val isEmbed = !isMagnet && (server.type.equals("embed", ignoreCase = true) ||
+                            (playUrl.contains("/embed/", ignoreCase = true) && !playUrl.contains(".m3u8", ignoreCase = true) && !playUrl.contains(".mp4", ignoreCase = true)))
 
                     options.add(
                         PlayableStreamOption(
                             qualityLabel = label,
-                            format = if (isEmbed) "embed" else if (playUrl.contains(".m3u8")) "m3u8" else "mp4",
-                            isMuxed = true,
+                            format = when {
+                                isMagnet -> "torrent"
+                                isEmbed -> "embed"
+                                playUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
+                                else -> "mp4"
+                            },
+                            isMuxed = !isMagnet,
                             videoUrl = playUrl,
                             audioUrl = null,
-                            providerType = if (isEmbed) ProviderType.EMBED else ProviderType.DIRECT,
+                            providerType = when {
+                                isMagnet -> ProviderType.OTHER
+                                isEmbed -> ProviderType.EMBED
+                                else -> ProviderType.DIRECT
+                            },
                             headers = server.headers,
                             sourceName = "Decryptor",
                             qualityCategory = qCat,
@@ -342,8 +355,9 @@ object DecryptorProvider {
                 val mType = if (isTv) "tv" else "movie"
                 val vUrl = "https://api.themoviedb.org/3/$mType/$tmdbId/videos?api_key=$apiKey"
                 val vReq = Request.Builder().url(vUrl).header("User-Agent", "Mozilla/5.0").build()
-                val vResp = httpClient.newCall(vReq).execute()
-                val vBody = vResp.body?.string().orEmpty()
+                val vBody = httpClient.newCall(vReq).execute().use { vResp ->
+                    if (vResp.isSuccessful) vResp.body?.string().orEmpty() else ""
+                }
                 if (vBody.contains("results")) {
                     val vResults = JSONObject(vBody).optJSONArray("results")
                     if (vResults != null && vResults.length() > 0) {

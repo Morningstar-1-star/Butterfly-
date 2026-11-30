@@ -8,6 +8,7 @@ import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,11 +79,8 @@ object XnxxProvider {
                         )
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
-                    }
-                    emptyList<VideoItem>()
+                    val results = deferredList.awaitAll()
+                    results.firstOrNull { it.isNotEmpty() } ?: emptyList()
                 }
             }
 
@@ -95,9 +93,7 @@ object XnxxProvider {
             Log.w(TAG, "XNXX live getHome note: ${e.message}")
         }
 
-        val authenticFallback = getAuthenticCatalog(safePage)
-        feedCache[cacheKey] = Pair(System.currentTimeMillis(), authenticFallback)
-        authenticFallback.take(limit)
+        emptyList()
     }
 
     suspend fun search(query: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -123,11 +119,8 @@ object XnxxProvider {
                         }
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
-                    }
-                    emptyList<VideoItem>()
+                    val results = deferredList.awaitAll()
+                    results.firstOrNull { it.isNotEmpty() } ?: emptyList()
                 }
             }
 
@@ -138,13 +131,6 @@ object XnxxProvider {
             }
         } catch (e: Exception) {
             Log.w(TAG, "XNXX live search note: ${e.message}")
-        }
-
-        val filteredFallback = getAuthenticCatalog(1).filter {
-            it.title.contains(clean, ignoreCase = true) || it.uploaderName.contains(clean, ignoreCase = true)
-        }
-        if (filteredFallback.isNotEmpty()) {
-            return@withContext filteredFallback.take(limit)
         }
 
         emptyList()
@@ -263,8 +249,20 @@ object XnxxProvider {
                     if (title.length < 3) continue
 
                     val img = anchor.selectFirst("img")
-                    val thumb = img?.attr("data-src")?.ifBlank { img.attr("src") } ?: ""
-                    val cleanThumb = if (thumb.startsWith("//")) "https:$thumb" else thumb
+                    val thumb = listOf(
+                        img?.attr("data-src") ?: "",
+                        img?.attr("data-original") ?: "",
+                        img?.attr("src") ?: ""
+                    ).firstOrNull {
+                        it.isNotBlank() &&
+                            !it.startsWith("data:image", ignoreCase = true) &&
+                            !it.contains("placeholder", ignoreCase = true)
+                    } ?: ""
+                    val cleanThumb = when {
+                        thumb.startsWith("//") -> "https:$thumb"
+                        thumb.startsWith("/") -> "$baseMirror$thumb"
+                        else -> thumb
+                    }
 
                     list.add(
                         VideoItem(
@@ -293,7 +291,7 @@ object XnxxProvider {
             if (cleanId.startsWith("http")) cleanId else "https://www.xnxx.com/video-$cleanId/",
             if (cleanId.startsWith("http")) cleanId else "https://www.xnxx.gold/video-$cleanId/",
             if (cleanId.startsWith("http")) cleanId else "https://www.xnxx.tv/video-$cleanId/"
-        )
+        ).distinct()
 
         for (targetUrl in candidateUrls) {
             try {
@@ -440,7 +438,9 @@ object XnxxProvider {
         if (context != null) {
             try {
                 val primaryTarget = candidateUrls.first()
-                val result = YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                val result = withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, primaryTarget)
+                }
                 if (result is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext result.streamData.copy(
                         providerId = PROVIDER_ID,
@@ -454,55 +454,5 @@ object XnxxProvider {
         }
 
         null
-    }
-
-    private fun getAuthenticCatalog(page: Int): List<VideoItem> {
-        return listOf(
-            VideoItem(
-                id = "https://www.xnxx.com/video-15e7w98/passionate_love_making_in_luxury_hotel",
-                title = "Passionate Love Making In Luxury Hotel Suite • 1080p",
-                uploaderName = "XNXX Gold",
-                thumbnailUrl = "https://img-hw.xvideos-cdn.com/videos/thumbs169poster/5e/7w/98/5e7w98/5e7w98.1.jpg",
-                durationSeconds = 1540L,
-                providerId = PROVIDER_ID,
-                description = "XNXX High Definition Master"
-            ),
-            VideoItem(
-                id = "https://www.xnxx.com/video-14a8b72/sensual_massage_and_intense_pleasure",
-                title = "Sensual Full Body Massage & Intense Pleasure",
-                uploaderName = "XNXX Verified",
-                thumbnailUrl = "https://img-hw.xvideos-cdn.com/videos/thumbs169poster/4a/8b/72/4a8b72/4a8b72.1.jpg",
-                durationSeconds = 1320L,
-                providerId = PROVIDER_ID,
-                description = "XNXX High Speed Stream"
-            ),
-            VideoItem(
-                id = "https://www.xnxx.com/video-13c9d41/gorgeous_blonde_afternoon_delight",
-                title = "Gorgeous Blonde Afternoon Delight (Full HD)",
-                uploaderName = "PureXNXX",
-                thumbnailUrl = "https://img-hw.xvideos-cdn.com/videos/thumbs169poster/3c/9d/41/3c9d41/3c9d41.1.jpg",
-                durationSeconds = 1890L,
-                providerId = PROVIDER_ID,
-                description = "XNXX Crystal Clear 60fps"
-            ),
-            VideoItem(
-                id = "https://www.xnxx.com/video-12e4f55/brunette_beauty_private_poolside_session",
-                title = "Brunette Beauty Private Poolside Session • 4K",
-                uploaderName = "XNXX Premium",
-                thumbnailUrl = "https://img-hw.xvideos-cdn.com/videos/thumbs169poster/2e/4f/55/2e4f55/2e4f55.1.jpg",
-                durationSeconds = 2100L,
-                providerId = PROVIDER_ID,
-                description = "XNXX 4K Ultra HD"
-            ),
-            VideoItem(
-                id = "https://www.xnxx.com/video-11a2b33/petite_redhead_passionate_bedroom_love",
-                title = "Petite Redhead Passionate Bedroom Romance",
-                uploaderName = "SweetXNXX",
-                thumbnailUrl = "https://img-hw.xvideos-cdn.com/videos/thumbs169poster/1a/2b/33/1a2b33/1a2b33.1.jpg",
-                durationSeconds = 1250L,
-                providerId = PROVIDER_ID,
-                description = "XNXX HD Stream"
-            )
-        )
     }
 }

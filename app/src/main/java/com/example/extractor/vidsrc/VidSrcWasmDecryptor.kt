@@ -65,12 +65,13 @@ object VidSrcWasmDecryptor {
                     .header("Origin", orchOrigin)
                     .header("User-Agent", DEFAULT_UA)
                     .build()
-                val resp = httpClient.newCall(req).execute()
-                val bytes = resp.body?.bytes()
-                if (bytes != null && bytes.isNotEmpty()) {
-                    wasmCache[cleanWasmUrl] = bytes
-                    bytes
-                } else null
+                httpClient.newCall(req).execute().use { resp ->
+                    val bytes = if (resp.isSuccessful) resp.body?.bytes() else null
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        wasmCache[cleanWasmUrl] = bytes
+                        bytes
+                    } else null
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to fetch WASM bytecode: ${e.message}")
                 null

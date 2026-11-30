@@ -396,7 +396,9 @@ class PlaybackSession(private val appContext: Context) {
                         try {
                             val epShortId = com.example.extractor.EpornerProvider.extractVideoId(epVidOrUrl)
                             val fullUrl = if (epVidOrUrl.startsWith("http", ignoreCase = true)) epVidOrUrl else "https://www.eporner.com/video-$epShortId/"
-                            val ytRes = YtDlpResolver.extractStreamInfo(appContext, fullUrl)
+                            val ytRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                                YtDlpResolver.extractStreamInfo(appContext, fullUrl)
+                            }
                             if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.availableStreamOptions.isNotEmpty()) {
                                 withContext(Dispatchers.Main) {
                                     if (_activeStreamData.value?.videoId != epVidOrUrl) return@withContext
@@ -439,7 +441,9 @@ class PlaybackSession(private val appContext: Context) {
                     fallbackJob = scope.launch(Dispatchers.IO) {
                         try {
                             val fullUrl = if (bvidOrUrl.startsWith("http", ignoreCase = true)) bvidOrUrl else "https://www.bilibili.com/video/$bvidOrUrl"
-                            val ytRes = YtDlpResolver.extractStreamInfo(appContext, fullUrl)
+                            val ytRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                                YtDlpResolver.extractStreamInfo(appContext, fullUrl)
+                            }
                             if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.availableStreamOptions.isNotEmpty()) {
                                 withContext(Dispatchers.Main) {
                                     if (_activeStreamData.value?.videoId != bvidOrUrl) return@withContext

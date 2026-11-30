@@ -431,84 +431,7 @@ object DailymotionProvider {
                     }
 
                     if (!masterM3u8Url.isNullOrBlank()) {
-                        var playlistText: String? = null
-                        try {
-                            val m3u8Req = Request.Builder()
-                                .url(masterM3u8Url)
-                                .headers(okhttp3.Headers.Builder().apply { streamHeaders.forEach { (k, v) -> add(k, v) } }.build())
-                                .build()
-
-                            playlistText = httpClient.newCall(m3u8Req).execute().use { resp ->
-                                if (resp.isSuccessful) resp.body?.string() else null
-                            }
-
-                            if (!playlistText.isNullOrBlank() && playlistText.contains("#EXTM3U")) {
-                                val hasSeparateAudio = playlistText.contains("EXT-X-MEDIA:TYPE=AUDIO")
-                                val lines = playlistText.lines()
-                                val seenLabels = options.mapTo(HashSet()) { it.qualityLabel }
-                                for (i in lines.indices) {
-                                    val line = lines[i].trim()
-                                    if (line.contains("EXT-X-STREAM-INF")) {
-                                        val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
-                                        val resMatch = Regex("RESOLUTION=(\\d+x\\d+)").find(line)
-                                        val rawLabel = nameMatch?.groupValues?.get(1)?.removeSuffix("p")
-                                            ?: resMatch?.groupValues?.get(1)?.substringAfter("x")
-                                            ?: "HD"
-                                        val qLabel = if (rawLabel.all { it.isDigit() }) "${rawLabel}p" else rawLabel
-
-                                        var streamUrl = lines.getOrNull(i + 1)?.trim()
-                                        if (!streamUrl.isNullOrBlank() && !streamUrl.startsWith("#")) {
-                                            if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
-                                                streamUrl = try {
-                                                    java.net.URI(masterM3u8Url).resolve(streamUrl).toString()
-                                                } catch (_: Exception) {
-                                                    streamUrl
-                                                }
-                                            }
-                                            if (seenLabels.add(qLabel)) {
-                                                options.add(
-                                                    PlayableStreamOption(
-                                                        qualityLabel = qLabel,
-                                                        format = "m3u8",
-                                                        isMuxed = true,
-                                                        videoUrl = if (hasSeparateAudio) masterM3u8Url else streamUrl,
-                                                        providerType = ProviderType.DIRECT,
-                                                        headers = streamHeaders
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    } else if (line.contains("EXT-X-MEDIA:TYPE=SUBTITLES")) {
-                                        val nameMatch = Regex("NAME=\"([^\"]+)\"").find(line)
-                                        val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
-                                        val langMatch = Regex("(?:ASSOC-LANGUAGE|LANGUAGE)=\"([^\"]+)\"").find(line)
-                                        val subName = nameMatch?.groupValues?.get(1) ?: "Subtitles"
-                                        var subUri = uriMatch?.groupValues?.get(1)
-                                        val subLang = langMatch?.groupValues?.get(1) ?: "en"
-
-                                        if (!subUri.isNullOrBlank()) {
-                                            if (!subUri.startsWith("http://") && !subUri.startsWith("https://")) {
-                                                subUri = try {
-                                                    java.net.URI(masterM3u8Url).resolve(subUri).toString()
-                                                } catch (_: Exception) { subUri }
-                                            }
-                                            captions.add(
-                                                CaptionOption(
-                                                    languageName = subName,
-                                                    languageCode = subLang,
-                                                    format = "vtt",
-                                                    url = subUri
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Note: parsing Dailymotion child m3u8 playlists: ${e.message}")
-                        }
-
-                        // Always put Adaptive HLS (Auto) first so ExoPlayer starts fast and adapts smoothly
+                        // Return master Adaptive HLS immediately so ExoPlayer starts on frame 1 without downloading/parsing child manifests or /related upfront
                         val autoOption = PlayableStreamOption(
                             qualityLabel = "Adaptive HLS (Auto)",
                             format = "m3u8",
@@ -520,14 +443,7 @@ object DailymotionProvider {
                         options.add(0, autoOption)
                     }
 
-                    // Fetch related videos cleanly
-                    val relatedVideos = mutableListOf<VideoItem>()
-                    try {
-                        val relatedUrl = "https://api.dailymotion.com/video/$videoId/related?fields=$API_FIELDS&limit=12"
-                        relatedVideos.addAll(parseDailymotionApi(relatedUrl))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Note: fetching related videos: ${e.message}")
-                    }
+                    val relatedVideos = emptyList<VideoItem>()
 
                     if (options.isNotEmpty()) {
                         val bestOption = options.first()

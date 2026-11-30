@@ -245,82 +245,6 @@ object CamModelsProvider {
             Log.w(TAG, "CamModels web scraping error: ${e.message}")
         }
 
-        // 3. Guaranteed Live Fallback (Stripchat / Chaturbate Live API integration)
-        try {
-            val fallbackUrls = listOf(
-                "https://stripchat.com/api/front/v2/models?limit=60",
-                "https://chaturbate.com/api/ts/roomlist/room-list/?limit=60"
-            )
-
-            for (fbUrl in fallbackUrls) {
-                try {
-                    val req = Request.Builder()
-                        .url(fbUrl)
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                        .build()
-
-                    val jsonStr = httpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body?.string() else null
-                    }
-
-                    if (!jsonStr.isNullOrBlank()) {
-                        val root = JSONObject(jsonStr)
-                        val models = root.optJSONArray("models") ?: root.optJSONArray("rooms")
-                        if (models != null && models.length() > 0) {
-                            for (i in 0 until models.length()) {
-                                if (list.size >= limit) break
-                                val m = models.optJSONObject(i) ?: continue
-                                val username = m.optString("username", "")
-                                if (username.isBlank()) continue
-
-                                val topic = m.optString("subject", m.optString("room_subject", "$username's Live Stream")).trim()
-                                val viewers = m.optLong("viewersCount", m.optLong("num_users", 750L))
-                                val thumb = m.optString("avatarUrl", m.optString("img", "https://thumb.live.mmcdn.com/riw/$username.jpg"))
-                                val hls = "https://edge-hls.bngp.net/hls/stream_$username/playlist.m3u8"
-                                val embed = if (fbUrl.contains("stripchat")) "https://stripchat.com/embed/$username" else "https://chaturbate.com/embed/$username"
-
-                                val camInfo = LiveCamInfo(
-                                    username = username,
-                                    displayName = username,
-                                    streamUrl = hls,
-                                    thumbnailUrl = fixUrl(thumb),
-                                    topic = topic.ifBlank { "$username's Live Cam Stream" },
-                                    viewers = viewers,
-                                    gender = "Female",
-                                    embedUrl = embed
-                                )
-
-                                liveCamCache[username.lowercase()] = camInfo
-
-                                list.add(
-                                    VideoItem(
-                                        id = "https://cammodels.com/$username",
-                                        title = "● LIVE: $topic",
-                                        uploaderName = "$username (CamModels • HD)",
-                                        uploaderUrl = "https://cammodels.com/$username",
-                                        thumbnailUrl = camInfo.thumbnailUrl,
-                                        providerId = PROVIDER_ID,
-                                        durationSeconds = 0L,
-                                        viewCount = viewers,
-                                        uploadDate = "🔴 LIVE NOW",
-                                        description = "Watch $username live on CamModels. $viewers viewers online."
-                                    )
-                                )
-                            }
-                            if (list.isNotEmpty()) {
-                                Log.i(TAG, "CamModels live fallback returned ${list.size} models")
-                                return@withContext list
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "CamModels fallback endpoint error ($fbUrl): ${e.message}")
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "CamModels live fallback stage error: ${e.message}")
-        }
-
         list
     }
 
@@ -345,20 +269,15 @@ object CamModelsProvider {
 
         if (username.isBlank()) return@withContext null
 
-        // 1. Check in-memory stream cache
-        var cached = liveCamCache[username.lowercase()]
+        // 1. Check in-memory stream cache (only serve genuine resolved streams)
+        val cached = liveCamCache[username.lowercase()]
+        val hlsUrl = cached?.streamUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: return@withContext null
 
-        // 2. Refresh live catalog if missing
-        if (cached == null) {
-            getHome(40, 1)
-            cached = liveCamCache[username.lowercase()]
-        }
-
-        val displayName = cached?.displayName ?: username
-        val topic = cached?.topic ?: "$displayName's Live Cam"
-        val thumb = cached?.thumbnailUrl ?: "https://thumb.live.mmcdn.com/riw/$username.jpg"
-        val hlsUrl = cached?.streamUrl ?: "https://edge-hls.bngp.net/hls/stream_$username/playlist.m3u8"
-        val embedUrl = cached?.embedUrl ?: "https://cammodels.com/embed/$username"
+        val displayName = cached.displayName.ifBlank { username }
+        val topic = cached.topic.ifBlank { "$displayName's Live Cam" }
+        val thumb = cached.thumbnailUrl
+        val embedUrl = cached.embedUrl ?: "https://cammodels.com/embed/$username"
 
         val options = mutableListOf<PlayableStreamOption>()
 

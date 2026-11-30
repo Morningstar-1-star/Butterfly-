@@ -440,16 +440,20 @@ object MultiSourceProvider {
                     }
                 }
 
-                // Extract thumbnail
+                // Extract thumbnail (prefer lazy data-rd-src / data-original / data-src before placeholder src)
                 var thumb = ""
-                val thumbMatcher = Pattern.compile("(?:data-original|data-src|data-thumb|src)=\"([^\"]*(?:contents/videos_screenshots|preview|thumb|screenshots)[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(block)
-                if (thumbMatcher.find()) {
-                    thumb = thumbMatcher.group(1) ?: ""
+                val lazyMatcher = Pattern.compile("(?:data-rd-src|data-rd-jpg|data-original|data-src|data-thumb)=['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE).matcher(block)
+                while (lazyMatcher.find()) {
+                    val candidate = lazyMatcher.group(1)?.trim().orEmpty()
+                    if (candidate.isNotBlank() && !candidate.startsWith("data:", ignoreCase = true) && !candidate.endsWith(".svg", ignoreCase = true)) {
+                        thumb = candidate
+                        break
+                    }
                 }
                 if (thumb.isBlank()) {
-                    val genericImg = Pattern.compile("(?:data-original|data-src|data-thumb|src)=\"([^\"]+?\\.(?:jpg|jpeg|webp|png)[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(block)
-                    if (genericImg.find()) {
-                        thumb = genericImg.group(1) ?: ""
+                    val srcImg = Pattern.compile("<img[^>]+src=['\"]([^'\"]+?\\.(?:jpg|jpeg|webp|png)[^'\"]*)['\"]", Pattern.CASE_INSENSITIVE).matcher(block)
+                    if (srcImg.find()) {
+                        thumb = srcImg.group(1)?.trim().orEmpty()
                     }
                 }
                 if (thumb.startsWith("//")) {
@@ -495,20 +499,25 @@ object MultiSourceProvider {
                     seen.add(id)
 
                     val startIdx = matcher.start()
-                    val endIdx = (startIdx + 300).coerceAtMost(html.length)
+                    val endIdx = (startIdx + 500).coerceAtMost(html.length)
                     val snippet = html.substring(startIdx, endIdx)
                     var durSec = -1L
                     val durMatch = Pattern.compile("([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)").matcher(snippet)
                     if (durMatch.find()) {
                         durSec = parseDurationToSeconds(durMatch.group(1))
                     }
+                    val snippetThumb = Pattern.compile("(?:data-rd-src|data-rd-jpg|data-src|data-original)=['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE)
+                        .matcher(snippet).let { m -> if (m.find()) m.group(1)?.trim().orEmpty() else "" }
+                        .takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                    val numId = id.toLongOrNull() ?: 0L
+                    val resolvedThumb = snippetThumb ?: "https://rule34video.com/contents/videos_screenshots/${numId / 1000L * 1000L}/$id/preview.jpg"
 
                     list.add(
                         VideoItem(
                             id = url,
                             title = title,
                             uploaderName = "Rule34Video",
-                            thumbnailUrl = "https://rule34video.com/contents/videos_screenshots/${(id.toIntOrNull() ?: 0) / 1000 * 1000}/$id/preview.jpg",
+                            thumbnailUrl = resolvedThumb,
                             durationSeconds = durSec,
                             providerId = "rule34video"
                         )

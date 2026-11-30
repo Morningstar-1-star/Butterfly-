@@ -144,14 +144,18 @@ object TnaFlixProvider {
 
                 val imgElem = elem.selectFirst("img")
                 val rawThumb = imgElem?.let {
-                    it.attr("data-src").ifBlank {
-                        it.attr("data-original").ifBlank {
-                            it.attr("data-preview").ifBlank {
-                                it.attr("data-thumb").ifBlank {
-                                    it.attr("data-webp").ifBlank { it.attr("src") }
-                                }
-                            }
-                        }
+                    listOf(
+                        it.attr("data-src"),
+                        it.attr("data-original"),
+                        it.attr("data-preview"),
+                        it.attr("data-thumb"),
+                        it.attr("data-webp"),
+                        it.attr("src")
+                    ).firstOrNull { cand ->
+                        cand.isNotBlank() &&
+                            !cand.startsWith("data:image", ignoreCase = true) &&
+                            !cand.contains("placeholder", ignoreCase = true) &&
+                            !cand.endsWith("blank.gif", ignoreCase = true)
                     }
                 }
 
@@ -230,11 +234,18 @@ object TnaFlixProvider {
                     if (t.isNotBlank()) directTitle = t
                 }
 
-                directThumb = doc.selectFirst("meta[property='og:image']")?.attr("content")
+                directThumb = doc.selectFirst("meta[property='og:image']")?.attr("content")?.trim()?.let { raw ->
+                    when {
+                        raw.startsWith("//") -> "https:$raw"
+                        raw.startsWith("/") -> "$BASE_URL$raw"
+                        else -> raw
+                    }
+                }?.takeIf { it.startsWith("http", ignoreCase = true) }
 
                 val match = Regex("""(?:video_url|videoUrl|stream_url|file|video_src|source_url)\s*[:=]\s*['"]([^'"]+)['"]""").find(html)
                     ?: Regex("""<source[^>]+src=['"]([^'"]+)['"]""").find(html)
-                    ?: Regex("""["'](https?:\/\/[^"']+\.(?:mp4|m3u8)[^"']*)["']""").find(html)
+                    ?: Regex("""["'](https?:\/\/[^"']+\.(?:mp4|m3u8)[^"']*)["']""").findAll(html)
+                        .firstOrNull { !it.groupValues[1].contains("preview", ignoreCase = true) && !it.groupValues[1].contains("trailer", ignoreCase = true) }
 
                 if (match != null) {
                     val rawUrl = match.groupValues[1].replace("\\/", "/")
@@ -272,11 +283,14 @@ object TnaFlixProvider {
         // 2. Native YtDlp resolution
         if (context != null) {
             try {
-                val ytdlResult = YtDlpResolver.extractStreamInfo(context, targetUrl)
+                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    YtDlpResolver.extractStreamInfo(context, targetUrl)
+                }
                 if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
                     return@withContext ytdlResult.streamData.copy(
                         providerId = PROVIDER_ID,
-                        channelName = "TNAFlix HD"
+                        channelName = "TNAFlix HD",
+                        headers = defaultHeaders
                     )
                 }
             } catch (e: Exception) {
