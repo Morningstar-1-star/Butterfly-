@@ -97,21 +97,35 @@ object SpankBangProvider {
         }
 
         try {
-            val liveItems = withTimeoutOrNull(8000L) {
+            val liveItems = withTimeoutOrNull(9500L) {
                 coroutineScope {
-                    val deferredList = MIRRORS.take(3).flatMap { mirror ->
+                    val resultChannel = kotlinx.coroutines.channels.Channel<List<VideoItem>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                    val jobs = MIRRORS.flatMap { mirror ->
                         listOf(
-                            async { parseHtml(if (safePage == 1) "$mirror/trending_videos/" else "$mirror/trending_videos/$safePage/", limit) },
-                            async { parseHtml(if (safePage == 1) "$mirror/most_popular/" else "$mirror/most_popular/$safePage/", limit) },
-                            async { parseHtml(if (safePage == 1) "$mirror/new_videos/" else "$mirror/new_videos/$safePage/", limit) }
+                            "$mirror/trending_videos/${if (safePage == 1) "" else "$safePage/"}",
+                            "$mirror/most_popular/${if (safePage == 1) "" else "$safePage/"}",
+                            "$mirror/new_videos/${if (safePage == 1) "" else "$safePage/"}"
                         )
+                    }.map { targetUrl ->
+                        async {
+                            val parsed = parseHtml(targetUrl, limit)
+                            if (parsed.isNotEmpty()) {
+                                resultChannel.trySend(parsed)
+                            }
+                            parsed
+                        }
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
+                    var firstValid: List<VideoItem> = emptyList()
+                    repeat(jobs.size) {
+                        val candidate = withTimeoutOrNull(1800L) { resultChannel.receive() }
+                        if (!candidate.isNullOrEmpty()) {
+                            firstValid = candidate
+                            jobs.forEach { it.cancel() }
+                            return@coroutineScope firstValid
+                        }
                     }
-                    emptyList<VideoItem>()
+                    firstValid
                 }
             }
 
@@ -124,9 +138,7 @@ object SpankBangProvider {
             Log.w(TAG, "SpankBang live getHome note: ${e.message}")
         }
 
-        val authenticFallback = getAuthenticCatalog(safePage)
-        feedCache[cacheKey] = Pair(System.currentTimeMillis(), authenticFallback)
-        authenticFallback.take(limit)
+        emptyList()
     }
 
     suspend fun search(query: String, limit: Int = 24, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -143,20 +155,30 @@ object SpankBangProvider {
         }
 
         try {
-            val liveSearch = withTimeoutOrNull(8000L) {
+            val liveSearch = withTimeoutOrNull(9500L) {
                 coroutineScope {
-                    val deferredList = MIRRORS.take(3).map { mirror ->
+                    val resultChannel = kotlinx.coroutines.channels.Channel<List<VideoItem>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                    val jobs = MIRRORS.map { mirror ->
                         async {
                             val searchUrl = "$mirror/s/$encoded/$safePage/?o=all"
-                            parseHtml(searchUrl, limit)
+                            val parsed = parseHtml(searchUrl, limit)
+                            if (parsed.isNotEmpty()) {
+                                resultChannel.trySend(parsed)
+                            }
+                            parsed
                         }
                     }
 
-                    for (def in deferredList) {
-                        val res = def.await()
-                        if (res.isNotEmpty()) return@coroutineScope res
+                    var firstValid: List<VideoItem> = emptyList()
+                    repeat(jobs.size) {
+                        val candidate = withTimeoutOrNull(2000L) { resultChannel.receive() }
+                        if (!candidate.isNullOrEmpty()) {
+                            firstValid = candidate
+                            jobs.forEach { it.cancel() }
+                            return@coroutineScope firstValid
+                        }
                     }
-                    emptyList<VideoItem>()
+                    firstValid
                 }
             }
 
@@ -169,36 +191,53 @@ object SpankBangProvider {
             Log.w(TAG, "SpankBang live search note: ${e.message}")
         }
 
-        val filteredFallback = getAuthenticCatalog(1).filter {
-            it.title.contains(clean, ignoreCase = true) || it.uploaderName.contains(clean, ignoreCase = true)
-        }
-        if (filteredFallback.isNotEmpty()) {
-            return@withContext filteredFallback.take(limit)
-        }
-
         emptyList()
+    }
+
+    private fun isValidSpankBangVideoPath(path: String): Boolean {
+        val clean = path.trim('/').lowercase()
+        if (clean.isBlank()) return false
+        val blockedSegments = listOf(
+            "tags/", "tag/", "categories/", "category/", "channels/", "channel/",
+            "pornstars/", "pornstar/", "models/", "model/", "users/", "user/",
+            "profile/", "s/", "search/", "live", "cam", "ads", "out/", "login",
+            "register", "signup", "dmca", "terms", "privacy", "static/"
+        )
+        if (blockedSegments.any { clean.startsWith(it) || clean.contains("/$it") }) return false
+        return Regex("""^[a-z0-9]+/video/.+""").matches(clean) ||
+            Regex("""^[a-z0-9]+-[a-z0-9]+/playlist/.+""").matches(clean)
     }
 
     private fun parseHtml(url: String, limit: Int): List<VideoItem> {
         val list = mutableListOf<VideoItem>()
         try {
+            val mirrorOrigin = try {
+                val u = java.net.URI(url)
+                "${u.scheme}://${u.host}"
+            } catch (_: Exception) {
+                "https://spankbang.com"
+            }
+
             val req = Request.Builder()
                 .url(url)
-                .header("Referer", "https://spankbang.com/")
+                .header("Referer", "$mirrorOrigin/")
                 .build()
 
             val html = httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() else null
             } ?: return emptyList()
 
-            val doc = Jsoup.parse(html)
-            val items = doc.select(".video-item, .video-rotate, .item, div[data-id], .thumb, article, .grid-item, div.video-item")
+            val doc = Jsoup.parse(html, mirrorOrigin)
+            val items = doc.select("div.video-item, div.js-video-item, div[data-id].video-item, .video-list .video-item, article.video-item")
+                .ifEmpty { doc.select(".video-item, div[data-id]") }
 
             for (elem in items) {
                 if (list.size >= limit) break
-                val linkElem = elem.selectFirst("a[href*='/video/'], a.thumb, a.n, a[href^='/']") ?: continue
-                val rawHref = linkElem.attr("href")
-                if (rawHref.isBlank() || rawHref.contains("/s/") || rawHref.contains("/categories/") || rawHref.contains("/channels/")) continue
+                if (elem.hasClass("video-item-ad") || elem.hasClass("ad") || elem.attr("data-ad").isNotBlank()) continue
+
+                val linkElem = elem.selectFirst("a[href*='/video/'], a[href*='/playlist/'], a.thumb, a.n") ?: continue
+                val rawHref = linkElem.attr("href").trim()
+                if (rawHref.isBlank() || rawHref.startsWith("javascript:")) continue
 
                 val fullUrl = when {
                     rawHref.startsWith("http://") || rawHref.startsWith("https://") -> rawHref
@@ -207,38 +246,55 @@ object SpankBangProvider {
                     else -> "https://spankbang.com/$rawHref"
                 }
 
-                val videoId = fullUrl.substringAfter("spankbang.com/").trim('/')
-                if (videoId.isBlank()) continue
+                val videoId = try {
+                    java.net.URI(fullUrl).path.trim('/')
+                } catch (_: Exception) {
+                    fullUrl.substringAfter("spankbang.com/").substringBefore("?").trim('/')
+                }
+                if (!isValidSpankBangVideoPath(videoId)) continue
 
-                val imgElem = elem.selectFirst("img")
+                val imgElem = elem.selectFirst("picture img, a.thumb img, img")
                 val rawThumb = imgElem?.let {
                     it.attr("data-src").ifBlank {
                         it.attr("data-original").ifBlank {
                             it.attr("data-preview").ifBlank {
                                 it.attr("data-thumb").ifBlank {
-                                    it.attr("data-webp").ifBlank { it.attr("src") }
+                                    it.attr("data-webp").ifBlank {
+                                        it.attr("srcset").substringBefore(" ").ifBlank {
+                                            it.attr("src")
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
+                }?.trim()
 
                 val thumb = when {
                     rawThumb.isNullOrBlank() -> null
+                    rawThumb.startsWith("data:image") || rawThumb.contains("blank.") || rawThumb.contains("placeholder") -> null
                     rawThumb.startsWith("//") -> "https:$rawThumb"
-                    rawThumb.startsWith("/") -> "https://spankbang.com$rawThumb"
-                    else -> rawThumb
+                    rawThumb.startsWith("/") -> "$mirrorOrigin$rawThumb"
+                    rawThumb.startsWith("http://") || rawThumb.startsWith("https://") -> rawThumb
+                    else -> null
                 }
 
-                val title = elem.selectFirst(".n, .title, .name, .video-title, h3, h4, a[title], img[alt], .info a")?.let {
-                    it.attr("title").ifBlank { it.attr("alt").ifBlank { it.text() } }
-                }?.trim() ?: linkElem.attr("title").ifBlank { linkElem.text().trim() }
+                // Never include dead or thumbnail-less cards
+                if (thumb.isNullOrBlank()) continue
 
-                if (title.isBlank() || title.length < 2) continue
+                val title = elem.selectFirst(".n, .title, .name, .video-title, h3, h4, a.n, .info a")?.let {
+                    it.attr("title").ifBlank { it.text() }
+                }?.trim().takeIf { !it.isNullOrBlank() }
+                    ?: imgElem?.attr("alt")?.trim().takeIf { !it.isNullOrBlank() }
+                    ?: linkElem.attr("title").ifBlank { linkElem.text().trim() }
 
-                val durationText = elem.selectFirst(".l, .duration, .time, .d, .thumb__duration, .badge, span.length")?.text()?.trim()
+                if (title.isBlank() || title.length < 3) continue
+                if (title.equals("Live Cams", ignoreCase = true) || title.contains("jerkmate", ignoreCase = true)) continue
+
+                val durationText = elem.selectFirst(".l, .duration, .time, .d, .thumb__duration, .badge, span.length, [data-testid='video-item-length']")?.text()?.trim()
                 val durationSec = durationText?.let { parseDuration(it) } ?: -1L
-                val uploader = elem.selectFirst(".uploader, .user, .i a, .ch, .author, span.channel")?.text()?.trim() ?: "SpankBang Studio"
+                val uploader = elem.selectFirst(".uploader, .user, .i a, .ch, .author, span.channel, [data-testid='video-item-uploader']")?.text()?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: "SpankBang"
                 val brand = com.example.util.ChannelLogoHelper.getBrandInfo(uploader, null, title)
                 val encName = try { URLEncoder.encode(uploader.take(30), "UTF-8") } catch (_: Exception) { uploader.take(30) }
                 val uploaderAvatar = brand.logoUrls.firstOrNull()
@@ -246,14 +302,14 @@ object SpankBangProvider {
                 val uploaderUrl = "spankbang_${uploader.lowercase().replace(Regex("[^a-z0-9]"), "")}"
 
                 val previewList = mutableListOf<String>()
-                if (!thumb.isNullOrBlank()) {
-                    previewList.add(thumb)
-                    val sbFrameMatch = Regex("""/(\d+)\.(jpg|webp|jpeg)""").find(thumb)
-                    if (sbFrameMatch != null) {
-                        val base = thumb.substring(0, sbFrameMatch.range.first)
-                        val ext = sbFrameMatch.groupValues[2]
-                        previewList.addAll((1..16).map { idx -> "$base/$idx.$ext" })
-                    }
+                previewList.add(thumb)
+                val previewVideoUrl = imgElem?.attr("data-preview")?.takeIf { it.startsWith("http") }
+                    ?: elem.selectFirst("[data-preview]")?.attr("data-preview")?.takeIf { it.startsWith("http") }
+                val sbFrameMatch = Regex("""/(\d+)\.(jpg|webp|jpeg)""").find(thumb)
+                if (sbFrameMatch != null) {
+                    val base = thumb.substring(0, sbFrameMatch.range.first)
+                    val ext = sbFrameMatch.groupValues[2]
+                    previewList.addAll((1..16).map { idx -> "$base/$idx.$ext" })
                 }
 
                 val desc = "Studio / Channel: $uploader\nQuality: 4K Ultra HD / 1080p Full HD • SpankBang Release"
@@ -282,6 +338,7 @@ object SpankBangProvider {
                     viewCount = finalViews,
                     providerId = PROVIDER_ID,
                     previewThumbnails = previewList.distinct(),
+                    previewClipUrl = previewVideoUrl,
                     description = desc
                 )
                 if (list.none { it.id == item.id }) {

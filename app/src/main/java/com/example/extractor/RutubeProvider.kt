@@ -203,6 +203,15 @@ object RutubeProvider {
         items.distinctBy { extractVideoId(it.id) }
     }
 
+    private val fastRutubeClient by lazy {
+        NetworkManager.apiClient.newBuilder()
+            .connectTimeout(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(urlOrId)
         val canonicalUrl = if (urlOrId.startsWith("http", ignoreCase = true) && urlOrId.contains("rutube.ru", ignoreCase = true)) {
@@ -212,24 +221,25 @@ object RutubeProvider {
         }
         val rutubeHeaders = mapOf(
             "User-Agent" to DEFAULT_USER_AGENT,
-            "Referer" to "https://rutube.ru/"
+            "Referer" to "https://rutube.ru/",
+            "Origin" to "https://rutube.ru"
         )
 
         val requestedId = urlOrId.trim().ifBlank { canonicalUrl }
 
-        // 1. Fast path: Native RuTube play/options JSON API (~300ms response, adaptive HLS m3u8)
-        val nativeData = withTimeoutOrNull(4200L) {
+        // 1. Ultra-fast path: Native RuTube play/options JSON API (~250ms response, adaptive HLS m3u8)
+        val nativeData = withTimeoutOrNull(4500L) {
             fetchNativePlayOptions(videoId, requestedId, rutubeHeaders)
         }
         if (nativeData != null && nativeData.availableStreamOptions.isNotEmpty()) {
             return@withContext nativeData
         }
 
-        // 2. Fallback: yt-dlp extraction if native options endpoint is unavailable or restricted
+        // 2. Fallback: yt-dlp extraction only if native options endpoint is unavailable or geo-restricted
         if (context != null) {
             try {
                 Log.i(TAG, "Resolving RuTube via yt-dlp fallback: $canonicalUrl")
-                val ytDlpRes = withTimeoutOrNull(9500L) {
+                val ytDlpRes = withTimeoutOrNull(7500L) {
                     YtDlpResolver.extractStreamInfo(context, canonicalUrl)
                 }
                 if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
@@ -263,26 +273,31 @@ object RutubeProvider {
         headers: Map<String, String>
     ): StreamData? {
         if (videoId.isBlank()) return null
-        return try {
-            val apiUrl = "https://rutube.ru/api/play/options/$videoId/?no_404=true&referer=https://rutube.ru"
-            val req = Request.Builder()
-                .url(apiUrl)
-                .header("User-Agent", DEFAULT_USER_AGENT)
-                .header("Referer", "https://rutube.ru/")
-                .build()
+        val apiUrls = listOf(
+            "https://rutube.ru/api/play/options/$videoId/?no_404=true&referer=https%3A%2F%2Frutube.ru&pver=v2",
+            "https://rutube.ru/api/play/options/$videoId/?no_404=true&referer=https://rutube.ru"
+        )
+        for (apiUrl in apiUrls) {
+            try {
+                val req = Request.Builder()
+                    .url(apiUrl)
+                    .header("User-Agent", DEFAULT_USER_AGENT)
+                    .header("Referer", "https://rutube.ru/")
+                    .header("Accept", "application/json")
+                    .build()
 
-            NetworkManager.scraperClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
+                val body = fastRutubeClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                } ?: continue
+
                 val json = JSONObject(body)
-
                 val balancer = json.optJSONObject("video_balancer")
                 val m3u8Url = balancer?.optString("m3u8", "")?.trim()?.takeIf { it.startsWith("http") }
                     ?: balancer?.optString("default", "")?.trim()?.takeIf { it.startsWith("http") }
                     ?: json.optJSONObject("live_streams")?.let { ls ->
                         ls.optJSONArray("hls")?.optJSONObject(0)?.optString("url", "")?.trim()?.takeIf { it.startsWith("http") }
                     }
-                    ?: return null
+                    ?: continue
 
                 val title = json.optString("title", "RuTube Video").trim().ifBlank { "RuTube Video" }
                 val desc = json.optString("description", "").trim().ifBlank { null }
@@ -311,55 +326,7 @@ object RutubeProvider {
                     sourceName = "RuTube"
                 )
 
-                val allOptions = mutableListOf<PlayableStreamOption>()
-                var playlistOk = false
-                try {
-                    val m3u8Req = Request.Builder()
-                        .url(m3u8Url)
-                        .header("User-Agent", DEFAULT_USER_AGENT)
-                        .header("Referer", "https://rutube.ru/")
-                        .build()
-                    val playlistBody = NetworkManager.scraperClient.newCall(m3u8Req).execute().use { r ->
-                        if (r.isSuccessful) r.body?.string() else null
-                    }
-                    if (!playlistBody.isNullOrBlank() && playlistBody.contains("#EXTM3U")) {
-                        playlistOk = true
-                        allOptions.add(hlsOption)
-                        val hasSeparateAudio = playlistBody.contains("EXT-X-MEDIA:TYPE=AUDIO")
-                        val lines = playlistBody.lines()
-                        val seenHeights = HashSet<Int>()
-                        val parsedVariants = mutableListOf<Pair<Int, PlayableStreamOption>>()
-                        for (i in lines.indices) {
-                            val line = lines[i].trim()
-                            if (line.startsWith("#EXT-X-STREAM-INF")) {
-                                val height = Regex("""RESOLUTION=\d+x(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
-                                val nextLine = lines.getOrNull(i + 1)?.trim() ?: continue
-                                if (nextLine.isBlank() || nextLine.startsWith("#")) continue
-                                val variantUrl = if (nextLine.startsWith("http")) nextLine else try {
-                                    java.net.URI(m3u8Url).resolve(nextLine).toString()
-                                } catch (_: Exception) { nextLine }
-                                if (seenHeights.add(height)) {
-                                    parsedVariants.add(
-                                        height to PlayableStreamOption(
-                                            qualityLabel = "${height}p",
-                                            format = "hls",
-                                            isMuxed = true,
-                                            videoUrl = if (hasSeparateAudio) m3u8Url else variantUrl,
-                                            providerType = ProviderType.DIRECT,
-                                            headers = headers,
-                                            sourceName = "RuTube"
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        parsedVariants.sortedByDescending { it.first }.forEach { allOptions.add(it.second) }
-                    }
-                } catch (_: Exception) {}
-
-                if (!playlistOk) {
-                    return null
-                }
+                val allOptions = mutableListOf(hlsOption)
 
                 val captions = mutableListOf<CaptionOption>()
                 val capArr = json.optJSONArray("captions")
@@ -378,7 +345,7 @@ object RutubeProvider {
                     }
                 }
 
-                StreamData(
+                return StreamData(
                     videoId = canonicalUrl,
                     videoUrl = m3u8Url,
                     title = title,
@@ -394,10 +361,10 @@ object RutubeProvider {
                     providerType = ProviderType.DIRECT,
                     headers = headers
                 )
+            } catch (e: Exception) {
+                Log.w(TAG, "Native RuTube play/options attempt failed: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Native RuTube play/options failed: ${e.message}")
-            null
         }
+        return null
     }
 }

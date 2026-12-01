@@ -161,7 +161,25 @@ object HomeFeedCacheManager {
                 val obj = jsonArray.getJSONObject(i)
                 val id = obj.optString("id", "")
                 val title = obj.optString("title", "")
+                val uploaderName = obj.optString("uploaderName", "")
+                val uploaderUrl = obj.optString("uploaderUrl").takeIf { it.isNotBlank() }
+                val thumbUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() }
+                val providerId = obj.optString("providerId").takeIf { it.isNotBlank() }
                 if (id.isBlank() || title.isBlank()) continue
+                if (uploaderName == "PureSpank Studio" || uploaderName == "SpankBang Premium") continue
+                if ((providerId == "spankbang" || id.startsWith("spankbang:")) &&
+                    (thumbUrl.isNullOrBlank() || !thumbUrl.startsWith("http") || thumbUrl.contains("eporner.com"))
+                ) {
+                    continue
+                }
+                if (com.example.extractor.sextb.SextbParser.isAdOrPromoCard(
+                        title = title,
+                        url = uploaderUrl ?: "",
+                        hasThumbnail = !thumbUrl.isNullOrBlank()
+                    )
+                ) {
+                    continue
+                }
 
                 val tagsList = mutableListOf<String>()
                 val tagsArr = obj.optJSONArray("tags")
@@ -184,12 +202,12 @@ object HomeFeedCacheManager {
                         id = id,
                         title = title,
                         uploaderName = obj.optString("uploaderName", ""),
-                        uploaderUrl = obj.optString("uploaderUrl").takeIf { it.isNotBlank() },
+                        uploaderUrl = uploaderUrl,
                         uploaderAvatarUrl = obj.optString("uploaderAvatarUrl").takeIf { it.isNotBlank() },
                         viewCount = obj.optLong("viewCount", -1L),
                         durationSeconds = obj.optLong("durationSeconds", -1L),
                         uploadDate = obj.optString("uploadDate").takeIf { it.isNotBlank() },
-                        thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                        thumbnailUrl = thumbUrl,
                         providerId = obj.optString("providerId").takeIf { it.isNotBlank() },
                         tags = tagsList,
                         description = obj.optString("description").takeIf { it.isNotBlank() },
@@ -232,8 +250,19 @@ object HomeFeedCacheManager {
      * Persists fresh feed snapshot to local storage asynchronously.
      */
     fun saveCachedFeed(context: Context, items: List<VideoItem>) {
-        if (items.isEmpty()) return
-        val snapshot = items.take(MAX_CACHED_ITEMS)
+        val cleanItems = items.filterNot {
+            it.uploaderName == "PureSpank Studio" ||
+            it.uploaderName == "SpankBang Premium" ||
+            ((it.providerId == "spankbang" || it.id.startsWith("spankbang:")) &&
+                (it.thumbnailUrl.isNullOrBlank() || !it.thumbnailUrl.startsWith("http") || it.thumbnailUrl.contains("eporner.com"))) ||
+            com.example.extractor.sextb.SextbParser.isAdOrPromoCard(
+                title = it.title,
+                url = it.uploaderUrl ?: "",
+                hasThumbnail = !it.thumbnailUrl.isNullOrBlank()
+            )
+        }
+        if (cleanItems.isEmpty()) return
+        val snapshot = cleanItems.take(MAX_CACHED_ITEMS)
         memoryCachedFeed = snapshot
 
         ioScope.launch {

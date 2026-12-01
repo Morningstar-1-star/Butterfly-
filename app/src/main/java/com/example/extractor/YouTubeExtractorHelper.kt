@@ -512,25 +512,16 @@ object YouTubeExtractorHelper {
             if (rtData != null && rtData.availableStreamOptions.isNotEmpty()) {
                 Log.i(TAG, "Resolved via RutubeProvider for $urlOrId")
                 return@withContext ExtractionResult.Success(rtData)
-            } else if (context != null) {
-                val rtId = RutubeProvider.extractVideoId(urlOrId)
-                val fullRtUrl = if (urlOrId.startsWith("http", ignoreCase = true)) urlOrId else "https://rutube.ru/video/$rtId/"
-                val rtYtdl = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullRtUrl) }
-                if (rtYtdl is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        rtYtdl.streamData.copy(providerId = RutubeProvider.PROVIDER_ID)
-                    )
-                }
-                return@withContext rtYtdl ?: ExtractionResult.Error(
-                    ExtractorErrorDetails(
-                        ExtractorErrorType.NO_PLAYABLE_STREAMS,
-                        "RuTube resolution timed out",
-                        "Timeout",
-                        "Timed out",
-                        urlOrId
-                    )
-                )
             }
+            return@withContext ExtractionResult.Error(
+                ExtractorErrorDetails(
+                    ExtractorErrorType.NO_PLAYABLE_STREAMS,
+                    "RuTube stream unavailable",
+                    "Could not resolve RuTube video stream",
+                    "Try another video or mirror",
+                    urlOrId
+                )
+            )
         }
 
         val isPornhub = providerId == "pornhub" || urlOrId.contains("pornhub.com") || urlOrId.contains("phncdn.com")

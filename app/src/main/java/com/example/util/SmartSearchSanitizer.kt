@@ -109,14 +109,18 @@ object SmartSearchSanitizer {
             return CleanQueryResult(rawQuery, rawQuery, false)
         }
 
-        // If query starts with explicit extractor search prefixes, preserve as-is
+        // If query starts with explicit extractor search prefixes or is a direct URL, preserve as-is
         if (trimmed.startsWith("bilisearch", ignoreCase = true) ||
             trimmed.startsWith("ytsearch", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            CategoryTagDetector.analyzeQuery(trimmed).isUrl
         ) {
             return CleanQueryResult(trimmed, trimmed, wasCleaned = false)
         }
+
+        // Check if query is or contains a JAV code (e.g., "DDHZ-007", "SSIS-123", "FC2-PPV-123456")
+        val detectedJavCode = com.example.metadata.JavIdParser.parse(trimmed)
 
         // Step 1: Strip Torrent & Technical Release Noise
         var cleaned = trimmed
@@ -124,7 +128,10 @@ object SmartSearchSanitizer {
             cleaned = pattern.replace(cleaned, " ")
         }
 
-        cleaned = cleaned.replace(Regex("[\\|\\-_:;\t\r\n]+"), " ")
+        // Preserve hyphens inside alphanumeric codes like JAV IDs (e.g. DDHZ-007-RM, SSIS-123) while cleaning separators
+        cleaned = cleaned
+            .replace(Regex("[\\|_:;\t\r\n]+"), " ")
+            .replace(Regex("(?<![A-Za-z0-9])-|-(?![A-Za-z0-9])"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -132,11 +139,22 @@ object SmartSearchSanitizer {
             cleaned = trimmed.replace(Regex("[\\[\\]\\{\\}\\(\\)]"), "").trim()
         }
 
+        // If the entire query was essentially a JAV code, ensure canonical hyphenated JAV code is preserved
+        if (detectedJavCode != null && cleaned.replace("-", "").equals(detectedJavCode.replace("-", ""), ignoreCase = true)) {
+            cleaned = detectedJavCode
+        }
+
         val wasNoiseStripped = cleaned.lowercase(Locale.ROOT) != trimmed.lowercase(Locale.ROOT)
 
+        // Skip offline word typo replacement for JAV codes, adult performer names, or single-token alphanumeric slugs
+        val isSingleSlugOrCode = !cleaned.contains(" ") && cleaned.any { it.isDigit() }
+        val isKnownAdultModel = AdultModelMatcher.findModel(cleaned) != null
+
         // Step 2: Intelligent Offline Fuzzy Typo Matching (full title first, then per-word common terms)
-        val fuzzyTitleMatch = findFuzzyMatch(cleaned)
-        val wordHealed = if (fuzzyTitleMatch == null) healCommonVideoWordTypos(cleaned) else null
+        val fuzzyTitleMatch = if (detectedJavCode == null && !isSingleSlugOrCode && !isKnownAdultModel) findFuzzyMatch(cleaned) else null
+        val wordHealed = if (fuzzyTitleMatch == null && detectedJavCode == null && !isSingleSlugOrCode && !isKnownAdultModel) {
+            healCommonVideoWordTypos(cleaned)
+        } else null
         val fuzzyMatch = fuzzyTitleMatch ?: wordHealed
 
         val didYouMean = if (fuzzyMatch != null && !fuzzyMatch.equals(cleaned, ignoreCase = true)) {
@@ -208,7 +226,20 @@ object SmartSearchSanitizer {
     suspend fun resolveSmartQuery(rawQuery: String): CleanQueryResult = withContext(Dispatchers.IO) {
         val syncResult = sanitizeQuery(rawQuery)
         val trimmedRaw = rawQuery.trim()
-        if (trimmedRaw.startsWith("http", ignoreCase = true) || trimmedRaw.startsWith("bili", ignoreCase = true)) {
+        if (trimmedRaw.startsWith("http", ignoreCase = true) ||
+            trimmedRaw.startsWith("bili", ignoreCase = true) ||
+            CategoryTagDetector.analyzeQuery(trimmedRaw).isUrl
+        ) {
+            return@withContext syncResult
+        }
+
+        // Never allow YouTube/Google Suggest to rewrite JAV codes, adult performer queries, or alphanumeric slugs
+        val tagAnalysis = CategoryTagDetector.analyzeQuery(trimmedRaw)
+        if (tagAnalysis.isAdultTagDetected ||
+            com.example.metadata.JavIdParser.parse(trimmedRaw) != null ||
+            AdultModelMatcher.findModel(trimmedRaw) != null ||
+            (!trimmedRaw.contains(" ") && trimmedRaw.any { it.isDigit() })
+        ) {
             return@withContext syncResult
         }
 

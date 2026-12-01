@@ -86,6 +86,7 @@ fun SearchScreen(
     val searchSuggestions by viewModel.searchSuggestions.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
     val searchFilter by viewModel.searchFilter.collectAsState()
+    val activeProviderId by viewModel.activeProviderId.collectAsState()
     val availableProviders by viewModel.availableProviders.collectAsState()
     val adultContentEnabled by viewModel.adultContentEnabled.collectAsState()
     val showThumbnailTags by viewModel.showThumbnailTags.collectAsState()
@@ -612,21 +613,34 @@ fun SearchScreen(
                 )
             }
             val context = androidx.compose.ui.platform.LocalContext.current
-            val isAdultSearchContext = adultContentEnabled || viewModel.isAdultSearchQuery(searchQuery)
-            val baseResults = remember(searchResults, isAdultSearchContext) {
+            val isSpecificAdultSource = viewModel.isAdultProviderId(activeProviderId) || viewModel.isAdultProviderId(searchFilter.sourceProviderId)
+            val isDirectAdultLink = directUrlMatchItem != null && (viewModel.isAdultProviderId(directUrlMatchItem?.providerId) || viewModel.isAdultVideoItem(directUrlMatchItem!!))
+            val isAdultSearchContext = adultContentEnabled || isSpecificAdultSource || isDirectAdultLink || viewModel.isAdultSearchQuery(searchQuery)
+            val baseResults = remember(searchResults, isAdultSearchContext, directUrlMatchItem, activeProviderId, searchFilter.sourceProviderId) {
                 searchResults
-                    .filter {
-                        if (isAdultSearchContext) {
-                            (viewModel.isAdultVideoItem(it) || viewModel.isAdultProviderId(it.providerId)) && !viewModel.isNormalProvider(it.providerId)
+                    .filter { item ->
+                        if (directUrlMatchItem != null && item.id == directUrlMatchItem?.id) {
+                            true
+                        } else if (isSpecificAdultSource) {
+                            true
+                        } else if (isAdultSearchContext) {
+                            (viewModel.isAdultVideoItem(item) || viewModel.isAdultProviderId(item.providerId)) && !viewModel.isNormalProvider(item.providerId)
                         } else {
-                            !viewModel.isAdultVideoItem(it) && !viewModel.isAdultProviderId(it.providerId)
+                            !viewModel.isAdultVideoItem(item) && !viewModel.isAdultProviderId(item.providerId)
                         }
                     }
-                    .filter { com.example.util.LanguageFilterHelper.isAllowedVideoItem(it) }
+                    .filter { item ->
+                        (directUrlMatchItem != null && item.id == directUrlMatchItem?.id) ||
+                            com.example.util.LanguageFilterHelper.isAllowedVideoItem(item)
+                    }
                     .distinctBy { "${it.providerId}_${it.id}" }
             }
-            val filteredResults = remember(baseResults, searchFilter, watchedVideoIds) {
-                searchFilter.applyTo(baseResults, watchedVideoIds)
+            val filteredResults = remember(baseResults, searchFilter, watchedVideoIds, directUrlMatchItem) {
+                if (directUrlMatchItem != null && baseResults.size == 1 && baseResults.first().id == directUrlMatchItem?.id) {
+                    baseResults
+                } else {
+                    searchFilter.applyTo(baseResults, watchedVideoIds)
+                }
             }
 
             LaunchedEffect(filteredResults) {
@@ -738,12 +752,52 @@ fun SearchScreen(
                     }
                 }
 
+                val watchLaterList by viewModel.watchLaterList.collectAsState()
+                val playbackQueue by viewModel.playbackQueue.collectAsState()
+                val userPlaylists by viewModel.userPlaylists.collectAsState()
+                val watchLaterIds = remember(watchLaterList) { watchLaterList.map { it.id }.toSet() }
+                val queueIds = remember(playbackQueue) { playbackQueue.map { it.id }.toSet() }
+                var searchPlaylistSheetVideo by remember { mutableStateOf<VideoItem?>(null) }
+
                 val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
                 val onPlayNextAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.playNextInQueue(v) } }
                 val onAddQueueAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToQueue(v) } }
-                val onWatchLaterAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.addToWatchLater(v) } }
+                val onWatchLaterAction: (VideoItem) -> Unit = remember(viewModel, watchLaterIds) {
+                    { v ->
+                        if (watchLaterIds.contains(v.id)) viewModel.removeFromWatchLater(v)
+                        else viewModel.addToWatchLater(v)
+                    }
+                }
+                val onSaveToPlaylistAction: (VideoItem) -> Unit = remember {
+                    { v -> searchPlaylistSheetVideo = v }
+                }
                 val onDownloadAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.showDownloadSheet(v) } }
                 val onChannelAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
+
+                searchPlaylistSheetVideo?.let { targetVideo ->
+                    com.example.ui.components.SaveToPlaylistBottomSheet(
+                        video = targetVideo,
+                        isWatchLater = watchLaterIds.contains(targetVideo.id),
+                        isInQueue = queueIds.contains(targetVideo.id),
+                        userPlaylists = userPlaylists,
+                        onToggleWatchLater = { checked ->
+                            if (checked) viewModel.addToWatchLater(targetVideo)
+                            else viewModel.removeFromWatchLater(targetVideo)
+                        },
+                        onToggleQueue = { checked ->
+                            if (checked) viewModel.addToQueue(targetVideo)
+                            else viewModel.removeFromQueue(targetVideo)
+                        },
+                        onTogglePlaylist = { playlistId, checked ->
+                            if (checked) viewModel.addToPlaylist(playlistId, targetVideo)
+                            else viewModel.removeFromPlaylist(playlistId, targetVideo)
+                        },
+                        onCreateNewPlaylist = { newTitle, vid ->
+                            viewModel.createPlaylistWithVideo(newTitle, vid)
+                        },
+                        onDismiss = { searchPlaylistSheetVideo = null }
+                    )
+                }
 
                 LazyColumn(
                     state = searchListState,
@@ -1034,6 +1088,9 @@ fun SearchScreen(
                                 onPlayNextInQueue = onPlayNextAction,
                                 onAddToQueue = onAddQueueAction,
                                 onSaveToWatchLater = onWatchLaterAction,
+                                onSaveToPlaylist = onSaveToPlaylistAction,
+                                isWatchLater = watchLaterIds.contains(video.id),
+                                isInQueue = queueIds.contains(video.id),
                                 onDownload = onDownloadAction,
                                 onChannelClick = onChannelAction
                             )

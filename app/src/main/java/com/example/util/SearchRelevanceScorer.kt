@@ -23,7 +23,10 @@ object SearchRelevanceScorer {
         val channel = (item.uploaderName ?: "").lowercase(Locale.ROOT)
         val desc = (item.description ?: "").lowercase(Locale.ROOT)
         val id = item.id.lowercase(Locale.ROOT)
-        val combined = "$title $channel $desc $id"
+        val tagsText = item.tags.joinToString(" ").lowercase(Locale.ROOT)
+        val urlText = (item.uploaderUrl ?: "").lowercase(Locale.ROOT)
+        val combined = "$title $channel $desc $id $tagsText $urlText"
+        val combinedCompact = combined.replace("-", "").replace("_", "").replace(" ", "")
 
         val qClean = query.lowercase(Locale.ROOT).trim()
         val cClean = correctedQuery?.lowercase(Locale.ROOT)?.trim()
@@ -41,12 +44,13 @@ object SearchRelevanceScorer {
             val matchesJav = combined.contains(codeNorm) ||
                     combined.contains(codeCompact) ||
                     combined.contains(codeSpace) ||
-                    combined.contains(codeUnder)
+                    combined.contains(codeUnder) ||
+                    combinedCompact.contains(codeCompact)
 
             if (matchesJav) {
                 // Massive bonus for exact JAV code match
                 score += 10000.0
-                if (title.contains(codeNorm) || title.contains(codeCompact)) {
+                if (title.contains(codeNorm) || title.contains(codeCompact) || tagsText.contains(codeNorm) || id.contains(codeNorm)) {
                     score += 2000.0
                 }
             } else {
@@ -68,11 +72,11 @@ object SearchRelevanceScorer {
                     score += 1500.0
                 }
             } else {
-                // If the user query was basically just the model name, discard unrelated videos
+                // If the user query was basically just the model name, only discard unrelated videos if not from a dedicated JAV/adult catalog search
                 val isPureModelQuery = detectedModel.aliases.any { alias ->
                     qClean == alias || SmartSearchSanitizer.levenshteinDistance(qClean, alias) <= 1
                 }
-                if (isPureModelQuery) {
+                if (isPureModelQuery && item.providerId !in setOf("sextb", "supjav", "123av", "javtiful")) {
                     return -8000.0
                 }
             }
@@ -87,6 +91,8 @@ object SearchRelevanceScorer {
             score += 1800.0
         } else if (cClean != null && title.contains(cClean)) {
             score += 1500.0
+        } else if (tagsText.contains(qClean) || id.contains(qClean) || urlText.contains(qClean.replace(" ", "-"))) {
+            score += 1400.0
         }
 
         // 4. Token-level & Fuzzy matching (Supporting Multi-Language / CJK + Damerau-Levenshtein)
@@ -104,6 +110,7 @@ object SearchRelevanceScorer {
         if (allTokens.isNotEmpty()) {
             val titleWords = title.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
             val channelWords = channel.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
+            val tagAndSlugWords = "$tagsText $id $urlText".split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.toSet()
 
             for (token in allTokens) {
                 val isCore = activeTargetTokens.contains(token)
@@ -116,6 +123,9 @@ object SearchRelevanceScorer {
                     tokenMatched = true
                 } else if (title.contains(token)) {
                     score += 260.0
+                    tokenMatched = true
+                } else if (tagAndSlugWords.contains(token) || tagsText.contains(token) || id.contains(token)) {
+                    score += 320.0
                     tokenMatched = true
                 } else if (channelWords.contains(token) || channel.contains(token)) {
                     score += 220.0
@@ -130,6 +140,10 @@ object SearchRelevanceScorer {
                             dist <= 1 || (dist <= 2 && (w.length >= 7 || token.length >= 7))
                         } else false
                     } || channelWords.any { w ->
+                        if (w.length >= 4 && kotlin.math.abs(w.length - token.length) <= 1) {
+                            SmartSearchSanitizer.damerauLevenshteinDistance(w, token) <= 1
+                        } else false
+                    } || tagAndSlugWords.any { w ->
                         if (w.length >= 4 && kotlin.math.abs(w.length - token.length) <= 1) {
                             SmartSearchSanitizer.damerauLevenshteinDistance(w, token) <= 1
                         } else false
@@ -204,15 +218,21 @@ object SearchRelevanceScorer {
 
     /**
      * Rank search results strictly by lexical + fuzzy accuracy.
-     * Drops irrelevant zero-match spam whenever genuine relevant results exist.
+     * Drops irrelevant zero-match spam in multi-source search whenever genuine relevant results exist,
+     * while preserving server-matched results when searching a single dedicated source (e.g. SEXTB).
      */
     fun rankSearchResults(
         items: List<VideoItem>,
         query: String,
         correctedQuery: String? = null,
-        userTasteVector: com.example.recommendation.SmartRecommendationEngine.TasteVector? = null
+        userTasteVector: com.example.recommendation.SmartRecommendationEngine.TasteVector? = null,
+        preserveProviderResults: Boolean = false
     ): List<VideoItem> {
         if (items.isEmpty() || query.isBlank()) return items
+
+        val distinctProviders = items.mapNotNull { it.providerId?.lowercase(Locale.ROOT) }.toSet()
+        val isSingleDedicatedCatalog = preserveProviderResults ||
+            (distinctProviders.size == 1 && distinctProviders.first() in setOf("sextb", "supjav", "123av", "javtiful", "hanime"))
 
         val scored = items.map { item ->
             item to computeRelevanceScore(item, query, correctedQuery, userTasteVector)
@@ -223,11 +243,11 @@ object SearchRelevanceScorer {
             .sortedByDescending { it.second }
             .map { it.first }
 
-        if (relevant.size >= 3) {
+        if (!isSingleDedicatedCatalog && relevant.size >= 3) {
             return relevant.distinctBy { "${it.providerId}_${it.id}" }
         }
 
-        // Fall back smoothly to remaining non-disliked results only when very few direct matches exist
+        // Include remaining non-disliked server results after high-relevance lexical matches
         val secondary = scored
             .filter { it.second < 100.0 && it.second > -2000.0 }
             .sortedByDescending { it.second }

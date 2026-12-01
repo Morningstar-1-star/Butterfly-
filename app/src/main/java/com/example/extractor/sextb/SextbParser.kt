@@ -42,7 +42,7 @@ object SextbParser {
                 }
 
                 val id = extractVideoIdFromUrl(rawHref)
-                if (id.isBlank() || isNonVideoPath(rawHref)) continue
+                if (id.isBlank() || isNonVideoPath(rawHref, baseUrl)) continue
 
                 val title = el.selectFirst(".tray-item-title")?.text()?.trim()
                     ?: linkEl.attr("title").ifBlank { linkEl.text() }
@@ -58,7 +58,12 @@ object SextbParser {
                         }
                     }
                 }?.let { if (it.startsWith("//")) "https:$it" else it }
-                    ?.takeIf { it.isNotBlank() && !it.endsWith(".svg") }
+                    ?.takeIf { it.isNotBlank() && !it.endsWith(".svg") && !it.contains("data:image/gif") }
+
+                val elClasses = "${el.className()} ${linkEl.className()}"
+                if (isAdOrPromoCard(title = title, url = rawHref, elementClass = elClasses, hasThumbnail = !thumb.isNullOrBlank(), baseUrl = baseUrl)) {
+                    continue
+                }
 
                 val durationText = el.selectFirst(".tray-film-views, .tray-item-runtime, .duration, .time, span[class*=\"duration\"]")?.text()?.trim() ?: ""
                 val durationSec = parseDurationToSeconds(durationText)
@@ -99,7 +104,7 @@ object SextbParser {
             if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) continue
 
             val id = extractVideoIdFromUrl(rawHref)
-            if (id.isBlank() || isNonVideoPath(rawHref)) continue
+            if (id.isBlank() || isNonVideoPath(rawHref, baseUrl)) continue
 
             val title = el.selectFirst(".title, h2, h3, h4, .video-title, a[title]")?.let {
                 it.attr("title").ifBlank { it.text() }
@@ -114,7 +119,12 @@ object SextbParser {
                         it.attr("abs:data-lazy-src").ifBlank { it.attr("abs:src") }
                     }
                 }
-            }?.takeIf { it.isNotBlank() && !it.endsWith(".svg") }
+            }?.takeIf { it.isNotBlank() && !it.endsWith(".svg") && !it.contains("data:image/gif") }
+
+            val elClasses = "${el.className()} ${linkEl.className()}"
+            if (isAdOrPromoCard(title = title, url = rawHref, elementClass = elClasses, hasThumbnail = !thumb.isNullOrBlank(), baseUrl = baseUrl)) {
+                continue
+            }
 
             val durationText = el.selectFirst(".duration, .time, span[class*=\"duration\"], span[class*=\"time\"]")?.text()?.trim() ?: ""
             val durationSec = parseDurationToSeconds(durationText)
@@ -459,8 +469,26 @@ object SextbParser {
         }
     }
 
-    private fun isNonVideoPath(url: String): Boolean {
-        val lower = url.lowercase()
+    fun isNonVideoPath(url: String, baseUrl: String = "https://sextb.net"): Boolean {
+        val lower = url.lowercase().trim()
+        if (lower.isBlank() || lower.startsWith("mailto:") || lower.startsWith("tel:") || lower.startsWith("javascript:")) {
+            return true
+        }
+        // Reject external advertiser/social links when scraping sextb
+        if (baseUrl.contains("sextb", ignoreCase = true) && lower.startsWith("http") && !lower.contains("sextb.")) {
+            return true
+        }
+        val cleanPath = lower.substringBefore("?").substringBefore("#").removeSuffix("/")
+        val lastSeg = cleanPath.substringAfterLast("/")
+        val nonVideoExactSlugs = setOf(
+            "advertise", "advertisement", "ads", "advertising", "contact", "contact-us",
+            "dmca", "terms", "tos", "privacy", "privacy-policy", "login", "signin",
+            "register", "signup", "vip", "premium", "faq", "about", "support",
+            "uncensored", "censored", "amateur", "subtitled", "english-subtitled",
+            "chinese-subtitled", "list-actress", "list-studio", "list-genre", "genres", "actresses", "studios"
+        )
+        if (lastSeg in nonVideoExactSlugs) return true
+
         return lower.contains("/tag/") ||
                 lower.contains("/category/") ||
                 lower.contains("/actress/") ||
@@ -468,7 +496,62 @@ object SextbParser {
                 lower.contains("/studio/") ||
                 lower.contains("/director/") ||
                 lower.contains("/genre/") ||
+                lower.contains("/advertise") ||
+                lower.contains("/contact") ||
+                lower.contains("/dmca") ||
+                lower.contains("/terms") ||
+                lower.contains("/privacy") ||
+                lower.contains("/login") ||
+                lower.contains("/register") ||
+                lower.contains("/vip") ||
+                lower.contains("/premium") ||
+                lower.contains("/banner") ||
+                lower.contains("/sponsor") ||
+                lower.contains("t.me/") ||
+                lower.contains("telegram.") ||
+                lower.contains("discord.gg") ||
                 Regex("""/pg-\d+/?$""").containsMatchIn(lower)
+    }
+
+    private val AD_TITLE_REGEX = Regex(
+        """(?i)^\s*(?:advertise(?:\s+on\s+sextb|\s+with\s+us|\s+here)?|advertisement|sponsored(?:\s+video|\s+link)?|buy\s+vip|vip\s+membership|upgrade\s+to\s+vip|contact\s+us|dmca(?:\s+policy)?|join\s+(?:our\s+)?(?:telegram|discord)|place\s+your\s+ad.*)\s*$"""
+    )
+
+    private val AD_CLASS_REGEX = Regex(
+        """(?i)(?:^|\s)(?:ad-item|tray-ad|ad-card|ad-box|banner-ad|sponsor-item|promo-card|advertisement)(?:\s|$)"""
+    )
+
+    fun isAdOrPromoCard(
+        title: String,
+        url: String = "",
+        elementClass: String = "",
+        hasThumbnail: Boolean = true,
+        baseUrl: String = "https://sextb.net"
+    ): Boolean {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return true
+        val lowerTitle = cleanTitle.lowercase()
+        if (AD_TITLE_REGEX.matches(cleanTitle)) return true
+        if (lowerTitle.contains("advertise on sextb") ||
+            lowerTitle.contains("advertise with us") ||
+            lowerTitle.contains("place your ad") ||
+            lowerTitle == "advertise" ||
+            lowerTitle == "advertisement" ||
+            lowerTitle == "sponsored"
+        ) {
+            return true
+        }
+        if (elementClass.isNotBlank() && AD_CLASS_REGEX.containsMatchIn(elementClass)) {
+            return true
+        }
+        if (url.isNotBlank() && isNonVideoPath(url, baseUrl)) {
+            return true
+        }
+        // Cards with no thumbnail whose title looks like a site notice/promo
+        if (!hasThumbnail && (lowerTitle.contains("advertise") || lowerTitle.contains("sponsor") || lowerTitle.contains("vip") || lowerTitle.contains("telegram"))) {
+            return true
+        }
+        return false
     }
 
     private fun isValidEmbedUrl(url: String?): Boolean {

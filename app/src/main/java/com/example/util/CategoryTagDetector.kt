@@ -15,13 +15,13 @@ object CategoryTagDetector {
     )
 
     private val URL_REGEX = Regex(
-        "(?i)^(https?://|www\\.|youtu\\.be/|dailymotion\\.com/|dai\\.ly/|pornhub\\.com/|xvideos\\.com/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
+        "(?i)^(https?://|www\\.|youtu\\.be/|youtube\\.com/|dailymotion\\.com/|dai\\.ly/|pornhub\\.com/|xvideos\\.com/|xhamster\\.com/|spankbang\\.com/|eporner\\.com/|redtube\\.com/|youporn\\.com/|xnxx\\.com/|sextb\\.net/|sextb\\.date/|sextb\\.cc/|streamtb\\.me/|supjav\\.com/|123av\\.com/|javtiful\\.com/|hanime\\.tv/|hanime1\\.me/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
     )
 
     private val ADULT_KEYWORDS = listOf(
         "milf", "hentai", "jav", "porn", "xxx", "nsfw", "18+", "erotic", "spankbang",
-        "xvideos", "redtube", "xhamster", "youporn", "ecchi", "cam4",
-        "chaturbate", "eporner", "tnaflix", "noodlemagazine", "thisvid", "playvid",
+        "xvideos", "redtube", "xhamster", "youporn", "ecchi", "cam4", "sextb", "supjav",
+        "123av", "javtiful", "chaturbate", "eporner", "tnaflix", "noodlemagazine", "thisvid", "playvid",
         "txxx", "3d hentai", "doujinshi", "uncensored"
     )
 
@@ -86,17 +86,22 @@ object CategoryTagDetector {
                 URL_REGEX.containsMatchIn(trimmed)
 
         if (isUrl) {
-            val providerId = detectProviderFromUrl(trimmed)
+            val normalizedUrl = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            val providerId = detectProviderFromUrl(normalizedUrl)
             val domainName = providerId?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() } ?: "Direct Link"
             val tags = mutableListOf("Direct Link", domainName)
-            if (providerId in listOf("eporner", "pornhub", "xvideos", "spankbang", "123av", "javtiful", "sextb")) {
+            if (providerId in listOf("eporner", "pornhub", "xvideos", "spankbang", "123av", "javtiful", "sextb", "supjav", "hanime", "xhamster", "redtube", "youporn", "xnxx", "beeg", "thisvid", "tnaflix", "txxx", "noodlemagazine")) {
                 tags.add("18+ Adult")
             }
             return TagAnalysisResult(
                 isUrl = true,
                 detectedTags = tags.distinct(),
-                cleanTitle = trimmed,
-                originalQuery = trimmed,
+                cleanTitle = normalizedUrl,
+                originalQuery = normalizedUrl,
                 detectedProviderId = providerId,
                 isAdultTagDetected = tags.contains("18+ Adult")
             )
@@ -188,7 +193,17 @@ object CategoryTagDetector {
             lower.contains("youporn.com") -> "youporn"
             lower.contains("mega.nz") || lower.contains("mega.io") -> "mega"
             lower.contains("t.me") || lower.contains("telegram") -> "telegram"
-            lower.contains("sextb.net") || lower.contains("sextb") || lower.contains("streamtb.me") -> "sextb"
+            lower.contains("sextb.net") || lower.contains("sextb") || lower.contains("streamtb.me") || lower.contains("stbturbo") -> "sextb"
+            lower.contains("supjav.com") -> "supjav"
+            lower.contains("123av.com") -> "123av"
+            lower.contains("javtiful.com") -> "javtiful"
+            lower.contains("hanime.tv") || lower.contains("hanime1.me") -> "hanime"
+            lower.contains("xnxx.com") -> "xnxx"
+            lower.contains("beeg.com") -> "beeg"
+            lower.contains("thisvid.com") -> "thisvid"
+            lower.contains("tnaflix.com") -> "tnaflix"
+            lower.contains("txxx.com") -> "txxx"
+            lower.contains("noodlemagazine.com") -> "noodlemagazine"
             else -> "youtube"
         }
     }

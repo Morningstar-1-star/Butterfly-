@@ -97,7 +97,10 @@ fun HomeScreen(
     val watchLaterList by viewModel.watchLaterList.collectAsState()
     val likedVideoIds by viewModel.likedVideoIds.collectAsState()
     val dislikedVideoIds by viewModel.dislikedVideoIds.collectAsState()
+    val playbackQueue by viewModel.playbackQueue.collectAsState()
+    val userPlaylists by viewModel.userPlaylists.collectAsState()
     val watchLaterIds = remember(watchLaterList) { watchLaterList.map { it.id }.toSet() }
+    val queueIds = remember(playbackQueue) { playbackQueue.map { it.id }.toSet() }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -105,6 +108,7 @@ fun HomeScreen(
     var showPoTokenDialog by remember { mutableStateOf(false) }
     var showSourceSelectorSheet by remember { mutableStateOf(false) }
     var showFirebaseAccountSheet by remember { mutableStateOf(false) }
+    var playlistSheetTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var isSearchExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(isSearchExpandedState) {
@@ -482,8 +486,8 @@ fun HomeScreen(
                             val onNotInterestedAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.markNotInterested(v) } }
                             val onDontRecommendChannelAction: (VideoItem) -> Unit = remember(viewModel) { { v -> viewModel.dontRecommendChannel(v) } }
                             val onChannelClickAction: (String) -> Unit = remember(viewModel) { { ch -> viewModel.openChannel(ch) } }
-                            val onSaveToPlaylistAction: (VideoItem) -> Unit = remember(viewModel) {
-                                { v -> viewModel.saveToDefaultOrFirstPlaylist(v) }
+                            val onSaveToPlaylistAction: (VideoItem) -> Unit = remember {
+                                { v -> playlistSheetTargetVideo = v }
                             }
 
                             val isForYouMode = activeCategory == "For You"
@@ -680,6 +684,7 @@ fun HomeScreen(
                                                             onDontRecommendChannel = onDontRecommendChannelAction,
                                                             onChannelClick = onChannelClickAction,
                                                             isWatchLater = watchLaterIds.contains(video.id),
+                                                            isInQueue = queueIds.contains(video.id),
                                                             reaction = reaction,
                                                             whyRecommended = video.recommendationReason,
                                                             onToggleLike = onToggleLikeAction,
@@ -765,6 +770,7 @@ fun HomeScreen(
                                                  onDontRecommendChannel = onDontRecommendChannelAction,
                                                  onChannelClick = onChannelClickAction,
                                                  isWatchLater = watchLaterIds.contains(video.id),
+                                                 isInQueue = queueIds.contains(video.id),
                                                  reaction = reaction,
                                                  onToggleLike = onToggleLikeAction,
                                                  onToggleDislike = onToggleDislikeAction,
@@ -916,17 +922,6 @@ fun HomeScreen(
                             }
                         },
                         actions = {
-                            if (currentScreen == AppScreen.ACCOUNT) {
-                                IconButton(onClick = {
-                                    viewModel.navigateToScreen(AppScreen.SETTINGS)
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Settings",
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                             IconButton(onClick = {
                                 if (isSearchExpanded) {
                                     viewModel.clearSearch()
@@ -940,38 +935,14 @@ fun HomeScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { showFirebaseAccountSheet = true },
-                                modifier = Modifier.testTag("top_bar_account_button")
+                                onClick = { viewModel.navigateToScreen(AppScreen.SETTINGS) },
+                                modifier = Modifier.testTag("top_bar_settings_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    val photoUrl = firebaseUser?.photoUrl?.toString()
-                                    if (!photoUrl.isNullOrBlank()) {
-                                        coil.compose.AsyncImage(
-                                            model = photoUrl,
-                                            contentDescription = "Google Account",
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (firebaseUser != null) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
-                                            contentDescription = if (firebaseUser != null) "Google Account" else "Sign in with Google",
-                                            tint = if (firebaseUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                    if (firebaseUser != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF4CAF50))
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -980,44 +951,41 @@ fun HomeScreen(
                     )
                 }
 
-                // Tags Bar (Smart contextual category chips & Direct Source Dropdown) - ONLY ON HOME TAB
+                // Tags Bar (Smart contextual category chips & Direct Source Selector) - ONLY ON HOME TAB
                 if (currentScreen == AppScreen.HOME) {
                     val activeProviderName = if (activeProviderId == "all") "All Sources" else (availableProviders.firstOrNull { it.id == activeProviderId }?.name ?: activeProviderId)
 
                     LazyRow(
                         contentPadding = PaddingValues(start = 12.dp, top = 2.dp, end = 12.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // MINIMAL SMOOTH SOURCE SELECTOR DROPDOWN
+                        // MINIMAL ROUNDED SOURCE / EXPLORE ICON CHIP (Matches YouTube compass icon chip)
                         item {
                             var isSourceMenuExpanded by remember { mutableStateOf(false) }
                             Box {
                                 Surface(
                                     onClick = { isSourceMenuExpanded = true },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = if (activeProviderId == "all") CircleShape else RoundedCornerShape(16.dp),
                                     color = if (activeProviderId != "all") {
-                                        if (adultContentEnabled) Color(0xFFE91E63).copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                        if (adultContentEnabled) Color(0xFFE91E63).copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                                     } else unselectedChipBg,
                                     contentColor = if (activeProviderId != "all") Color.White else unselectedChipFg,
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (activeProviderId != "all") {
-                                            if (adultContentEnabled) Color(0xFFE91E63).copy(alpha = 0.65f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                        } else Color.White.copy(alpha = 0.1f)
-                                    ),
                                     modifier = Modifier.height(32.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = if (activeProviderId == "all") 10.dp else 11.dp,
+                                            vertical = 4.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         if (activeProviderId != "all") {
                                             SourceBrandLogo(
                                                 providerId = activeProviderId,
-                                                size = 17.dp,
+                                                size = 16.dp,
                                                 isAdultMode = adultContentEnabled
                                             )
                                             Text(
@@ -1026,18 +994,18 @@ fun HomeScreen(
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1
                                             )
+                                            Icon(
+                                                imageVector = Icons.Default.KeyboardArrowDown,
+                                                contentDescription = "Select Source",
+                                                modifier = Modifier.size(14.dp)
+                                            )
                                         } else {
                                             Icon(
-                                                imageVector = Icons.Default.Tune,
+                                                imageVector = Icons.Outlined.Explore,
                                                 contentDescription = "Source Selector",
-                                                modifier = Modifier.size(15.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Default.KeyboardArrowDown,
-                                            contentDescription = "Select Source",
-                                            modifier = Modifier.size(15.dp)
-                                        )
                                     }
                                 }
 
@@ -1199,40 +1167,6 @@ fun HomeScreen(
                             }
                         }
 
-                        // AI "FOR YOU" PERSONALIZED FEED CHIP
-                        item(key = "for_you_chip") {
-                            val isSelected = activeCategory == "For You"
-                            Surface(
-                                onClick = {
-                                    activeCategory = "For You"
-                                    viewModel.refreshForYouRecommendations(forceRefresh = false)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("for_you_chip")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "For You",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
                         // CATEGORY TAG CHIPS (Cleanly filters Home feed without opening Search)
                         items(smartTagsList) { tag ->
                             val isSelected = activeCategory.equals(tag, ignoreCase = true)
@@ -1241,7 +1175,7 @@ fun HomeScreen(
                                     activeCategory = tag
                                     viewModel.loadHomeCategoryTopic(tag)
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (isSelected) selectedChipBg else unselectedChipBg,
                                 contentColor = if (isSelected) selectedChipFg else unselectedChipFg,
                                 modifier = Modifier.height(32.dp)
@@ -1303,9 +1237,11 @@ fun HomeScreen(
                         viewModel.togglePlayback()
                     },
                     onExpand = {
-                        isSearchExpanded = false
-                        viewModel.setSearchExpanded(false)
-                        viewModel.navigateToScreen(AppScreen.PLAYER)
+                        if (viewModel.activeVideoId.value != null) {
+                            isSearchExpanded = false
+                            viewModel.setSearchExpanded(false)
+                            viewModel.navigateToScreen(AppScreen.PLAYER)
+                        }
                     },
                     onClose = {
                         com.example.ui.player.GlobalPlayerManager.stopAndClear()
@@ -1434,6 +1370,31 @@ fun HomeScreen(
             com.example.ui.components.SourceSelectorSheet(
                 viewModel = viewModel,
                 onDismiss = { showSourceSelectorSheet = false }
+            )
+        }
+
+        playlistSheetTargetVideo?.let { targetVideo ->
+            com.example.ui.components.SaveToPlaylistBottomSheet(
+                video = targetVideo,
+                isWatchLater = watchLaterIds.contains(targetVideo.id),
+                isInQueue = queueIds.contains(targetVideo.id),
+                userPlaylists = userPlaylists,
+                onToggleWatchLater = { checked ->
+                    if (checked) viewModel.addToWatchLater(targetVideo)
+                    else viewModel.removeFromWatchLater(targetVideo)
+                },
+                onToggleQueue = { checked ->
+                    if (checked) viewModel.addToQueue(targetVideo)
+                    else viewModel.removeFromQueue(targetVideo)
+                },
+                onTogglePlaylist = { playlistId, checked ->
+                    if (checked) viewModel.addToPlaylist(playlistId, targetVideo)
+                    else viewModel.removeFromPlaylist(playlistId, targetVideo)
+                },
+                onCreateNewPlaylist = { newTitle, vid ->
+                    viewModel.createPlaylistWithVideo(newTitle, vid)
+                },
+                onDismiss = { playlistSheetTargetVideo = null }
             )
         }
     }

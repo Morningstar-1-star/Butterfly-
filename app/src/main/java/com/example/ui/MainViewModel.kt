@@ -2542,6 +2542,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun createPlaylistWithVideo(title: String, video: VideoItem) {
+        val enriched = com.example.util.SmartTagExtractor.applyClassification(
+            video,
+            source = video.tagSource ?: "rule"
+        )
+        val newId = System.currentTimeMillis().toString()
+        val newPl = UserPlaylist(id = newId, title = title, videos = listOf(enriched))
+        _userPlaylists.value = _userPlaylists.value + newPl
+        com.example.recommendation.UserActivityMemory.recordPlaylistAdd(enriched, title, getApplication())
+        viewModelScope.launch(Dispatchers.IO) {
+            val vJson = serializeVideos(newPl.videos)
+            userDataDao.insertOrUpdatePlaylist(
+                UserPlaylistEntity(id = newId, title = title, videosJson = vJson)
+            )
+            com.example.util.SavedVideoTagEnricher.enqueuePlaylistVideoEnrichment(
+                context = getApplication(),
+                playlistId = newId,
+                video = enriched
+            )
+            firebaseCoordinator.onPlaylistUpserted(newId, title, "", newPl.videos.map { it.id })
+        }
+        updateRecommendedVideosAsync()
+        repersonalizeHomeFeed()
+    }
+
     /**
      * Atomically adds [video] to the first existing playlist or creates a new playlist with [video]
      * in a single local DB and Firestore write, avoiding concurrent create+append races.
@@ -4496,6 +4521,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val prefetchedDirectUrlStreams = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, StreamData>>()
+
     fun performSearch(query: String? = null, exactLiteral: Boolean = false) {
         val rawInput = (query ?: _searchQuery.value).trim()
         if (rawInput.isBlank()) return
@@ -4539,16 +4566,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // If query is a URL, resolve direct link video metadata directly and return immediately without searching other videos
                 if (tagAnalysis.isUrl) {
                     try {
+                        val targetUrl = tagAnalysis.cleanTitle.ifBlank { rawInput.trim() }
                         val provId = tagAnalysis.detectedProviderId ?: "youtube"
-                        val extResult = kotlinx.coroutines.withTimeoutOrNull(6000L) {
-                            com.example.extractor.YouTubeExtractorHelper.resolveStream(rawInput, getApplication(), provId)
+                        if (provId == "sextb") {
+                            com.example.extractor.SextbProvider.registerPageUrl(targetUrl, targetUrl)
+                        }
+                        val extResult = kotlinx.coroutines.withTimeoutOrNull(14000L) {
+                            com.example.extractor.YouTubeExtractorHelper.resolveStream(targetUrl, getApplication(), provId)
                         }
                         val directVideo = if (extResult is com.example.extractor.YouTubeExtractorHelper.ExtractionResult.Success) {
                             val stream = extResult.streamData
+                            val now = System.currentTimeMillis()
+                            val effectiveId = stream.videoId.ifBlank { targetUrl }
+                            prefetchedDirectUrlStreams[targetUrl] = now to stream
+                            prefetchedDirectUrlStreams[rawInput.trim()] = now to stream
+                            prefetchedDirectUrlStreams[effectiveId] = now to stream
+                            if (provId == "sextb") {
+                                com.example.extractor.SextbProvider.registerPageUrl(effectiveId, targetUrl)
+                            }
                             VideoItem(
-                                id = stream.videoId.ifBlank { rawInput },
+                                id = effectiveId,
                                 title = stream.title.ifBlank { "Direct Video Link" },
                                 uploaderName = stream.channelName.ifBlank { provId.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() } },
+                                uploaderUrl = targetUrl,
                                 uploaderAvatarUrl = stream.channelAvatarUrl,
                                 thumbnailUrl = stream.thumbnailUrl,
                                 providerId = provId,
@@ -4556,12 +4596,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         } else {
                             VideoItem(
-                                id = rawInput,
+                                id = targetUrl,
                                 title = "Direct Video Link ($provId)",
                                 uploaderName = provId.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() },
+                                uploaderUrl = targetUrl,
                                 thumbnailUrl = null,
                                 providerId = provId,
-                                description = rawInput
+                                description = targetUrl
                             )
                         }
                         val translatedHero = com.example.util.UniversalTranslator.translateVideoItem(directVideo)
@@ -4631,7 +4672,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             items = filtered,
                             query = searchTarget,
                             correctedQuery = correctedTarget ?: sanitized.cleanQuery,
-                            userTasteVector = liveTaste
+                            userTasteVector = liveTaste,
+                            preserveProviderResults = (activeProv != "all")
                         )
                         val translatedResults = com.example.util.UniversalTranslator.translateVideoItemList(ranked)
                         if (_searchQuery.value.isNotBlank()) {
@@ -4733,6 +4775,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                             com.example.extractor.HellPornoProvider.search(searchTarget, 30, 1)
                                         } ?: emptyList()
                                     }
+                                    "sextb" -> {
+                                        kotlinx.coroutines.withTimeoutOrNull(12000L) {
+                                            com.example.extractor.SextbProvider.search(searchTarget, 30, 1, getApplication())
+                                        } ?: emptyList()
+                                    }
                                     else -> {
                                         if (activeProv.startsWith("vega_")) {
                                             val rawVegaId = activeProv.removePrefix("vega_")
@@ -4754,7 +4801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                                 }
                                             } ?: emptyList()
                                         } else {
-                                            kotlinx.coroutines.withTimeoutOrNull(10000L) {
+                                            kotlinx.coroutines.withTimeoutOrNull(12000L) {
                                                 com.example.extractor.MultiSourceProvider.search(getApplication(), activeProv, searchTarget, 30)
                                             } ?: emptyList()
                                         }
@@ -4775,6 +4822,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } else if (adultEnabled) {
                         // MULTI SOURCE 18+ SEARCH: Query ONLY adult sources in parallel
+                        // 0. SEXTB & SupJav (High priority for JAV codes, actresses, and full movies)
+                        if (enabledSet.contains("sextb")) {
+                            launch(Dispatchers.IO) {
+                                try {
+                                    val stbResults = kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                                        com.example.extractor.SextbProvider.search(searchTarget, 24, 1, getApplication())
+                                    } ?: emptyList()
+                                    if (stbResults.isNotEmpty()) {
+                                        synchronized(collectedList) { collectedList.addAll(stbResults) }
+                                        updateUiResults()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        if (enabledSet.contains("supjav")) {
+                            launch(Dispatchers.IO) {
+                                try {
+                                    val sjResults = kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                                        com.example.extractor.SupJavProvider.search(searchTarget, 20, 1)
+                                    } ?: emptyList()
+                                    if (sjResults.isNotEmpty()) {
+                                        synchronized(collectedList) { collectedList.addAll(sjResults) }
+                                        updateUiResults()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+
                         // 1. Eporner
                         if (enabledSet.contains("eporner")) {
                             launch(Dispatchers.IO) {
@@ -4836,14 +4912,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         // 5. Additional Adult Multi-Sources
-                        val otherAdultSources = listOf("pornhub", "xvideos", "stripchat", "chaturbate", "sextb", "supjav", "123av")
+                        val otherAdultSources = listOf("pornhub", "xvideos", "stripchat", "chaturbate", "123av")
                             .filter { enabledSet.contains(it) }
                         val multiSourceSemaphore = Semaphore(4)
                         otherAdultSources.forEach { prov ->
                             launch(Dispatchers.IO) {
                                 multiSourceSemaphore.withPermit {
                                     try {
-                                        val provResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                        val provResults = kotlinx.coroutines.withTimeoutOrNull(6500L) {
                                             com.example.extractor.MultiSourceProvider.search(getApplication(), prov, searchTarget, 20)
                                         } ?: emptyList()
                                         if (provResults.isNotEmpty()) {
@@ -6546,21 +6622,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 } else {
+                    val uploaderHttpUrl = initialVideoItem.uploaderUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    if (targetProviderId == "sextb" && uploaderHttpUrl != null) {
+                        com.example.extractor.SextbProvider.registerPageUrl(cleanIdOrUrl, uploaderHttpUrl)
+                    }
+
+                    // Reuse prefetched direct link StreamData if resolved within the last 90 seconds
+                    val now = System.currentTimeMillis()
+                    val cachedEntry = prefetchedDirectUrlStreams.remove(cleanIdOrUrl)
+                        ?: (if (uploaderHttpUrl != null) prefetchedDirectUrlStreams.remove(uploaderHttpUrl) else null)
+                    val freshPrefetchedStream = cachedEntry?.takeIf { (now - it.first) < 90_000L && it.second.availableStreamOptions.isNotEmpty() }?.second
+
+                    val effectiveTargetToResolve = if (
+                        targetProviderId == "sextb" &&
+                        !cleanIdOrUrl.startsWith("http") &&
+                        uploaderHttpUrl != null &&
+                        uploaderHttpUrl.contains("sextb", ignoreCase = true)
+                    ) {
+                        uploaderHttpUrl
+                    } else {
+                        cleanIdOrUrl
+                    }
+
                     val primaryTimeoutMs = if (
                         targetProviderId == "olamovies" ||
                         cleanIdOrUrl.startsWith("olamovies")
                     ) 25000L else 18000L
-                    val primaryResult = kotlinx.coroutines.withTimeoutOrNull(primaryTimeoutMs) {
-                        YouTubeExtractorHelper.resolveStream(cleanIdOrUrl, getApplication(), targetProviderId)
-                    } ?: YouTubeExtractorHelper.ExtractionResult.Error(
-                        ExtractorErrorDetails(
-                            errorType = ExtractorErrorType.NETWORK_ERROR,
-                            message = "Stream extraction timed out. Trying backup sources...",
-                            rawExceptionName = "TimeoutException",
-                            fullStackTrace = "resolveStream exceeded ${primaryTimeoutMs / 1000}s timeout",
-                            urlOrId = cleanIdOrUrl
+                    val primaryResult = if (freshPrefetchedStream != null) {
+                        YouTubeExtractorHelper.ExtractionResult.Success(freshPrefetchedStream)
+                    } else {
+                        kotlinx.coroutines.withTimeoutOrNull(primaryTimeoutMs) {
+                            YouTubeExtractorHelper.resolveStream(effectiveTargetToResolve, getApplication(), targetProviderId)
+                        } ?: YouTubeExtractorHelper.ExtractionResult.Error(
+                            ExtractorErrorDetails(
+                                errorType = ExtractorErrorType.NETWORK_ERROR,
+                                message = "Stream extraction timed out. Trying backup sources...",
+                                rawExceptionName = "TimeoutException",
+                                fullStackTrace = "resolveStream exceeded ${primaryTimeoutMs / 1000}s timeout",
+                                urlOrId = cleanIdOrUrl
+                            )
                         )
-                    )
+                    }
 
                     // Auto-skip dead movie/series sources (Nuvio, VidSrc, Decryptor, TMDB, OlaMovies) by cascading to working cinema mirrors
                     val isCinemaProvider = targetProviderId == "olamovies" ||

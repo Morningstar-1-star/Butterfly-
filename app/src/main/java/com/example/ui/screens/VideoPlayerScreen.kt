@@ -1539,6 +1539,12 @@ fun VideoPlayerScreen(
                                     key = { "rel_${it.providerId ?: ""}_${it.id}" },
                                     contentType = { "video_card" }
                                 ) { video ->
+                                    val isVidWatchLater = remember(watchLaterList, video.id) {
+                                        watchLaterList.any { it.id == video.id }
+                                    }
+                                    val isVidInQueue = remember(playbackQueue, video.id) {
+                                        playbackQueue.any { it.id == video.id }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1557,7 +1563,13 @@ fun VideoPlayerScreen(
                                             onNotInterested = { v -> viewModel.markNotInterested(v) },
                                             onPlayNextInQueue = { v -> viewModel.playNextInQueue(v) },
                                             onAddToQueue = { v -> viewModel.addToQueue(v) },
-                                            onSaveToWatchLater = { v -> viewModel.addToWatchLater(v) },
+                                            onSaveToWatchLater = { v ->
+                                                if (isVidWatchLater) viewModel.removeFromWatchLater(v)
+                                                else viewModel.addToWatchLater(v)
+                                            },
+                                            onSaveToPlaylist = { v -> viewModel.saveToDefaultOrFirstPlaylist(v) },
+                                            isWatchLater = isVidWatchLater,
+                                            isInQueue = isVidInQueue,
                                             onDownload = { v -> viewModel.showDownloadSheet(v) }
                                         )
                                     }

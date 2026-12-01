@@ -1599,6 +1599,21 @@ fun UniversalVideoPlayer(
                 }
             }
 
+            val resolvedPreviewMediaUrl = streamOption?.videoUrl ?: streamOption?.videoStream?.url ?: currentStream?.selectedStreamOption?.videoUrl ?: currentStream?.videoUrl ?: hlsUrl
+            val resolvedPreviewHeaders = remember(streamOption, currentStream) {
+                LinkedHashMap<String, String>().apply {
+                    currentStream?.headers?.let { putAll(it) }
+                    currentStream?.selectedStreamOption?.headers?.let { putAll(it) }
+                    streamOption?.headers?.let { putAll(it) }
+                }
+            }
+            val needsLiveScrubPreview = currentStream?.storyboard == null && candidateFrames.size <= 1 && !resolvedPreviewMediaUrl.isNullOrBlank()
+            LaunchedEffect(needsLiveScrubPreview, resolvedPreviewMediaUrl, activeScrubPositionMs != null) {
+                if (needsLiveScrubPreview && !resolvedPreviewMediaUrl.isNullOrBlank()) {
+                    LiveScrubPreviewManager.prewarm(context, resolvedPreviewMediaUrl, resolvedPreviewHeaders)
+                }
+            }
+
             // Unified YouTube-Style Floating Scene Thumbnail Preview Overlay (full player height, zero squashing or overlap)
             YouTubeScrubPreviewOverlay(
                 scrubPositionMs = activeScrubPositionMs,
@@ -1607,8 +1622,8 @@ fun UniversalVideoPlayer(
                 storyboard = currentStream?.storyboard,
                 previewFrames = candidateFrames,
                 fallbackThumbnailUrl = currentStream?.thumbnailUrl ?: previewItem?.thumbnailUrl,
-                mediaUrl = streamOption?.videoUrl ?: streamOption?.videoStream?.url ?: currentStream?.selectedStreamOption?.videoUrl ?: currentStream?.videoUrl ?: hlsUrl,
-                mediaHeaders = streamOption?.headers ?: currentStream?.selectedStreamOption?.headers ?: emptyMap(),
+                mediaUrl = resolvedPreviewMediaUrl,
+                mediaHeaders = resolvedPreviewHeaders,
                 chapters = effectiveChapters,
                 heatmap = currentStream?.heatmap,
                 showHeatmap = showHeatmapGraph,

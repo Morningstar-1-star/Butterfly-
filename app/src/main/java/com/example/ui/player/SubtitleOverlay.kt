@@ -29,13 +29,18 @@ fun SubtitleOverlay(modifier: Modifier = Modifier) {
     val subtitleMode by GlobalPlayerManager.subtitleMode.collectAsState()
     val bilibiliOrigText by GlobalPlayerManager.currentActiveSubtitleText.collectAsState()
     val bilibiliTransText by GlobalPlayerManager.currentActiveTranslatedText.collectAsState()
+    val extOrigText by com.example.subtitles.SubtitleManager.currentActiveOriginalText.collectAsState()
+    val extTransText by com.example.subtitles.SubtitleManager.currentActiveTranslatedText.collectAsState()
 
     if (subtitleMode == GlobalPlayerManager.SubtitleMode.OFF) return
 
     val (origText, transText) = when (subtitleMode) {
         GlobalPlayerManager.SubtitleMode.BILIBILI_ORIGINAL -> Pair(bilibiliOrigText, "")
         GlobalPlayerManager.SubtitleMode.BILIBILI_TRANSLATED -> Pair(bilibiliOrigText, bilibiliTransText)
-        GlobalPlayerManager.SubtitleMode.EXTERNAL_PROVIDER -> Pair(bilibiliOrigText, bilibiliTransText)
+        GlobalPlayerManager.SubtitleMode.EXTERNAL_PROVIDER -> Pair(
+            extOrigText.ifBlank { bilibiliOrigText },
+            extTransText.ifBlank { bilibiliTransText }
+        )
         else -> Pair("", "")
     }
 

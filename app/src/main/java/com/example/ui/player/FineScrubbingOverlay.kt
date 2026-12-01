@@ -279,6 +279,9 @@ fun FineScrubbingOverlay(
                                 storyboard = storyboard,
                                 fallbackFrames = rawFrames,
                                 fallbackThumbnailUrl = item.imageUrl.ifBlank { streamData?.thumbnailUrl },
+                                mediaUrl = mediaUrl,
+                                mediaHeaders = mediaHeaders,
+                                enableLiveVideoPreview = false,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

@@ -581,7 +581,10 @@ class PlaybackSession(private val appContext: Context) {
 
         val posSec = cur / 1000f
         val cues = _bilibiliCues.value
-        if (cues.isNotEmpty() && _subtitleMode.value != SubtitleMode.OFF && _subtitleMode.value != SubtitleMode.AI_LIVE_CAPTIONS) {
+        if (_subtitleMode.value == SubtitleMode.EXTERNAL_PROVIDER) {
+            _currentActiveSubtitleText.value = SubtitleManager.currentActiveOriginalText.value
+            _currentActiveTranslatedText.value = SubtitleManager.currentActiveTranslatedText.value
+        } else if (cues.isNotEmpty() && _subtitleMode.value != SubtitleMode.OFF && _subtitleMode.value != SubtitleMode.AI_LIVE_CAPTIONS) {
             val activeCue = cues.find { posSec >= it.fromSeconds && posSec <= it.toSeconds }
             if (activeCue != null) {
                 _currentActiveSubtitleText.value = activeCue.text
@@ -590,9 +593,9 @@ class PlaybackSession(private val appContext: Context) {
                 _currentActiveSubtitleText.value = ""
                 _currentActiveTranslatedText.value = ""
             }
-        } else if (_subtitleMode.value == SubtitleMode.EXTERNAL_PROVIDER) {
-            _currentActiveSubtitleText.value = SubtitleManager.currentActiveOriginalText.value
-            _currentActiveTranslatedText.value = SubtitleManager.currentActiveTranslatedText.value
+        } else if (_subtitleMode.value == SubtitleMode.OFF) {
+            _currentActiveSubtitleText.value = ""
+            _currentActiveTranslatedText.value = ""
         }
     }
 
@@ -766,7 +769,17 @@ class PlaybackSession(private val appContext: Context) {
                         SubtitleManager.resolveSubtitlesForPlayback(
                             context = appContext,
                             streamData = streamData,
-                            onUsableSubtitleFound = null,
+                            onUsableSubtitleFound = { topSub ->
+                                val isJavProvider = streamData.providerId in setOf("sextb", "supjav", "hanime1", "jav") ||
+                                    com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(streamData.title) != null
+                                if (!userExplicitlyClosedSubtitles &&
+                                    _selectedSubtitleTrack.value == null &&
+                                    (isJavProvider || streamData.captionOptions.isEmpty())
+                                ) {
+                                    SubtitleManager.selectSubtitle(appContext, topSub)
+                                    _subtitleMode.value = SubtitleMode.EXTERNAL_PROVIDER
+                                }
+                            },
                             onFallbackToWhisper = null
                         )
                     }
@@ -920,6 +933,16 @@ class PlaybackSession(private val appContext: Context) {
     fun setSubtitleMode(mode: SubtitleMode) {
         _subtitleMode.value = mode
         userExplicitlyClosedSubtitles = (mode == SubtitleMode.OFF)
+        if (mode == SubtitleMode.EXTERNAL_PROVIDER) {
+            _selectedSubtitleTrack.value = null
+            _bilibiliCues.value = emptyList()
+        } else if (mode == SubtitleMode.OFF) {
+            _selectedSubtitleTrack.value = null
+            _bilibiliCues.value = emptyList()
+            _currentActiveSubtitleText.value = ""
+            _currentActiveTranslatedText.value = ""
+            appContext?.let { SubtitleManager.selectSubtitle(it, null) }
+        }
     }
 
     fun setTargetCaptionLanguage(langCode: String) {

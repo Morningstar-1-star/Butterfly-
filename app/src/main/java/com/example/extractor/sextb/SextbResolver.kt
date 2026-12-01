@@ -79,19 +79,36 @@ object SextbResolver {
             }
         }
 
-        // 2. Fetch page HTML if not provided
+        // 2. Fetch page HTML if not provided (preserving final redirected URL for Referer & shortlinks like https://sextb.net/4sqc1n9ez)
+        var effectivePageUrl = pageOrEmbedUrl
         var html = pageHtml
         if (html == null) {
-            html = fetchHtmlSafely(pageOrEmbedUrl, customHeaders)
+            val fetched = fetchHtmlWithFinalUrl(pageOrEmbedUrl, customHeaders)
+            if (fetched != null) {
+                effectivePageUrl = fetched.first
+                html = fetched.second
+            }
+        }
+
+        // Handle HTML meta-refresh or canonical redirect stub if initial HTML has no player elements
+        if (!html.isNullOrBlank() && !html.contains("btn-player") && !html.contains("video_player")) {
+            val redirectTarget = extractHtmlRedirectOrCanonicalUrl(html, effectivePageUrl)
+            if (!redirectTarget.isNullOrBlank() && redirectTarget != effectivePageUrl) {
+                val redirected = fetchHtmlWithFinalUrl(redirectTarget, customHeaders)
+                if (redirected != null && redirected.second.isNotBlank()) {
+                    effectivePageUrl = redirected.first
+                    html = redirected.second
+                }
+            }
         }
 
         // Check if native fetch failed or returned Cloudflare challenge / block / 404
         if (html == null || html.contains("<title>404") || html.contains("404 Page Not Found") || html.contains("Page Not Found | SEXTB") ||
             html.contains("Access Restricted", ignoreCase = true) || html.contains("Attention Required! | Cloudflare") || html.contains("Checking your browser")
         ) {
-            Log.w(TAG, "SEXТB resolver: Native fetch blocked or failed for $pageOrEmbedUrl, falling back to WebView resolution")
+            Log.w(TAG, "SEXТB resolver: Native fetch blocked or failed for $effectivePageUrl, falling back to WebView resolution")
             if (context != null) {
-                val fallbackSource = SextbWebViewFallback.resolveWithFallback(context, pageOrEmbedUrl)
+                val fallbackSource = SextbWebViewFallback.resolveWithFallback(context, effectivePageUrl)
                 if (fallbackSource != null) {
                     return@withContext listOf(fallbackSource)
                 }
@@ -99,7 +116,7 @@ object SextbResolver {
             return@withContext emptyList()
         }
 
-        val doc = Jsoup.parse(html, pageOrEmbedUrl)
+        val doc = Jsoup.parse(html, effectivePageUrl)
 
         // 3. Direct #video_player on details page check
         val directPlayerEl = doc.selectFirst("#video_player[data-hash], [data-hash], .player-wrapper [data-hash]")
@@ -117,7 +134,7 @@ object SextbResolver {
                         isHls = isHls,
                         headers = mapOf(
                             "User-Agent" to DEFAULT_UA,
-                            "Referer" to pageOrEmbedUrl,
+                            "Referer" to effectivePageUrl,
                             "Origin" to "https://$streamHost"
                         ),
                         sourceName = "SEXТB Player"
@@ -133,12 +150,17 @@ object SextbResolver {
         var currentPt = tokens.pt
         var currentPk = tokens.pk
 
-        val btnPlayers = doc.select(".episode-list .btn-player, .btn-player, .play-btn, .btn-play, [data-source], [data-film], [data-id], .server-item, .episode-item a, a[data-id]")
+        // Strictly select actual player server buttons first so random non-player [data-id] elements
+        // (comments, likes, related cards) never burn the single-use rotating window.__pt token!
+        var btnPlayers = doc.select(".episode-list .btn-player, .btn-player, .list-server [data-id], .player-servers [data-id], .server-item[data-id], .play-btn[data-id], .btn-play[data-id]")
+        if (btnPlayers.isEmpty()) {
+            btnPlayers = doc.select("[data-source][data-id], [data-film][data-id], .server-item, .episode-item a[data-id]")
+        }
         var globalFilmId = tokens.filmId
 
         if (globalFilmId.isBlank()) {
-            globalFilmId = doc.selectFirst(".episode-list .btn-player, .btn-player, [data-source], [data-film]")?.let {
-                it.attr("data-source").ifBlank { it.attr("data-film") }.ifBlank { it.attr("data-film-id") }
+            globalFilmId = doc.selectFirst(".episode-list .btn-player, .btn-player, [data-source], [data-film], [data-film-id], #film_id, input[name=\"filmId\"]")?.let {
+                it.attr("data-source").ifBlank { it.attr("data-film") }.ifBlank { it.attr("data-film-id") }.ifBlank { it.attr("value") }
             }?.ifBlank { "" } ?: ""
         }
 
@@ -150,14 +172,17 @@ object SextbResolver {
                 val text = btn.text().lowercase()
                 when {
                     text.contains("f4") -> 0
-                    text.contains("sw") -> 1
-                    text.contains("dd") -> 2
-                    text.contains("fl") -> 3
+                    text.contains("st") || text.contains("stb") -> 1
+                    text.contains("sw") -> 2
+                    text.contains("dd") -> 3
+                    text.contains("fl") -> 4
                     text.contains("vip") -> 10
                     else -> 5
                 }
             }
             for (btn in orderedButtons) {
+                val btnTextLower = btn.text().lowercase()
+                if (btnTextLower.contains("vip")) continue
                 val episode = btn.attr("data-id").ifBlank { btn.attr("data-episode") }.ifBlank { btn.attr("data-ep") }.trim()
                 val episodeNum = episode.toLongOrNull()
                 if (episode.isBlank() || (episodeNum != null && episodeNum <= 0L) || seenEpisodes.contains(episode)) continue
@@ -168,7 +193,7 @@ object SextbResolver {
                 val ajaxResult = resolveAjaxPlayerEncrypted(
                     episode = episode,
                     filmId = filmId,
-                    refererUrl = pageOrEmbedUrl,
+                    refererUrl = effectivePageUrl,
                     pt = currentPt,
                     pk = currentPk
                 )
@@ -176,7 +201,7 @@ object SextbResolver {
                 if (!ajaxResult.nextPk.isNullOrBlank()) currentPk = ajaxResult.nextPk
 
                 for (iframeUrl in ajaxResult.iframes) {
-                    val iframeStreams = resolveIframeEmbed(iframeUrl, pageOrEmbedUrl)
+                    val iframeStreams = resolveIframeEmbed(iframeUrl, effectivePageUrl)
                     resolvedSources.addAll(iframeStreams)
                 }
 
@@ -188,10 +213,10 @@ object SextbResolver {
 
         // 5. Fallback: direct iframes in page HTML
         if (resolvedSources.isEmpty()) {
-            val embedUrls = SextbParser.extractPlayerEmbedUrls(html, pageOrEmbedUrl)
+            val embedUrls = SextbParser.extractPlayerEmbedUrls(html, effectivePageUrl)
             for (embedUrl in embedUrls) {
                 try {
-                    val streams = resolveIframeEmbed(embedUrl, pageOrEmbedUrl)
+                    val streams = resolveIframeEmbed(embedUrl, effectivePageUrl)
                     resolvedSources.addAll(streams)
                 } catch (e: Exception) {
                     Log.w(TAG, "SEXТB resolver: Embed error for $embedUrl: ${e.message}")
@@ -201,18 +226,18 @@ object SextbResolver {
 
         // 6. Fallback: direct HTML5 video / script sources
         if (resolvedSources.isEmpty()) {
-            val directSources = SextbParser.parseDirectVideoSources(doc, pageOrEmbedUrl)
+            val directSources = SextbParser.parseDirectVideoSources(doc, effectivePageUrl)
             resolvedSources.addAll(directSources)
 
             val unpackedHtml = unpackAllScripts(html)
-            val scriptSources = extractStreamUrlsFromText(unpackedHtml, pageOrEmbedUrl)
+            val scriptSources = extractStreamUrlsFromText(unpackedHtml, effectivePageUrl)
             resolvedSources.addAll(scriptSources)
         }
 
         // 7. Final fallback: Headless WebView if native resolution produced no sources
         if (resolvedSources.isEmpty() && context != null) {
             Log.i(TAG, "SEXТB resolver: Native resolution empty, triggering WebView fallback")
-            val fallbackSource = SextbWebViewFallback.resolveWithFallback(context, pageOrEmbedUrl)
+            val fallbackSource = SextbWebViewFallback.resolveWithFallback(context, effectivePageUrl)
             if (fallbackSource != null) {
                 resolvedSources.add(fallbackSource)
             }
@@ -227,9 +252,9 @@ object SextbResolver {
     fun extractPlayerTokens(html: String): SextbPlayerTokens {
         val filmId = Regex("""(?:var|let|const)?\s*(?:filmId|film_id|film)\s*[:=]\s*["']?(\d+)["']?""")
             .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-        val pt = Regex("""(?:window\.__pt|var\s+__pt|__pt)\s*=\s*["']([^"']+)["']""")
+        val pt = Regex("""(?:window\.__pt|var\s+__pt|let\s+__pt|const\s+__pt|__pt)\s*=\s*["']([^"']+)["']""")
             .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-        val pk = Regex("""(?:window\.__pk|var\s+__pk|__pk)\s*=\s*["']([^"']+)["']""")
+        val pk = Regex("""(?:window\.__pk|var\s+__pk|let\s+__pk|const\s+__pk|__pk)\s*=\s*["']([^"']+)["']""")
             .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         return SextbPlayerTokens(filmId = filmId, pt = pt, pk = pk)
     }
@@ -773,6 +798,10 @@ object SextbResolver {
     }
 
     fun fetchHtmlSafely(url: String, headers: Map<String, String> = emptyMap()): String? {
+        return fetchHtmlWithFinalUrl(url, headers)?.second
+    }
+
+    fun fetchHtmlWithFinalUrl(url: String, headers: Map<String, String> = emptyMap()): Pair<String, String>? {
         return try {
             val reqBuilder = Request.Builder().url(url)
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -780,7 +809,9 @@ object SextbResolver {
 
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    resp.body?.string()
+                    val bodyStr = resp.body?.string() ?: return null
+                    val finalUrl = resp.request.url.toString().ifBlank { url }
+                    Pair(finalUrl, bodyStr)
                 } else {
                     Log.w(TAG, "HTTP fetch failed for $url: ${resp.code}")
                     null
@@ -788,6 +819,23 @@ object SextbResolver {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Network exception fetching $url: ${e.message}")
+            null
+        }
+    }
+
+    fun extractHtmlRedirectOrCanonicalUrl(html: String, baseUrl: String): String? {
+        return try {
+            val doc = Jsoup.parse(html, baseUrl)
+            val metaRefresh = doc.selectFirst("meta[http-equiv~=(?i)refresh]")?.attr("content").orEmpty()
+            val refreshUrl = Regex("""(?i)url\s*=\s*['"]?([^'">\s]+)""").find(metaRefresh)?.groupValues?.getOrNull(1)
+            if (!refreshUrl.isNullOrBlank()) {
+                return if (refreshUrl.startsWith("http")) refreshUrl else "${MAIN_URL.removeSuffix("/")}/${refreshUrl.removePrefix("/")}"
+            }
+            val jsRedirect = Regex("""(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["'](https?://[^"']*sextb[^"']+)["']""")
+                .find(html)?.groupValues?.getOrNull(1)
+            if (!jsRedirect.isNullOrBlank()) return jsRedirect
+            null
+        } catch (_: Exception) {
             null
         }
     }

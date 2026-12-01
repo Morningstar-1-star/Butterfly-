@@ -436,4 +436,139 @@ class SextbProviderPipelineTest {
         assertEquals(5100L, parsed[0].durationSeconds)
         assertTrue(parsed[0].tags.contains("SDHS-044-RM"))
     }
+
+    // 17. Filter out "Advertise on SEXTB" and promotional/non-video cards
+    @Test
+    fun testFilterAdvertiseOnSextbAndPromoCards() {
+        val catalogHtmlWithAdFirst = """
+            <div class="tray-content">
+                <div class="tray-item">
+                    <a href="/advertise">
+                        <div class="tray-item-title">Advertise on SEXTB</div>
+                        <span class="tray-item-runtime">120 min</span>
+                    </a>
+                </div>
+                <div class="tray-item ad-item">
+                    <a href="https://external-sponsor.example.com/offer">
+                        <div class="tray-item-title">Sponsored Offer</div>
+                    </a>
+                </div>
+                <div class="tray-item">
+                    <a href="/4sqc1n9ez">
+                        <img class="tray-item-thumbnail" data-src="https://img.sextb.net/mio.jpg" />
+                        <div class="tray-item-title">[LTX] [Reducing Mosaic] Pursue A Neighbor's Domaso Married Deep Throating Mio Ichijo</div>
+                        <span class="tray-item-runtime">112 min</span>
+                    </a>
+                </div>
+            </div>
+        """.trimIndent()
+
+        val items = SextbParser.parseSearchResults(catalogHtmlWithAdFirst, "https://sextb.net")
+        assertEquals(1, items.size)
+        assertEquals("4sqc1n9ez", items[0].id)
+        assertTrue(items[0].title.contains("Mio Ichijo"))
+        assertFalse(items.any { it.title.contains("Advertise", ignoreCase = true) })
+    }
+
+    // 18. Direct URL Pasting & Candidate URL Resolution (e.g. https://sextb.net/4sqc1n9ez)
+    @Test
+    fun testDirectUrlPasteDetectionAndCandidateUrls() {
+        val pastedFullUrl = "https://sextb.net/4sqc1n9ez"
+        val analysisFull = com.example.util.CategoryTagDetector.analyzeQuery(pastedFullUrl)
+        assertTrue(analysisFull.isUrl)
+        assertEquals("sextb", analysisFull.detectedProviderId)
+        assertEquals(pastedFullUrl, analysisFull.cleanTitle)
+        assertTrue(analysisFull.isAdultTagDetected)
+
+        val pastedBareUrl = "sextb.net/4sqc1n9ez"
+        val analysisBare = com.example.util.CategoryTagDetector.analyzeQuery(pastedBareUrl)
+        assertTrue(analysisBare.isUrl)
+        assertEquals("sextb", analysisBare.detectedProviderId)
+        assertEquals("https://sextb.net/4sqc1n9ez", analysisBare.cleanTitle)
+
+        val candidatesForDirect = SextbProvider.getCandidateUrls(pastedFullUrl)
+        assertTrue(candidatesForDirect.contains("https://sextb.net/4sqc1n9ez"))
+        assertTrue(candidatesForDirect.contains("https://sextb.net/4sqc1n9ez/"))
+
+        val candidatesForSlug = SextbProvider.getCandidateUrls("4sqc1n9ez")
+        assertEquals("https://sextb.net/4sqc1n9ez", candidatesForSlug.first())
+    }
+
+    // 19. Search Improvements: JAV Code Hyphen Preservation & Dedicated Provider Relevance Scoring
+    @Test
+    fun testSearchJavCodePreservationAndRelevanceScoring() {
+        val sanitizedJav = com.example.util.SmartSearchSanitizer.sanitizeQuery("DDHZ-007-RM")
+        assertEquals("DDHZ-007-RM", sanitizedJav.cleanQuery)
+
+        val searchUrls = SextbProvider.buildSearchCandidateUrls("Mio Ichijo", page = 1)
+        assertTrue(searchUrls.any { it.contains("/search/Mio-Ichijo", ignoreCase = true) })
+        assertTrue(searchUrls.any { it.contains("/actress/mio-ichijo", ignoreCase = true) })
+
+        val sextbResults = listOf(
+            com.example.model.VideoItem(
+                id = "4sqc1n9ez",
+                title = "[LTX] Pursue A Neighbor's Domaso Married Deep Throating",
+                uploaderName = "SEXТB",
+                uploaderUrl = "https://sextb.net/4sqc1n9ez",
+                providerId = "sextb",
+                tags = listOf("HD", "DDHZ-007-RM")
+            ),
+            com.example.model.VideoItem(
+                id = "other-1",
+                title = "Mio Ichijo Special 1",
+                uploaderName = "SEXТB",
+                providerId = "sextb"
+            ),
+            com.example.model.VideoItem(
+                id = "other-2",
+                title = "Mio Ichijo Special 2",
+                uploaderName = "SEXТB",
+                providerId = "sextb"
+            ),
+            com.example.model.VideoItem(
+                id = "other-3",
+                title = "Mio Ichijo Special 3",
+                uploaderName = "SEXТB",
+                providerId = "sextb"
+            ),
+            com.example.model.VideoItem(
+                id = "server-match-4",
+                title = "Married Neighbor Exclusive Release",
+                uploaderName = "SEXТB",
+                providerId = "sextb"
+            )
+        )
+
+        // Tag / JAV code match should rank #1
+        val rankedByCode = com.example.util.SearchRelevanceScorer.rankSearchResults(
+            items = sextbResults,
+            query = "DDHZ-007",
+            preserveProviderResults = true
+        )
+        assertEquals("4sqc1n9ez", rankedByCode.first().id)
+
+        // Single dedicated catalog search should preserve all valid server-returned results
+        val rankedByActress = com.example.util.SearchRelevanceScorer.rankSearchResults(
+            items = sextbResults,
+            query = "Mio Ichijo",
+            preserveProviderResults = true
+        )
+        assertEquals(5, rankedByActress.size)
+    }
+
+    // 20. Universal Scrubbing Preview Helper (SEXTB playlist.txt manifest detection & frame cache)
+    @Test
+    fun testScrubPreviewManifestDetectionAndFrameCache() {
+        assertTrue(com.example.util.StoryboardPreviewHelper.isStreamingManifestUrl("https://cdn1.f4splay.vip/u/xyz/playlist.txt"))
+        assertTrue(com.example.util.StoryboardPreviewHelper.isStreamingManifestUrl("https://stbcdn.xyz/hls/master.m3u8"))
+        assertFalse(com.example.util.StoryboardPreviewHelper.isStreamingManifestUrl("https://cdn.example.com/video.mp4"))
+
+        val testUrl = "https://cdn1.f4splay.vip/u/xyz/playlist.txt"
+        val bmp = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
+        com.example.util.StoryboardPreviewHelper.putCapturedPreviewFrame(testUrl, 15_000L, bmp)
+
+        val retrievedExact = com.example.util.StoryboardPreviewHelper.getCachedPreviewFrame(testUrl, 15_400L)
+        assertNotNull(retrievedExact)
+        assertEquals(32, retrievedExact?.width)
+    }
 }

@@ -226,18 +226,27 @@ fun LiquidGlassMiniPlayer(
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val buttonZonePx = 56.dp.toPx()
+                        val currentPlayerW = animWidth.value
+                        val isInTopControlButtons = down.position.y <= buttonZonePx &&
+                            (down.position.x <= buttonZonePx || down.position.x >= (currentPlayerW - buttonZonePx))
+
                         velocityTracker.resetTracking()
                         velocityTracker.addPosition(down.uptimeMillis, down.position)
 
                         var isDragging = false
                         var isPinching = false
+                        var wasCanceled = down.isConsumed || isInTopControlButtons
                         var totalPanX = 0f
                         var totalPanY = 0f
 
                         do {
                             val event = awaitPointerEvent()
                             val canceled = event.changes.any { it.isConsumed }
-                            if (canceled) break
+                            if (canceled) {
+                                wasCanceled = true
+                                if (!isDragging) break
+                            }
 
                             val pointerCount = event.changes.size
 
@@ -357,7 +366,7 @@ fun LiquidGlassMiniPlayer(
                                     }
                                 }
                             }
-                        } else if (!isPinching) {
+                        } else if (!isPinching && !wasCanceled && !isDismissing) {
                             val currentTime = System.currentTimeMillis()
                             if (currentTime - lastTapTime < 280L) {
                                 // Double-tap: smoothly cycle between Compact -> Medium -> Large sizes
@@ -432,16 +441,15 @@ fun LiquidGlassMiniPlayer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .padding(top = 10.dp, start = 8.dp, end = 8.dp),
+                        .padding(top = 6.dp, start = 6.dp, end = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // LEFT: PROMINENT PLAY / PAUSE BUTTON (YouTube size ~40dp circle, 24dp icon)
+                    // LEFT: PROMINENT PLAY / PAUSE BUTTON (48dp touch target, 38dp visual circle)
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.58f * buttonBgAlpha.value))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -451,26 +459,33 @@ fun LiquidGlassMiniPlayer(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause video" else "Play video",
-                            tint = Color.White,
+                        Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .shadow(
-                                    elevation = if (buttonBgAlpha.value < 0.2f) 4.dp else 0.dp,
-                                    shape = CircleShape,
-                                    spotColor = Color.Black
-                                )
-                        )
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = (0.65f * buttonBgAlpha.value).coerceAtLeast(0.38f))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause video" else "Play video",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .shadow(
+                                        elevation = if (buttonBgAlpha.value < 0.2f) 4.dp else 0.dp,
+                                        shape = CircleShape,
+                                        spotColor = Color.Black
+                                    )
+                            )
+                        }
                     }
 
-                    // RIGHT: PROMINENT CLOSE ('X') BUTTON (YouTube size ~40dp circle, 22dp icon)
+                    // RIGHT: PROMINENT CLOSE ('X') BUTTON (48dp touch target, 38dp visual circle)
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.58f * buttonBgAlpha.value))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -479,18 +494,26 @@ fun LiquidGlassMiniPlayer(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close mini player",
-                            tint = Color.White,
+                        Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .shadow(
-                                    elevation = if (buttonBgAlpha.value < 0.2f) 4.dp else 0.dp,
-                                    shape = CircleShape,
-                                    spotColor = Color.Black
-                                )
-                        )
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = (0.65f * buttonBgAlpha.value).coerceAtLeast(0.38f))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close mini player",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .shadow(
+                                        elevation = if (buttonBgAlpha.value < 0.2f) 4.dp else 0.dp,
+                                        shape = CircleShape,
+                                        spotColor = Color.Black
+                                    )
+                            )
+                        }
                     }
                 }
 

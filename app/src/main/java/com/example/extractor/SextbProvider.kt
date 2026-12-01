@@ -62,6 +62,7 @@ object SextbProvider {
     /**
      * 1. search(query)
      * Upstream: GET https://sextb.net/search/{query}/pg-{page}
+     * Enhanced with multi-format query fallbacks (hyphen slug, %20 encoded, JAV code normalization, actress slug, and direct slug page probe).
      */
     suspend fun search(
         query: String,
@@ -72,49 +73,91 @@ object SextbProvider {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
 
-        val cacheKey = "search:$cleanQuery:page:$page:limit:$limit"
+        val cacheKey = "search:${cleanQuery.lowercase()}:page:$page:limit:$limit"
         searchCache.get(cacheKey)?.let {
             Log.d(TAG, "SEXТB search: Serving from cache for '$cleanQuery'")
             return@withContext it
         }
 
         Log.i(TAG, "SEXТB search: Querying '$cleanQuery' (page $page)")
-        val slugQuery = URLEncoder.encode(cleanQuery.replace(Regex("""\s+"""), "-"), "UTF-8")
-        val searchUrl = "$DEFAULT_BASE_URL/search/$slugQuery/pg-$page"
+        val candidateSearchUrls = buildSearchCandidateUrls(cleanQuery, page)
+        val aggregated = LinkedHashMap<String, VideoItem>()
 
-        // 1. Native HTTP request
-        try {
-            val req = Request.Builder()
-                .url(searchUrl)
-                .header("User-Agent", SextbResolver.DEFAULT_UA)
-                .header("Referer", "$DEFAULT_BASE_URL/")
-                .build()
+        // 1. Native HTTP requests across candidate search URL formats
+        for (searchUrl in candidateSearchUrls) {
+            try {
+                val req = Request.Builder()
+                    .url(searchUrl)
+                    .header("User-Agent", SextbResolver.DEFAULT_UA)
+                    .header("Referer", "$DEFAULT_BASE_URL/")
+                    .build()
 
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string() ?: ""
-                    val items = SextbParser.parseSearchResults(html, DEFAULT_BASE_URL)
-                    if (items.isNotEmpty()) {
-                        items.forEach { item ->
-                            item.uploaderUrl?.let { registerPageUrl(item.id, it) }
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val html = resp.body?.string() ?: ""
+                        // Check if SEXTB redirected the search directly to a single video details page
+                        val finalUrl = resp.request.url.toString().ifBlank { searchUrl }
+                        val items = SextbParser.parseSearchResults(html, DEFAULT_BASE_URL)
+                        if (items.isNotEmpty()) {
+                            items.forEach { item ->
+                                item.uploaderUrl?.let { registerPageUrl(item.id, it) }
+                                if (!aggregated.containsKey(item.id)) {
+                                    aggregated[item.id] = item
+                                }
+                            }
+                        } else if (page == 1 && (html.contains("btn-player") || html.contains("window.__pt") || html.contains("video_player"))) {
+                            val details = SextbParser.parseDetailsPage(html, finalUrl)
+                            if (details.title.isNotBlank() && !SextbParser.isAdOrPromoCard(details.title, finalUrl)) {
+                                registerPageUrl(details.id, finalUrl)
+                                aggregated[details.id] = details.toVideoItem()
+                            }
                         }
-                        val bounded = items.take(limit)
-                        searchCache.put(cacheKey, bounded)
-                        Log.i(TAG, "SEXТB search: Native HTTP found ${items.size} results for '$cleanQuery'")
-                        return@withContext bounded
+                    } else {
+                        Log.w(TAG, "SEXТB search: HTTP error ${resp.code} for $searchUrl")
                     }
-                } else {
-                    Log.w(TAG, "SEXТB search: HTTP error ${resp.code} for $searchUrl")
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "SEXТB search: HTTP exception for $searchUrl: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "SEXТB search: HTTP exception: ${e.message}")
+
+            if (aggregated.isNotEmpty()) {
+                val bounded = aggregated.values.take(limit)
+                searchCache.put(cacheKey, bounded)
+                Log.i(TAG, "SEXТB search: Native HTTP found ${bounded.size} results for '$cleanQuery' via $searchUrl")
+                return@withContext bounded
+            }
         }
 
-        // 2. Headless WebView catalog fallback only when Android context is provided
+        // 2. Direct page probe if page == 1 and query looks like a video slug or JAV code (e.g. "4sqc1n9ez" or "ddhz-007-rm")
+        if (page == 1 && !cleanQuery.contains(" ") && cleanQuery.length in 4..48) {
+            val slugCandidate = cleanQuery.lowercase().trim('/')
+            if (!SextbParser.isNonVideoPath("$DEFAULT_BASE_URL/$slugCandidate")) {
+                val directUrl = "$DEFAULT_BASE_URL/$slugCandidate"
+                val fetched = SextbResolver.fetchHtmlWithFinalUrl(
+                    directUrl,
+                    mapOf("User-Agent" to SextbResolver.DEFAULT_UA, "Referer" to "$DEFAULT_BASE_URL/")
+                )
+                if (fetched != null && !isBlockedOrNotFoundHtml(fetched.second) &&
+                    (fetched.second.contains("btn-player") || fetched.second.contains("window.__pt") || fetched.second.contains("video_player"))
+                ) {
+                    val details = SextbParser.parseDetailsPage(fetched.second, fetched.first)
+                    if (details.title.isNotBlank() && !details.title.contains("404")) {
+                        registerPageUrl(details.id, fetched.first)
+                        registerPageUrl(slugCandidate, fetched.first)
+                        val directItem = details.toVideoItem()
+                        val list = listOf(directItem)
+                        searchCache.put(cacheKey, list)
+                        return@withContext list
+                    }
+                }
+            }
+        }
+
+        // 3. Headless WebView catalog fallback only when Android context is provided
         if (context != null) {
+            val primarySearchUrl = candidateSearchUrls.firstOrNull() ?: "$DEFAULT_BASE_URL/"
             try {
-                val webItems = SextbWebViewFallback.scrapeCatalog(context, searchUrl)
+                val webItems = SextbWebViewFallback.scrapeCatalog(context, primarySearchUrl)
                 if (webItems.isNotEmpty()) {
                     webItems.forEach { item ->
                         item.uploaderUrl?.let { registerPageUrl(item.id, it) }
@@ -130,6 +173,63 @@ object SextbProvider {
 
         Log.w(TAG, "SEXТB search: Search yielded no items (${SextbError.SEARCH_FAILED.code})")
         emptyList()
+    }
+
+    internal fun buildSearchCandidateUrls(rawQuery: String, page: Int = 1): List<String> {
+        val cleanQuery = rawQuery.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+
+        val urls = LinkedHashSet<String>()
+        val hyphenNormalized = cleanQuery
+            .replace(Regex("""[^\p{L}\p{N}\s\-]+"""), " ")
+            .trim()
+            .replace(Regex("""\s+"""), "-")
+            .replace(Regex("""-+"""), "-")
+        val slugEncoded = URLEncoder.encode(hyphenNormalized, "UTF-8")
+        val spaceEncoded = URLEncoder.encode(cleanQuery.replace(Regex("""\s+"""), " "), "UTF-8").replace("+", "%20")
+
+        if (page <= 1) {
+            urls.add("$DEFAULT_BASE_URL/search/$slugEncoded")
+            urls.add("$DEFAULT_BASE_URL/search/$slugEncoded/pg-1")
+            if (spaceEncoded != slugEncoded) {
+                urls.add("$DEFAULT_BASE_URL/search/$spaceEncoded")
+            }
+        } else {
+            urls.add("$DEFAULT_BASE_URL/search/$slugEncoded/pg-$page")
+            if (spaceEncoded != slugEncoded) {
+                urls.add("$DEFAULT_BASE_URL/search/$spaceEncoded/pg-$page")
+            }
+        }
+
+        // Check if query contains a JAV code (e.g. "DDHZ-007", "DDHZ 007", "ddhz007", "[LTX] DDHZ-007-RM")
+        val javCode = com.example.metadata.JavIdParser.parse(cleanQuery)
+        if (!javCode.isNullOrBlank()) {
+            val javLower = javCode.lowercase()
+            if (page <= 1) {
+                urls.add("$DEFAULT_BASE_URL/search/$javLower")
+            } else {
+                urls.add("$DEFAULT_BASE_URL/search/$javLower/pg-$page")
+            }
+        }
+
+        // If query looks like a 2-3 word actress/performer name, also try /actress/{slug}
+        val words = cleanQuery.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (words.size in 2..3 && words.all { w -> w.all { it.isLetter() } }) {
+            val actressSlug = words.joinToString("-") { it.lowercase() }
+            if (page <= 1) {
+                urls.add("$DEFAULT_BASE_URL/actress/$actressSlug")
+                // Also try reversed Japanese family/given name order (e.g. "Mio Ichijo" <-> "Ichijo Mio")
+                if (words.size == 2) {
+                    val reversedSlug = "${words[1].lowercase()}-${words[0].lowercase()}"
+                    urls.add("$DEFAULT_BASE_URL/search/$reversedSlug")
+                    urls.add("$DEFAULT_BASE_URL/actress/$reversedSlug")
+                }
+            } else {
+                urls.add("$DEFAULT_BASE_URL/actress/$actressSlug/pg-$page")
+            }
+        }
+
+        return urls.toList()
     }
 
     /**
@@ -216,29 +316,31 @@ object SextbProvider {
 
         val candidateUrls = getCandidateUrls(urlOrId).filter { it.contains("sextb") }
 
-        for (targetUrl in candidateUrls) {
-            try {
-                val req = Request.Builder()
-                    .url(targetUrl)
-                    .header("User-Agent", SextbResolver.DEFAULT_UA)
-                    .header("Referer", "$DEFAULT_BASE_URL/")
-                    .build()
-
-                httpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val html = resp.body?.string() ?: ""
-                        if (!isBlockedOrNotFoundHtml(html)) {
-                            val details = SextbParser.parseDetailsPage(html, targetUrl)
-                            if (details.title.isNotBlank() && !details.title.contains("404")) {
-                                registerPageUrl(urlOrId, targetUrl)
-                                detailsCache.put(cacheKey, details)
-                                return@withContext details
-                            }
+        for (targetUrl in candidateUrls.take(4)) {
+            val fetched = SextbResolver.fetchHtmlWithFinalUrl(
+                targetUrl,
+                mapOf("User-Agent" to SextbResolver.DEFAULT_UA, "Referer" to "$DEFAULT_BASE_URL/")
+            )
+            if (fetched != null) {
+                val finalUrl = fetched.first
+                val html = fetched.second
+                if (!isBlockedOrNotFoundHtml(html)) {
+                    val details = SextbParser.parseDetailsPage(html, finalUrl)
+                    val hasPlayerNodes = html.contains("btn-player") || html.contains("window.__pt") || html.contains("video_player")
+                    if ((details.title.isNotBlank() && !details.title.contains("404")) || hasPlayerNodes) {
+                        val validDetails = if (details.title.isBlank() || details.title.contains("404")) {
+                            val cleanSlug = SextbParser.extractVideoIdFromUrl(finalUrl).replace("-", " ").capitalizeWords()
+                            details.copy(title = cleanSlug.ifBlank { "SEXТB Video" })
+                        } else {
+                            details
                         }
+                        registerPageUrl(urlOrId, finalUrl)
+                        registerPageUrl(validDetails.id, finalUrl)
+                        detailsCache.put(cacheKey, validDetails)
+                        detailsCache.put("details:$finalUrl", validDetails)
+                        return@withContext validDetails
                     }
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "SEXТB details: Network attempt failed for $targetUrl: ${e.message}")
             }
         }
 
@@ -284,7 +386,7 @@ object SextbProvider {
         val candidateUrls = getCandidateUrls(urlOrId).filter { it.contains("sextb") }
         Log.i(TAG, "SEXТB resolver: Resolving media sources for $urlOrId (candidates: ${candidateUrls.size})")
 
-        for (targetUrl in candidateUrls.take(2)) {
+        for (targetUrl in candidateUrls.take(3)) {
             val sources = SextbResolver.resolveVideoSources(targetUrl, context = context)
             if (sources.isNotEmpty()) {
                 registerPageUrl(urlOrId, targetUrl)
@@ -310,20 +412,27 @@ object SextbProvider {
         var fetchedHtml: String? = null
         var details: SextbVideoDetails? = null
 
-        for (targetUrl in candidateUrls.take(2)) {
-            val html = SextbResolver.fetchHtmlSafely(
+        for (targetUrl in candidateUrls.take(3)) {
+            val fetched = SextbResolver.fetchHtmlWithFinalUrl(
                 targetUrl,
                 mapOf("User-Agent" to SextbResolver.DEFAULT_UA, "Referer" to "$DEFAULT_BASE_URL/")
             )
-            if (!html.isNullOrBlank() && !isBlockedOrNotFoundHtml(html)) {
-                val parsed = SextbParser.parseDetailsPage(html, targetUrl)
-                if (parsed.title.isNotBlank() && !parsed.title.contains("404", ignoreCase = true)) {
-                    resolvedTargetUrl = targetUrl
-                    fetchedHtml = html
-                    details = parsed
-                    registerPageUrl(urlOrId, targetUrl)
-                    detailsCache.put("details:$targetUrl", parsed)
-                    break
+            if (fetched != null) {
+                val finalUrl = fetched.first
+                val html = fetched.second
+                if (html.isNotBlank() && !isBlockedOrNotFoundHtml(html)) {
+                    val parsed = SextbParser.parseDetailsPage(html, finalUrl)
+                    val hasPlayerElements = html.contains("btn-player") || html.contains("window.__pt") || html.contains("video_player") || html.contains("<iframe")
+                    if ((parsed.title.isNotBlank() && !parsed.title.contains("404", ignoreCase = true)) || hasPlayerElements) {
+                        resolvedTargetUrl = finalUrl
+                        fetchedHtml = html
+                        details = parsed
+                        registerPageUrl(urlOrId, finalUrl)
+                        registerPageUrl(parsed.id, finalUrl)
+                        detailsCache.put("details:$finalUrl", parsed)
+                        detailsCache.put("details:$targetUrl", parsed)
+                        break
+                    }
                 }
             }
         }
@@ -335,18 +444,24 @@ object SextbProvider {
         }
 
         if (sources.isNotEmpty()) {
-            val resolvedDetails = details ?: loadDetails(urlOrId, context)
+            val resolvedDetails = details ?: loadDetails(resolvedTargetUrl ?: urlOrId, context)
+            val effectiveUrl = resolvedTargetUrl ?: resolvedDetails.pageUrl.ifBlank { pageUrl }
             val validDetails = if (resolvedDetails.title.contains("404", ignoreCase = true) ||
                 resolvedDetails.title.isBlank() ||
                 resolvedDetails.title.equals("Video", ignoreCase = true)
             ) {
-                val cleanSlug = SextbParser.extractVideoIdFromUrl(pageUrl)
+                val cleanSlug = SextbParser.extractVideoIdFromUrl(effectiveUrl)
                     .replace("-", " ")
                     .capitalizeWords()
-                resolvedDetails.copy(title = cleanSlug.ifBlank { "SEXТB Video" })
+                resolvedDetails.copy(
+                    pageUrl = effectiveUrl,
+                    title = cleanSlug.ifBlank { "SEXТB Video" }
+                )
             } else {
-                resolvedDetails
+                resolvedDetails.copy(pageUrl = effectiveUrl)
             }
+            registerPageUrl(urlOrId, effectiveUrl)
+            registerPageUrl(validDetails.id, effectiveUrl)
             val streamData = validDetails.toStreamData(sources)
             Log.i(TAG, "SEXТB extractor: StreamData ready with ${streamData.availableStreamOptions.size} playback options.")
             return@withContext streamData
@@ -360,20 +475,31 @@ object SextbProvider {
         val trimmed = urlOrId.trim().removePrefix("sextb:").trim()
         val list = mutableListOf<String>()
 
-        // 1. Direct URL if already absolute
+        // 1. Direct URL if already absolute (try exact URL first, then without/with trailing slash)
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             list.add(trimmed)
+            val withoutSlash = trimmed.removeSuffix("/")
+            if (!list.contains(withoutSlash)) list.add(withoutSlash)
+            val withSlash = "$withoutSlash/"
+            if (!list.contains(withSlash)) list.add(withSlash)
             return list
         }
 
         // 2. Look up in knownPageUrlMap
         knownPageUrlMap[trimmed]?.let { list.add(it) }
 
-        val cleanId = trimmed.removePrefix("/").removePrefix("video/").removePrefix("watch/").removePrefix("uncensored/").removePrefix("censored/").removeSuffix("/")
+        val cleanId = trimmed
+            .removePrefix("/")
+            .removePrefix("video/")
+            .removePrefix("watch/")
+            .removePrefix("uncensored/")
+            .removePrefix("censored/")
+            .removeSuffix("/")
         knownPageUrlMap[cleanId]?.let { if (!list.contains(it)) list.add(it) }
 
-        // 3. Primary canonical paths on sextb.net
+        // 3. Primary canonical paths on sextb.net (both without and with trailing slash)
         val candidates = listOf(
+            "$DEFAULT_BASE_URL/$cleanId",
             "$DEFAULT_BASE_URL/$cleanId/",
             "$DEFAULT_BASE_URL/uncensored/$cleanId/",
             "$DEFAULT_BASE_URL/censored/$cleanId/",
@@ -390,7 +516,7 @@ object SextbProvider {
 
     fun normalizePageUrl(urlOrId: String): String {
         val candidates = getCandidateUrls(urlOrId)
-        return candidates.firstOrNull() ?: "$DEFAULT_BASE_URL/${urlOrId.trim().removePrefix("sextb:").trim()}/"
+        return candidates.firstOrNull() ?: "$DEFAULT_BASE_URL/${urlOrId.trim().removePrefix("sextb:").trim()}"
     }
 
     private fun String.capitalizeWords(): String {

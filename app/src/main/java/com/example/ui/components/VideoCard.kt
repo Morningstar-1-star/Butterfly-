@@ -4,9 +4,11 @@ import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -14,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SlowMotionVideo
@@ -65,7 +68,7 @@ private val PILL_BADGE_BG = Color.Black.copy(alpha = 0.88f)
 private val PROVIDER_BADGE_BG = Color.Black.copy(alpha = 0.82f)
 private val PROVIDER_BADGE_BORDER = Color.White.copy(alpha = 0.22f)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun VideoCard(
     video: VideoItem,
@@ -85,6 +88,7 @@ fun VideoCard(
     onReport: ((VideoItem) -> Unit)? = null,
     onChannelClick: ((String) -> Unit)? = null,
     isWatchLater: Boolean = false,
+    isInQueue: Boolean = false,
     reaction: String? = null,
     whyRecommended: String? = video.recommendationReason,
     onToggleLike: ((VideoItem) -> Unit)? = null,
@@ -453,6 +457,95 @@ fun VideoCard(
                 }
             }
 
+            // TOP-RIGHT CORNER OVERLAY: WATCH LATER (Tap = Save, Long-Press = Save to Playlist) & QUEUE BUTTONS
+            if (!isPreviewActive && (onSaveToWatchLater != null || onAddToQueue != null || onPlayNextInQueue != null)) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (onSaveToWatchLater != null || onSaveToPlaylist != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (onSaveToWatchLater != null) {
+                                            val willBeSaved = !isWatchLater
+                                            onSaveToWatchLater(video)
+                                            Toast.makeText(
+                                                context,
+                                                if (willBeSaved) "Saved to Watch Later" else "Removed from Watch Later",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            onSaveToPlaylist?.invoke(video)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (onSaveToPlaylist != null) {
+                                            onSaveToPlaylist(video)
+                                        } else {
+                                            onSaveToWatchLater?.invoke(video)
+                                        }
+                                    }
+                                )
+                                .testTag("thumbnail_watch_later_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isWatchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
+                                contentDescription = "Watch Later (Hold for playlists)",
+                                tint = if (isWatchLater) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    if (onAddToQueue != null || onPlayNextInQueue != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (onAddToQueue != null) {
+                                            onAddToQueue(video)
+                                            Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            onPlayNextInQueue?.invoke(video)
+                                            Toast.makeText(context, "Playing next in queue", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (onPlayNextInQueue != null) {
+                                            onPlayNextInQueue(video)
+                                            Toast.makeText(context, "Playing next in queue", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            onAddToQueue?.invoke(video)
+                                            Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                                .testTag("thumbnail_queue_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isInQueue) Icons.Filled.Check else Icons.Outlined.PlaylistPlay,
+                                contentDescription = "Add to queue",
+                                tint = if (isInQueue) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // ACTIVE TEASER / SCRUBBING OVERLAY
             if (isPreviewActive) {
                 val estimatedSeconds = if (video.durationSeconds > 0) (scrubFraction * video.durationSeconds).toLong() else -1L
@@ -761,54 +854,6 @@ fun VideoCard(
                     contentDescription = "Video options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-
-        // Quick action row (Watch Later, Like, Dislike, Add to Playlist)
-        if (onToggleLike != null || onToggleDislike != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 62.dp, end = 12.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onSaveToWatchLater != null) {
-                    QuickActionPill(
-                        icon = if (isWatchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
-                        label = if (isWatchLater) "Saved" else "Watch Later",
-                        active = isWatchLater,
-                        onClick = { onSaveToWatchLater(video) },
-                        modifier = Modifier.testTag("quick_watch_later_btn")
-                    )
-                }
-                if (onToggleLike != null) {
-                    QuickActionPill(
-                        icon = if (reaction == "like") Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                        label = "Like",
-                        active = reaction == "like",
-                        onClick = { onToggleLike(video) },
-                        modifier = Modifier.testTag("quick_like_btn")
-                    )
-                }
-                if (onToggleDislike != null) {
-                    QuickActionPill(
-                        icon = if (reaction == "dislike") Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                        label = "",
-                        active = reaction == "dislike",
-                        onClick = { onToggleDislike(video) },
-                        modifier = Modifier.testTag("quick_dislike_btn")
-                    )
-                }
-                if (onSaveToPlaylist != null) {
-                    QuickActionPill(
-                        icon = Icons.Outlined.PlaylistAdd,
-                        label = "Playlist",
-                        active = false,
-                        onClick = { onSaveToPlaylist(video) },
-                        modifier = Modifier.testTag("quick_playlist_btn")
-                    )
-                }
             }
         }
     }

@@ -156,7 +156,7 @@ object SextbWebViewFallback {
                         },
                         onIframe = { iframeUrl ->
                             if (!isResolved.get()) {
-                                val cleanIframe = SextbResolver.cleanIframeUrl(iframeUrl)
+                                val cleanIframe = SextbResolver.normalizeEmbedUrlPreservingQuery(iframeUrl)
                                 Log.i(TAG, "SEXТB fallback: Detected player iframe via JS Bridge: $cleanIframe")
                                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                                     val extracted = SextbResolver.resolveIframeEmbed(cleanIframe, targetUrl)
@@ -368,15 +368,29 @@ object SextbWebViewFallback {
                                 }
 
                                 if (!scan()) {
-                                    var btns = document.querySelectorAll('.episode-list .btn-player, .btn-player, .play-btn, .btn-play, #btn-player, .server-btn, [data-source]');
-                                    for (var b = 0; b < btns.length; b++) {
-                                        try { btns[b].click(); } catch(e) {}
+                                    var rawBtns = document.querySelectorAll('.episode-list .btn-player, .btn-player');
+                                    var validBtns = [];
+                                    for (var b = 0; b < rawBtns.length; b++) {
+                                        var btn = rawBtns[b];
+                                        var did = btn.getAttribute('data-id') || '';
+                                        var txt = (btn.innerText || '').toLowerCase();
+                                        if (did && parseInt(did, 10) > 0 && txt.indexOf('vip') === -1) {
+                                            validBtns.push(btn);
+                                        }
+                                    }
+                                    var btnIdx = 0;
+                                    if (validBtns.length > 0) {
+                                        try { validBtns[0].click(); btnIdx = 1; } catch(e) {}
                                     }
                                     var attempts = 0;
                                     var timer = setInterval(function() {
                                         attempts++;
                                         if (scan() || attempts > 35) {
                                             clearInterval(timer);
+                                            return;
+                                        }
+                                        if (attempts % 8 === 0 && btnIdx < validBtns.length) {
+                                            try { validBtns[btnIdx++].click(); } catch(e) {}
                                         }
                                     }, 250);
                                 }
@@ -537,7 +551,10 @@ object SextbWebViewFallback {
                                                         val title = obj.optString("title")
                                                         val thumb = obj.optString("thumb")
                                                         val dur = obj.optString("duration")
-                                                        if (href.isNotBlank() && title.isNotBlank()) {
+                                                        if (href.isNotBlank() && title.isNotBlank() &&
+                                                            !SextbParser.isNonVideoPath(href) &&
+                                                            !SextbParser.isAdOrPromoCard(title, href, hasThumbnail = thumb.isNotBlank())
+                                                        ) {
                                                             val vidId = SextbParser.extractVideoIdFromUrl(href)
                                                             videoItems.add(
                                                                 VideoItem(
