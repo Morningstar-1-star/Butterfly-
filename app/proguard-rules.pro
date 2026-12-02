@@ -53,7 +53,13 @@
 -keep @androidx.room.Dao interface * { *; }
 -dontwarn androidx.room.paging.**
 
-# Native C++ JNI bindings
+# Native C++ JNI bindings & Sherpa-ONNX / ML Kit On-Device Subtitle Engine
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclassmembers class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
 -keepclassmembers class * {
     native <methods>;
 }

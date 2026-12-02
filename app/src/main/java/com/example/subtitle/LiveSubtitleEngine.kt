@@ -160,9 +160,13 @@ object LiveSubtitleEngine {
     fun clearCurrentCue() {
         _currentCue.value = LiveSubtitleCue()
         drainAudioChannel()
-        try {
-            sileroVad?.reset()
-        } catch (_: Throwable) {}
+        engineScope.launch {
+            engineMutex.withLock {
+                try {
+                    sileroVad?.reset()
+                } catch (_: Throwable) {}
+            }
+        }
     }
 
     /**
@@ -189,58 +193,64 @@ object LiveSubtitleEngine {
             }
 
             _engineStatusText.value = "Listening to live video audio..."
-            // Accumulator buffer for continuous speech fallback so long sentences without pauses still transcribe every ~3.2s
-            val pendingSamples = FloatArray(VAD_WINDOW_SIZE * 200)
-            var pendingWriteIdx = 0
+            // Fixed 512-sample reusable window buffer for Silero VAD (zero per-frame heap allocations)
+            val vadFrame = FloatArray(VAD_WINDOW_SIZE)
+            var vadFrameFill = 0
 
             while (isActive) {
                 val chunk = audioChunkChannel.receiveCatching().getOrNull() ?: break
-                if (!_isEnabled.value) continue
-
-                val vad = sileroVad
-                if (vad == null) {
-                    delay(100)
+                if (!_isEnabled.value) {
+                    vadFrameFill = 0
                     continue
                 }
 
-                try {
-                    // Feed 16 kHz mono samples into Silero VAD in 512-sample windows
-                    var offset = 0
-                    while (offset < chunk.size) {
-                        val copyLen = minOf(VAD_WINDOW_SIZE, chunk.size - offset)
-                        if (copyLen == VAD_WINDOW_SIZE) {
-                            val frame = chunk.copyOfRange(offset, offset + VAD_WINDOW_SIZE)
-                            vad.acceptWaveform(frame)
-                        } else {
-                            // Append partial frame into pending buffer
-                            if (pendingWriteIdx + copyLen <= pendingSamples.size) {
-                                System.arraycopy(chunk, offset, pendingSamples, pendingWriteIdx, copyLen)
-                                pendingWriteIdx += copyLen
-                            }
-                            while (pendingWriteIdx >= VAD_WINDOW_SIZE) {
-                                val frame = pendingSamples.copyOfRange(0, VAD_WINDOW_SIZE)
-                                val remaining = pendingWriteIdx - VAD_WINDOW_SIZE
-                                if (remaining > 0) {
-                                    System.arraycopy(pendingSamples, VAD_WINDOW_SIZE, pendingSamples, 0, remaining)
-                                }
-                                pendingWriteIdx = remaining
-                                vad.acceptWaveform(frame)
-                            }
-                        }
-                        offset += copyLen
-                    }
+                // Collect any completed speech segments under engineMutex so Vad is never accessed concurrently
+                val completedSegments = mutableListOf<FloatArray>()
+                engineMutex.withLock {
+                    val vad = sileroVad
+                    if (vad != null) {
+                        try {
+                            var offset = 0
+                            while (offset < chunk.size) {
+                                val needed = VAD_WINDOW_SIZE - vadFrameFill
+                                val toCopy = minOf(needed, chunk.size - offset)
+                                System.arraycopy(chunk, offset, vadFrame, vadFrameFill, toCopy)
+                                vadFrameFill += toCopy
+                                offset += toCopy
 
-                    // Drain all completed speech segments detected by Silero VAD
-                    while (!vad.empty()) {
-                        val segment = vad.front()
-                        vad.pop()
-                        val speechSamples = segment.samples
-                        if (speechSamples.size >= SAMPLE_RATE / 4) { // >= 0.25s of speech
-                            transcribeAndTranslateSegment(speechSamples)
+                                if (vadFrameFill == VAD_WINDOW_SIZE) {
+                                    vad.acceptWaveform(vadFrame)
+                                    vadFrameFill = 0
+                                }
+                            }
+
+                            while (!vad.empty()) {
+                                val segment = vad.front()
+                                vad.pop()
+                                val speechSamples = segment.samples
+                                if (speechSamples.size >= SAMPLE_RATE / 4) { // >= 0.25s of speech
+                                    completedSegments.add(speechSamples)
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Error processing live audio chunk in VAD: ${t.message}")
                         }
                     }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Error processing live audio chunk in VAD: ${t.message}")
+                }
+
+                if (completedSegments.isEmpty()) {
+                    continue
+                }
+
+                // If multiple segments queued up, transcribe the latest 2 to stay real-time with video
+                val segmentsToProcess = if (completedSegments.size > 2) {
+                    completedSegments.takeLast(2)
+                } else {
+                    completedSegments
+                }
+                for (speechSamples in segmentsToProcess) {
+                    if (!_isEnabled.value) break
+                    transcribeAndTranslateSegment(speechSamples)
                 }
             }
         }
@@ -268,11 +278,11 @@ object LiveSubtitleEngine {
                 if (sileroVad == null) {
                     val sileroConfig = SileroVadModelConfig(
                         model = vadModelPath,
-                        threshold = 0.42f,
-                        minSilenceDuration = 0.35f,
+                        threshold = 0.40f,
+                        minSilenceDuration = 0.28f,
                         minSpeechDuration = 0.25f,
                         windowSize = VAD_WINDOW_SIZE,
-                        maxSpeechDuration = 4.5f
+                        maxSpeechDuration = 3.6f
                     )
                     val vadConfig = VadModelConfig(
                         sileroVadModelConfig = sileroConfig,
@@ -293,7 +303,7 @@ object LiveSubtitleEngine {
                 val modelConfig = OfflineModelConfig(
                     senseVoice = senseVoiceConfig,
                     tokens = tokensPath,
-                    numThreads = 4,
+                    numThreads = 2,
                     debug = false,
                     provider = "cpu"
                 )
