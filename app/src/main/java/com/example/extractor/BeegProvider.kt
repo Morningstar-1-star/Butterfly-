@@ -63,17 +63,17 @@ object BeegProvider {
         val fileId = fileObj.opt("id")?.toString()?.trim().orEmpty()
         if (fileId.isBlank()) return null
 
-        var title = "Beeg Video"
+        var title = ""
         var customThumb = ""
         var rawAuthor = ""
 
-        val dataArr = fileObj.optJSONArray("data")
-        if (dataArr != null) {
+        fun inspectDataArray(dataArr: JSONArray?) {
+            if (dataArr == null) return
             for (j in 0 until dataArr.length()) {
                 val d = dataArr.optJSONObject(j) ?: continue
-                val col = d.optString("cd_column", "")
+                val col = d.optString("cd_column", "").lowercase()
                 val v = d.optString("cd_value", "").trim()
-                if (col == "sf_name" && v.isNotBlank() && title == "Beeg Video") {
+                if ((col == "sf_name" || col == "fl_name" || col == "title") && v.isNotBlank() && title.isBlank()) {
                     title = v
                 } else if ((col == "sf_thumb" || col == "sf_preview" || col == "sf_image" || col == "sf_poster") && v.isNotBlank() && customThumb.isBlank()) {
                     customThumb = buildThumbUrl(fileId, v)
@@ -81,6 +81,13 @@ object BeegProvider {
                     rawAuthor = v
                 }
             }
+        }
+
+        inspectDataArray(fileObj.optJSONArray("data"))
+        if (title.isBlank()) {
+            title = fileObj.optString("sf_name", "").trim()
+                .ifBlank { fileObj.optString("fl_name", "").trim() }
+                .ifBlank { item.optString("sf_name", "").trim() }
         }
 
         val fcFacts = item.optJSONArray("fc_facts")
@@ -93,6 +100,14 @@ object BeegProvider {
         if (fcFacts != null && fcFacts.length() > 0) {
             for (fIdx in 0 until fcFacts.length()) {
                 val factObj = fcFacts.optJSONObject(fIdx) ?: continue
+                inspectDataArray(factObj.optJSONArray("data"))
+                inspectDataArray(factObj.optJSONArray("fc_data"))
+                if (title.isBlank()) {
+                    val fTitle = factObj.optString("fc_title", "").trim()
+                        .ifBlank { factObj.optString("sf_name", "").trim() }
+                    if (fTitle.isNotBlank()) title = fTitle
+                }
+
                 val tagObj = factObj.optJSONObject("tag")
                 val tgType = tagObj?.optString("tg_type", "")?.lowercase() ?: ""
                 val tgName = tagObj?.optString("tg_name", "")?.trim() ?: factObj.optString("fc_name", "").trim()
@@ -107,10 +122,10 @@ object BeegProvider {
 
                 if (tgName.isNotBlank()) {
                     when {
-                        tgType == "model" || tgType == "performer" || tgType == "star" -> {
+                        tgType == "model" || tgType == "performer" || tgType == "star" || tgType == "person" -> {
                             if (!models.contains(tgName)) models.add(tgName)
                         }
-                        tgType == "studio" || tgType == "site" || tgType == "channel" -> {
+                        tgType == "studio" || tgType == "site" || tgType == "channel" || tgType == "production" -> {
                             if (!studios.contains(tgName)) studios.add(tgName)
                         }
                         else -> {
@@ -136,12 +151,13 @@ object BeegProvider {
         if (itemTags != null) {
             for (tIdx in 0 until itemTags.length()) {
                 val tagObj = itemTags.optJSONObject(tIdx) ?: continue
+                inspectDataArray(tagObj.optJSONArray("data"))
                 val tgType = tagObj.optString("tg_type", "").lowercase()
                 val tgName = tagObj.optString("tg_name", "").trim()
                 if (tgName.isNotBlank()) {
                     when {
-                        tgType == "model" || tgType == "performer" -> if (!models.contains(tgName)) models.add(tgName)
-                        tgType == "studio" || tgType == "site" -> if (!studios.contains(tgName)) studios.add(tgName)
+                        tgType == "model" || tgType == "performer" || tgType == "person" -> if (!models.contains(tgName)) models.add(tgName)
+                        tgType == "studio" || tgType == "site" || tgType == "production" -> if (!studios.contains(tgName)) studios.add(tgName)
                         else -> if (!tags.contains(tgName)) tags.add(tgName)
                     }
                 }
@@ -154,6 +170,22 @@ object BeegProvider {
             rawAuthor.isNotBlank() && rawAuthor != "Beeg" -> rawAuthor
             tags.isNotEmpty() -> tags.first()
             else -> "Beeg Studio"
+        }
+
+        // Synthesize descriptive title from models/studio/tags if sf_name was omitted in JSON
+        if (title.isBlank() || title.equals("Beeg Video", ignoreCase = true)) {
+            val parts = mutableListOf<String>()
+            if (models.isNotEmpty()) parts.add(models.take(2).joinToString(" & "))
+            if (studios.isNotEmpty() && !parts.contains(studios.first())) parts.add(studios.first())
+            if (tags.isNotEmpty()) {
+                val extraTags = tags.filterNot { t -> parts.any { it.equals(t, ignoreCase = true) } }.take(3)
+                if (extraTags.isNotEmpty()) parts.add(extraTags.joinToString(", "))
+            }
+            title = if (parts.isNotEmpty()) {
+                parts.joinToString(" • ")
+            } else {
+                "Beeg HD #$fileId"
+            }
         }
 
         val avatarUrl = if (tagAvatarUrl.isNotBlank()) {
@@ -173,8 +205,11 @@ object BeegProvider {
         val primaryOffset = previewOffsets.firstOrNull() ?: "0"
         val thumb = customThumb.ifBlank { buildThumbUrl(fileId, primaryOffset) }
 
-        val effectiveOffsets = if (previewOffsets.size >= 2) previewOffsets else (0..15).map { (it * 12).toString() }
-        val previewList = effectiveOffsets.take(20).map { off -> buildThumbUrl(fileId, off) }
+        val previewList = if (previewOffsets.isNotEmpty()) {
+            previewOffsets.take(20).map { off -> buildThumbUrl(fileId, off) }
+        } else {
+            listOf(thumb)
+        }
 
         return BeegParsedMetadata(
             fileId = fileId,
@@ -226,6 +261,7 @@ object BeegProvider {
         for (i in 0 until minOf(array.length(), limit)) {
             val item = array.optJSONObject(i) ?: continue
             val parsed = parseBeegItem(item) ?: continue
+            if (parsed.primaryThumb.isBlank()) continue
 
             list.add(
                 VideoItem(
@@ -270,15 +306,31 @@ object BeegProvider {
         return try {
             val cleanQ = query.trim()
             val slug = cleanQ.lowercase().replace(Regex("""\s+"""), "-")
+            val firstWordSlug = cleanQ.lowercase().split(Regex("""\s+""")).firstOrNull()?.trim().orEmpty()
             val encodedQ = java.net.URLEncoder.encode(cleanQ, "UTF-8")
             val encodedSlug = java.net.URLEncoder.encode(slug, "UTF-8")
-            val urls = listOf(
-                "https://store.externulls.com/facts/tag?slug=$encodedSlug&limit=$effectiveLimit&offset=$offset",
-                "https://store.externulls.com/tag/videos/$encodedSlug?limit=$effectiveLimit&offset=$offset",
-                "https://store.externulls.com/tag/videos/$encodedQ?limit=$effectiveLimit&offset=$offset"
-            )
-            val arr = fetchJsonArray(urls) ?: return emptyList()
-            parseItemsFromArray(arr, limit)
+            val urls = buildList {
+                add("https://store.externulls.com/facts/tag?slug=$encodedSlug&limit=$effectiveLimit&offset=$offset")
+                add("https://store.externulls.com/tag/videos/$encodedSlug?limit=$effectiveLimit&offset=$offset")
+                add("https://store.externulls.com/tag/videos/$encodedQ?limit=$effectiveLimit&offset=$offset")
+                if (firstWordSlug.length >= 3 && firstWordSlug != slug) {
+                    val encFirst = java.net.URLEncoder.encode(firstWordSlug, "UTF-8")
+                    add("https://store.externulls.com/facts/tag?slug=$encFirst&limit=$effectiveLimit&offset=$offset")
+                }
+            }
+            val arr = fetchJsonArray(urls)
+            if (arr != null) {
+                val parsed = parseItemsFromArray(arr, limit)
+                if (parsed.isNotEmpty()) return parsed
+            }
+            // Fallback: filter larger catalog slice by query keywords
+            val catalog = getHome(limit = 48, page = 1)
+            val terms = cleanQ.lowercase().split(Regex("""\s+""")).filter { it.length >= 2 }
+            val matched = catalog.filter { item ->
+                val hay = "${item.title} ${item.uploaderName} ${item.tags.joinToString(" ")}".lowercase()
+                terms.any { hay.contains(it) }
+            }
+            if (matched.isNotEmpty()) matched.take(limit) else emptyList()
         } catch (e: Exception) {
             Log.w(TAG, "Beeg search error: ${e.message}")
             emptyList()

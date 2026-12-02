@@ -47,7 +47,7 @@ object ExploreMediaHelper {
 
     suspend fun fetchExploreFeed(isAdult: Boolean = false): List<ExploreSection> = withContext(Dispatchers.IO) {
         if (isAdult) {
-            return@withContext fetchJavExploreFeed()
+            return@withContext fetchAdultSourcesTrendingExploreFeed()
         }
         supervisorScope {
             val trendingMoviesDeferred = async { fetchTmdbTrendingMovies() }
@@ -139,233 +139,131 @@ object ExploreMediaHelper {
         }
     }
 
-    /**
-     * Real JAV Explore feed using Javinizer-Go (with multi-source scrapers configured).
-     */
-    private suspend fun fetchJavExploreFeed(): List<ExploreSection> = withContext(Dispatchers.IO) {
-        val cached = cache["jav_explore_sections"]
-        if (!cached.isNullOrEmpty()) {
-            return@withContext listOf(
-                ExploreSection("🔥 Latest JAV Releases", "Fresh Japanese & Asian adult titles • JAV HD", "movie", cached.take(20)),
-                ExploreSection("⭐ Popular & Trending JAV", "Top rated masterpieces & community favorites", "award", getCuratedJavPopular()),
-                ExploreSection("✨ Featured Actresses & Idols", "Top adult performers & idol records", "fire", getCuratedActresses()),
-                ExploreSection("👑 Uncensored & High-Class", "Caribbeancom, 1Pondo, Heyzo & Premium Studios", "trending", getCuratedUncensored()),
-                ExploreSection("🎨 Hentai & Animated 18+", "Adult anime, OVA & doujin hits", "anime", getCuratedHentai())
-            )
+    private data class AdultExploreSourceSpec(
+        val providerId: String,
+        val title: String,
+        val subtitle: String,
+        val iconName: String
+    )
+
+    private val ADULT_EXPLORE_SOURCES = listOf(
+        AdultExploreSourceSpec("spankbang", "Trending on SpankBang", "Popular 4K & HD trending videos", "fire"),
+        AdultExploreSourceSpec("pornhub", "Trending on Pornhub", "Most viewed & hot releases right now", "trending"),
+        AdultExploreSourceSpec("xvideos", "Trending on XVideos", "Top trending & popular streams", "fire"),
+        AdultExploreSourceSpec("xnxx", "Trending on XNXX", "Most watched community favorites", "trending"),
+        AdultExploreSourceSpec("eporner", "Trending on Eporner", "60fps & 4K Ultra HD trending videos", "award"),
+        AdultExploreSourceSpec("beeg", "Trending on Beeg", "Featured studio & creator releases", "movie"),
+        AdultExploreSourceSpec("hanime1", "Trending on Hanime", "Popular uncensored adult anime & OVA", "anime"),
+        AdultExploreSourceSpec("rule34video", "Trending on Rule34Video", "Top 3D & 2D animated trending videos", "magic"),
+        AdultExploreSourceSpec("noodlemagazine", "Trending on NoodleMagazine", "Trending full-length streams", "movie"),
+        AdultExploreSourceSpec("supjav", "Trending on SupJav", "Top trending Asian & regional streams", "trending"),
+        AdultExploreSourceSpec("123av", "Trending on 123AV", "Popular direct HD releases", "movie"),
+        AdultExploreSourceSpec("sextb", "Trending on Sextb", "Trending multi-server HD releases", "fire")
+    )
+
+    private fun mapAdultVideoToExploreMediaItem(video: VideoItem, providerId: String, sourceTitle: String): ExploreMediaItem {
+        val durationText = if (video.durationSeconds > 0) {
+            DateUtils.formatDurationSeconds(video.durationSeconds)
+        } else {
+            "HD"
         }
+        val viewsStr = if (video.viewCount > 0) DateUtils.formatViews(video.viewCount) else ""
+        return ExploreMediaItem(
+            id = "adult_video::${providerId}::${video.id}",
+            title = video.title,
+            originalTitle = video.id,
+            mediaType = ExploreMediaType.MOVIE,
+            source = ExploreSource.TMDB,
+            posterUrl = video.thumbnailUrl,
+            backdropUrl = video.thumbnailUrl,
+            rating = 9.0,
+            ratingSource = sourceTitle.removePrefix("Trending on "),
+            releaseYear = durationText,
+            genres = listOf(sourceTitle.removePrefix("Trending on "), durationText).filter { it.isNotBlank() },
+            overview = video.description?.takeIf { it.isNotBlank() }
+                ?: "${video.title}\nChannel: ${video.uploaderName}${if (viewsStr.isNotBlank()) " • $viewsStr" else ""}",
+            studio = video.uploaderName.ifBlank { sourceTitle.removePrefix("Trending on ") },
+            tagline = providerId,
+            certification = "18+",
+            runtimeText = durationText,
+            screenshots = video.previewThumbnails
+        )
+    }
+
+    /**
+     * Fetches live trending videos from each adult source in parallel for the Adult Explore screen.
+     */
+    private suspend fun fetchAdultSourcesTrendingExploreFeed(): List<ExploreSection> = withContext(Dispatchers.IO) {
         supervisorScope {
-            val latestDeferred = async {
-                val fromJavinizer = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.fetchLatestReleases(1, 20) }
-                } catch (_: Exception) { null } ?: emptyList()
-                if (fromJavinizer.isNotEmpty()) {
-                    fromJavinizer.map { mapJavToExploreMediaItem(it) }
-                } else {
-                    getCuratedJavReleases()
+            val sectionTasks = ADULT_EXPLORE_SOURCES.map { spec ->
+                async(Dispatchers.IO) {
+                    val cacheKey = "adult_explore_${spec.providerId}"
+                    val cachedItems = cache[cacheKey]
+                    if (!cachedItems.isNullOrEmpty()) {
+                        return@async ExploreSection(
+                            title = spec.title,
+                            subtitle = spec.subtitle,
+                            iconName = spec.iconName,
+                            items = cachedItems
+                        )
+                    }
+
+                    val videos = try {
+                        kotlinx.coroutines.withTimeoutOrNull(6500L) {
+                            when (spec.providerId) {
+                                "spankbang" -> com.example.extractor.SpankBangProvider.getHome(12, 1)
+                                "pornhub" -> com.example.extractor.PornhubProvider.getHome(12, 1)
+                                "xvideos" -> com.example.extractor.XVideosProvider.getHome(12, 1)
+                                "xnxx" -> com.example.extractor.XnxxProvider.getHome(12, 1)
+                                "eporner" -> com.example.extractor.EpornerProvider.getHome(12, 1)
+                                "beeg" -> com.example.extractor.BeegProvider.getHome(12, 1)
+                                "hanime1" -> com.example.extractor.Hanime1Provider.getHome(1, 12)
+                                "rule34video" -> com.example.extractor.Rule34VideoProvider.getHome(12, 1)
+                                "noodlemagazine" -> com.example.extractor.NoodleMagazineProvider.getHome(12, 1)
+                                "supjav" -> com.example.extractor.SupJavProvider.getHome(12, 1, null)
+                                "123av" -> com.example.extractor.JavVideoExtractor.get123AvHome(12, 1)
+                                "sextb" -> com.example.extractor.SextbProvider.getHome(12, 1, null)
+                                else -> emptyList()
+                            }
+                        } ?: emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+
+                    val validVideos = videos.filter { !it.thumbnailUrl.isNullOrBlank() && it.title.isNotBlank() }
+                    if (validVideos.isNotEmpty()) {
+                        val mapped = validVideos.map { v ->
+                            mapAdultVideoToExploreMediaItem(v, spec.providerId, spec.title)
+                        }
+                        cache[cacheKey] = mapped
+                        ExploreSection(
+                            title = spec.title,
+                            subtitle = spec.subtitle,
+                            iconName = spec.iconName,
+                            items = mapped
+                        )
+                    } else {
+                        null
+                    }
                 }
             }
-
-            val popularDeferred = async {
-                val fromJavinizer = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.fetchPopular(1, 20) }
-                } catch (_: Exception) { null } ?: emptyList()
-                if (fromJavinizer.isNotEmpty()) {
-                    fromJavinizer.map { mapJavToExploreMediaItem(it) }
-                } else {
-                    getCuratedJavPopular()
-                }
-            }
-
-            val actressesDeferred = async {
-                val list = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.fetchActresses(1, 25) }
-                } catch (_: Exception) { null } ?: emptyList()
-                if (list.isNotEmpty()) {
-                    list.map { mapActressToExploreMediaItem(it) }
-                } else {
-                    getCuratedActresses()
-                }
-            }
-
-            val uncensoredDeferred = async {
-                val list = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.searchByCategory("tag", "Uncensored", 1, 15) }
-                } catch (_: Exception) { null } ?: emptyList()
-                if (list.isNotEmpty()) {
-                    list.map { mapJavToExploreMediaItem(it, ExploreMediaType.UNCENSORED) }
-                } else {
-                    getCuratedUncensored()
-                }
-            }
-
-            val hentaiDeferred = async {
-                val list = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.searchByCategory("genre", "Hentai", 1, 15) }
-                } catch (_: Exception) { null } ?: emptyList()
-                if (list.isNotEmpty()) {
-                    list.map { mapJavToExploreMediaItem(it, ExploreMediaType.HENTAI) }
-                } else {
-                    getCuratedHentai()
-                }
-            }
-
-            val studiosDeferred = async {
-                val studios = try {
-                    kotlinx.coroutines.withTimeoutOrNull(1500L) { javinizerProvider.fetchStudios() }
-                } catch (_: Exception) { null } ?: emptyList()
-                val topStudios = studios.ifEmpty { listOf("S1 NO.1 STYLE", "MOODYZ", "SOD CREATE", "IDEA POCKET", "ATTACKERS", "PRESTIGE", "FALENO STAR", "WANZ FACTORY") }
-                topStudios.take(8).map { studioName ->
-                    ExploreMediaItem(
-                        id = "studio_${studioName.lowercase().replace(" ", "_")}",
-                        title = studioName,
-                        mediaType = ExploreMediaType.JAV,
-                        source = ExploreSource.JAVINIZER,
-                        posterUrl = "https://pics.dmm.co.jp/mono/movie/adult/ssis00834/ssis00834pl.jpg",
-                        backdropUrl = "https://pics.dmm.co.jp/mono/movie/adult/ssis00834/ssis00834pl.jpg",
-                        rating = 9.2,
-                        ratingSource = "Javinizer-Go",
-                        releaseYear = "Studio",
-                        genres = listOf("Maker", "Studio", "Official Label"),
-                        overview = "Explore top rated titles, premier actresses and award-winning releases from $studioName.",
-                        studio = studioName,
-                        tagline = "STUDIO"
-                    )
-                }
-            }
-
-            val latest = try { latestDeferred.await().ifEmpty { getCuratedJavReleases() } } catch (_: Exception) { getCuratedJavReleases() }
-            val popular = try { popularDeferred.await().ifEmpty { getCuratedJavPopular() } } catch (_: Exception) { getCuratedJavPopular() }
-            val actresses = try { actressesDeferred.await().ifEmpty { getCuratedActresses() } } catch (_: Exception) { getCuratedActresses() }
-            val uncensored = try { uncensoredDeferred.await().ifEmpty { getCuratedUncensored() } } catch (_: Exception) { getCuratedUncensored() }
-            val hentai = try { hentaiDeferred.await().ifEmpty { getCuratedHentai() } } catch (_: Exception) { getCuratedHentai() }
-            val studios = try { studiosDeferred.await() } catch (_: Exception) { emptyList() }
-
-            cache["jav_explore_sections"] = latest
-
-            val sections = mutableListOf<ExploreSection>()
-
-            if (latest.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "🔥 Latest JAV Releases",
-                        subtitle = "Fresh Japanese & Asian adult titles • Javinizer Multi-Source",
-                        iconName = "movie",
-                        items = latest
-                    )
-                )
-            }
-
-            if (popular.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "⭐ Popular & Trending JAV",
-                        subtitle = "Top rated masterpieces & community favorites",
-                        iconName = "award",
-                        items = popular
-                    )
-                )
-            }
-
-            val trailerItems = (latest + popular).distinctBy { it.id }.filter { it.clipsAndTrailers.isNotEmpty() }
-            if (trailerItems.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "🎬 Official Trailers & Video Previews",
-                        subtitle = "Instant sample playback, trailers & preview clips • JAV HD",
-                        iconName = "movie",
-                        items = trailerItems
-                    )
-                )
-            }
-
-            if (actresses.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "✨ Featured Actresses & Idols",
-                        subtitle = "Top adult performers, debut stars & biographical records",
-                        iconName = "fire",
-                        items = actresses
-                    )
-                )
-            }
-
-            if (uncensored.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "👑 Uncensored & High-Class",
-                        subtitle = "Caribbeancom, 1Pondo, Heyzo & Premium Studios",
-                        iconName = "trending",
-                        items = uncensored
-                    )
-                )
-            }
-
-            if (hentai.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "🎨 Hentai & Animated 18+",
-                        subtitle = "Adult anime, OVA & doujin hits",
-                        iconName = "anime",
-                        items = hentai
-                    )
-                )
-            }
-
-            if (studios.isNotEmpty()) {
-                sections.add(
-                    ExploreSection(
-                        title = "🏢 Top Studios & Makers",
-                        subtitle = "S1, SOD, Moodyz, IdeaPocket, Attackers, Prestige",
-                        iconName = "magic",
-                        items = studios
-                    )
-                )
-            }
-
-            sections
+            sectionTasks.awaitAll().filterNotNull()
         }
     }
 
     fun getInstantInitialFeed(isAdult: Boolean = false): List<ExploreSection> {
         if (isAdult) {
-            return listOf(
-                ExploreSection(
-                    title = "🔥 Latest JAV Releases",
-                    subtitle = "Fresh Japanese & Asian adult titles • Javinizer Multi-Source",
-                    iconName = "movie",
-                    items = getCuratedJavReleases()
-                ),
-                ExploreSection(
-                    title = "⭐ Popular & Trending JAV",
-                    subtitle = "Top rated masterpieces & community favorites",
-                    iconName = "award",
-                    items = getCuratedJavPopular()
-                ),
-                ExploreSection(
-                    title = "🎬 Official Trailers & Video Previews",
-                    subtitle = "Instant sample playback, trailers & preview clips • JAV HD",
-                    iconName = "movie",
-                    items = (getCuratedJavReleases() + getCuratedJavPopular()).distinctBy { it.id }
-                ),
-                ExploreSection(
-                    title = "✨ Featured Actresses & Idols",
-                    subtitle = "Top adult performers & debut stars",
-                    iconName = "fire",
-                    items = getCuratedActresses()
-                ),
-                ExploreSection(
-                    title = "👑 Uncensored & High-Class",
-                    subtitle = "Caribbeancom, 1Pondo, Heyzo & Premium Studios",
-                    iconName = "trending",
-                    items = getCuratedUncensored()
-                ),
-                ExploreSection(
-                    title = "🎨 Hentai & Animated 18+",
-                    subtitle = "Adult anime, OVA & doujin hits",
-                    iconName = "anime",
-                    items = getCuratedHentai()
-                )
-            )
+            return ADULT_EXPLORE_SOURCES.mapNotNull { spec ->
+                val cachedItems = cache["adult_explore_${spec.providerId}"]
+                if (!cachedItems.isNullOrEmpty()) {
+                    ExploreSection(
+                        title = spec.title,
+                        subtitle = spec.subtitle,
+                        iconName = spec.iconName,
+                        items = cachedItems
+                    )
+                } else null
+            }
         }
 
         val movies = getCuratedMovies()
@@ -414,7 +312,7 @@ object ExploreMediaHelper {
     suspend fun searchAll(query: String, isAdult: Boolean = false): List<ExploreMediaItem> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         if (isAdult) {
-            return@withContext searchJav(query)
+            return@withContext searchAdultExploreSources(query)
         }
         supervisorScope {
             val tmdbDeferred = async { searchTmdb(query) }
@@ -433,35 +331,30 @@ object ExploreMediaHelper {
         }
     }
 
-    private suspend fun searchJav(query: String): List<ExploreMediaItem> = withContext(Dispatchers.IO) {
+    private suspend fun searchAdultExploreSources(query: String): List<ExploreMediaItem> = withContext(Dispatchers.IO) {
         val cleanQ = query.trim()
-        val parsedCode = JavIdParser.parse(cleanQ)
-        if (parsedCode != null) {
-            val direct = JavMetadataResolver.resolve(parsedCode)
-            if (direct != null) return@withContext listOf(mapJavToExploreMediaItem(direct))
-        }
-
         supervisorScope {
-            val javinizerDeferred = async {
-                try { javinizerProvider.search(cleanQ).map { mapJavToExploreMediaItem(it) } } catch (_: Exception) { emptyList() }
-            }
-            val resolverDeferred = async {
-                try { JavMetadataResolver.search(cleanQ).map { mapJavToExploreMediaItem(it) } } catch (_: Exception) { emptyList() }
-            }
-            val actressesDeferred = async {
-                try {
-                    val act = javinizerProvider.getActressMetadata(cleanQ)
-                    if (act != null) listOf(mapActressToExploreMediaItem(act)) else emptyList()
-                } catch (_: Exception) { emptyList() }
-            }
-
-            val javinizerResults = javinizerDeferred.await()
-            val resolverResults = resolverDeferred.await()
-            val actressResults = actressesDeferred.await()
-
-            (javinizerResults + resolverResults + actressResults)
-                .distinctBy { it.id }
-                .sortedByDescending { it.rating }
+            ADULT_EXPLORE_SOURCES.take(6).map { spec ->
+                async(Dispatchers.IO) {
+                    try {
+                        kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                            val videos = when (spec.providerId) {
+                                "spankbang" -> com.example.extractor.SpankBangProvider.search(cleanQ, 6, 1)
+                                "pornhub" -> com.example.extractor.PornhubProvider.search(cleanQ, 6, 1)
+                                "xvideos" -> com.example.extractor.XVideosProvider.search(cleanQ, 6, 1)
+                                "xnxx" -> com.example.extractor.XnxxProvider.search(cleanQ, 6, 1)
+                                "eporner" -> com.example.extractor.EpornerProvider.search(cleanQ, 6)
+                                "beeg" -> com.example.extractor.BeegProvider.search(cleanQ, 6, 1)
+                                else -> emptyList()
+                            }
+                            videos.filter { !it.thumbnailUrl.isNullOrBlank() && it.title.isNotBlank() }
+                                .map { v -> mapAdultVideoToExploreMediaItem(v, spec.providerId, spec.title) }
+                        } ?: emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten().distinctBy { it.id }
         }
     }
 

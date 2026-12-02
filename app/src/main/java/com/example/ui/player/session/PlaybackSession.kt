@@ -69,6 +69,9 @@ class PlaybackSession(private val appContext: Context) {
     private var fallbackJob: Job? = null
     private var hasAppliedCustomEffects = false
     private val urlRetryCountMap = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var isScrubSeeking: Boolean = false
+    private var lastScrubSeekDispatchMs: Long = 0L
+    private var pendingScrubRunnable: Runnable? = null
 
     // Coordinators
     private val resumeController = PlaybackResumeController { appContext }
@@ -547,20 +550,27 @@ class PlaybackSession(private val appContext: Context) {
     private fun updatePositions(player: ExoPlayer) {
         val cur = player.currentPosition
         val dur = player.duration
+        val effectiveDur = if (dur > 0L && dur != C.TIME_UNSET) dur else _durationMs.value
         val buf = player.bufferedPosition
         val bufferedDurationSec = ((buf - cur).coerceAtLeast(0L) / 1000f)
         com.example.ui.player.metrics.PlaybackMetricsTracker.updateBufferHealth(bufferedDurationSec)
-        if (dur > 0 && cur >= 0) {
-            _currentPositionMs.value = cur
+        if (dur > 0L && dur != C.TIME_UNSET) {
             _durationMs.value = dur
+        }
+        if (effectiveDur > 0 && cur >= 0) {
+            if (!isScrubSeeking) {
+                _currentPositionMs.value = cur
+                _progressFraction.value = (cur.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
+            }
             _bufferedPositionMs.value = buf.coerceAtLeast(cur)
-            _progressFraction.value = (cur.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-            _bufferedFraction.value = (buf.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            _bufferedFraction.value = (buf.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
             _activeStreamData.value?.videoId?.let { vid ->
-                resumeController.onPositionUpdate(vid, cur, dur)
+                resumeController.onPositionUpdate(vid, cur, effectiveDur)
             }
         } else if (cur >= 0) {
-            _currentPositionMs.value = cur
+            if (!isScrubSeeking) {
+                _currentPositionMs.value = cur
+            }
             _activeStreamData.value?.videoId?.let { vid ->
                 resumeController.onPositionUpdate(vid, cur, _durationMs.value)
             }
@@ -853,6 +863,12 @@ class PlaybackSession(private val appContext: Context) {
         }
     }
 
+    fun seedDurationIfUnknown(durationMs: Long) {
+        if (durationMs > 0L && _durationMs.value <= 0L) {
+            _durationMs.value = durationMs
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         com.example.ui.player.metrics.PlaybackMetricsTracker.onSeekStarted()
         val player = playerCore?.player
@@ -865,6 +881,45 @@ class PlaybackSession(private val appContext: Context) {
             _progressFraction.value = (target.toFloat() / playerDur.toFloat()).coerceIn(0f, 1f)
         }
         playerCore?.seekTo(target)
+    }
+
+    fun seekScrubbing(positionMs: Long) {
+        val player = playerCore?.player
+        val playerDur = player?.duration?.takeIf { it > 0 && it != C.TIME_UNSET } ?: _durationMs.value
+        val safeMax = if (playerDur > 1000L) (playerDur - 100L) else if (playerDur > 0L) playerDur else Long.MAX_VALUE
+        val target = positionMs.coerceIn(0L, safeMax)
+
+        if (!isScrubSeeking) {
+            isScrubSeeking = true
+            playerCore?.setScrubSeekMode(true)
+        }
+        _currentPositionMs.value = target
+        if (playerDur > 0) {
+            _progressFraction.value = (target.toFloat() / playerDur.toFloat()).coerceIn(0f, 1f)
+        }
+
+        val now = android.os.SystemClock.uptimeMillis()
+        pendingScrubRunnable?.let { mainHandler.removeCallbacks(it) }
+        val elapsed = now - lastScrubSeekDispatchMs
+        if (elapsed >= 95L) {
+            lastScrubSeekDispatchMs = now
+            playerCore?.seekTo(target)
+        } else {
+            val runnable = Runnable {
+                lastScrubSeekDispatchMs = android.os.SystemClock.uptimeMillis()
+                playerCore?.seekTo(target)
+            }
+            pendingScrubRunnable = runnable
+            mainHandler.postDelayed(runnable, (95L - elapsed).coerceAtLeast(16L))
+        }
+    }
+
+    fun finishScrubSeek(positionMs: Long) {
+        pendingScrubRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingScrubRunnable = null
+        isScrubSeeking = false
+        playerCore?.setScrubSeekMode(false)
+        seekTo(positionMs)
     }
 
     fun seekForward(deltaMs: Long = 10000L) {

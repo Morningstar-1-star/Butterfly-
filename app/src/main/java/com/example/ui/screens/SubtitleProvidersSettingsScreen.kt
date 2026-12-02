@@ -128,7 +128,7 @@ fun SubtitleProvidersSettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Automatic subtitle search & real-time sync across SubDL, OpenSubtitles, SubtitleCat & Bazarr with multi-language fallback.",
+                            text = "Automatic subtitle search & real-time sync across SubDL, OpenSubtitles, SubtitleCat & Bazarr with on-device SenseVoiceSmall + ML Kit live translation.",
                             modifier = Modifier.padding(10.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -136,6 +136,11 @@ fun SubtitleProvidersSettingsScreen(
                     }
                 }
             }
+        }
+
+        // 1.5 ON-DEVICE AI SUBTITLE & TRANSLATION MODEL MANAGER (1-TAP INSTALL / DELETE)
+        item {
+            SubtitleModelSettingsCard()
         }
 
         // 2. PREFERENCES & RANKING SECTION

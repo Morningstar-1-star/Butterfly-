@@ -166,6 +166,17 @@ object HomeFeedCacheManager {
                 val thumbUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() }
                 val providerId = obj.optString("providerId").takeIf { it.isNotBlank() }
                 if (id.isBlank() || title.isBlank()) continue
+                val provLower = providerId?.lowercase().orEmpty()
+                if (provLower == "rutube" || provLower == "4tube" || provLower == "torrent" || provLower == "jikan_anime") continue
+                if (id.startsWith("rutube:") || id.startsWith("torrent_")) continue
+                if ((provLower == "olamovies" || id.startsWith("olamovies::")) &&
+                    (title.trim() == "250" ||
+                        title.trim().equals("top 250", ignoreCase = true) ||
+                        Regex("""(?i)^[^\n]{1,40}\s+on\s+.+""").containsMatchIn(title.trim()) ||
+                        thumbUrl.isNullOrBlank())
+                ) {
+                    continue
+                }
                 if (uploaderName == "PureSpank Studio" || uploaderName == "SpankBang Premium") continue
                 if ((providerId == "spankbang" || id.startsWith("spankbang:")) &&
                     (thumbUrl.isNullOrBlank() || !thumbUrl.startsWith("http") || thumbUrl.contains("eporner.com"))
@@ -251,6 +262,14 @@ object HomeFeedCacheManager {
      */
     fun saveCachedFeed(context: Context, items: List<VideoItem>) {
         val cleanItems = items.filterNot {
+            val provLower = it.providerId?.lowercase().orEmpty()
+            provLower == "rutube" || provLower == "4tube" || provLower == "torrent" || provLower == "jikan_anime" ||
+            it.id.startsWith("rutube:") || it.id.startsWith("torrent_") ||
+            ((provLower == "olamovies" || it.id.startsWith("olamovies::")) &&
+                (it.title.trim() == "250" ||
+                    it.title.trim().equals("top 250", ignoreCase = true) ||
+                    Regex("""(?i)^[^\n]{1,40}\s+on\s+.+""").containsMatchIn(it.title.trim()) ||
+                    it.thumbnailUrl.isNullOrBlank())) ||
             it.uploaderName == "PureSpank Studio" ||
             it.uploaderName == "SpankBang Premium" ||
             ((it.providerId == "spankbang" || it.id.startsWith("spankbang:")) &&

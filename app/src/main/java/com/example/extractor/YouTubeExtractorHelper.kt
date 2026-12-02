@@ -506,24 +506,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isRutube = providerId == "rutube" || RutubeProvider.isRutubeIdentifier(urlOrId)
-        if (isRutube) {
-            val rtData = RutubeProvider.getStreamData(urlOrId, context)
-            if (rtData != null && rtData.availableStreamOptions.isNotEmpty()) {
-                Log.i(TAG, "Resolved via RutubeProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(rtData)
-            }
-            return@withContext ExtractionResult.Error(
-                ExtractorErrorDetails(
-                    ExtractorErrorType.NO_PLAYABLE_STREAMS,
-                    "RuTube stream unavailable",
-                    "Could not resolve RuTube video stream",
-                    "Try another video or mirror",
-                    urlOrId
-                )
-            )
-        }
-
         val isPornhub = providerId == "pornhub" || urlOrId.contains("pornhub.com") || urlOrId.contains("phncdn.com")
         if (isPornhub) {
             val pornhubData = PornhubProvider.getStreamData(urlOrId, context)
@@ -916,25 +898,6 @@ object YouTubeExtractorHelper {
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = BeegProvider.PROVIDER_ID)
-                    )
-                }
-            }
-        }
-
-        val is4Tube = providerId == "4tube" || urlOrId.contains("4tube.com") || urlOrId.startsWith("4tube:", ignoreCase = true)
-        if (is4Tube) {
-            val ftData = FourTubeProvider.getStreamData(urlOrId, context)
-            if (ftData != null) {
-                Log.i(TAG, "Resolved via FourTubeProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(ftData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing 4tube to YtDlpResolver for $urlOrId")
-                val clean4tId = urlOrId.substringAfter(":").trim('/')
-                val full4tUrl = if (urlOrId.startsWith("http")) urlOrId else if (clean4tId.startsWith("videos/")) "https://www.4tube.com/$clean4tId" else "https://www.4tube.com/videos/$clean4tId"
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, full4tUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = FourTubeProvider.PROVIDER_ID)
                     )
                 }
             }

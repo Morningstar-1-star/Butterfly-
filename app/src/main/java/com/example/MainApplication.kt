@@ -143,16 +143,8 @@ class MainApplication : Application() {
                         requestBuilder.header("Referer", "https://xhamster.com/")
                         requestBuilder.header("Origin", "https://xhamster.com")
                     }
-                    urlStr.contains("4tube.com") || urlStr.contains("f-cdn.com") || urlStr.contains("ttcache.com") -> {
-                        requestBuilder.header("Referer", "https://www.4tube.com/")
-                        requestBuilder.header("Origin", "https://www.4tube.com")
-                    }
                     urlStr.contains("eporner.com") || urlStr.contains("static-cluster") || urlStr.contains("static-sg-cdn") || urlStr.contains("static-ca-cdn") -> {
                         requestBuilder.header("Referer", "https://www.eporner.com/")
-                    }
-                    urlStr.contains("rutube.ru") || urlStr.contains("rtbcdn.ru") || urlStr.contains("rutubelist.ru") -> {
-                        requestBuilder.header("Referer", "https://rutube.ru/")
-                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("qpic.cn") || urlStr.contains("gtimg.cn") || urlStr.contains("gtimg.com") || urlStr.contains("v.qq.com") || urlStr.contains("wetv.vip") || urlStr.contains("myqcloud.com") -> {
                         requestBuilder.header("Referer", "https://v.qq.com/")

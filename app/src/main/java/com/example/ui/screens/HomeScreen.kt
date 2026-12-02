@@ -686,7 +686,6 @@ fun HomeScreen(
                                                             isWatchLater = watchLaterIds.contains(video.id),
                                                             isInQueue = queueIds.contains(video.id),
                                                             reaction = reaction,
-                                                            whyRecommended = video.recommendationReason,
                                                             onToggleLike = onToggleLikeAction,
                                                             onToggleDislike = onToggleDislikeAction,
                                                             modifier = Modifier.fillMaxWidth()
@@ -856,8 +855,6 @@ fun HomeScreen(
                     listOf("All", "Trending", "Top Rated", "HD Video", "New Releases", "Verified", "Amateur", "Lesbian", "Blowjob", "MILF", "Asian", "Popular")
                 } else if (activeProviderId == "txxx") {
                     listOf("All", "Top Rated", "Latest HD", "Full HD", "Most Popular", "Hardcore", "Amateur", "Verified", "Trending")
-                } else if (activeProviderId == "rutube") {
-                    listOf("All", "Music", "Movies", "Series", "Tech", "Gaming", "News", "Comedy", "Animals", "Travel")
                 } else {
                     buildSmartTags(activeContextTitle, searchQuery, recentSearches, adultContentEnabled)
                 }
@@ -925,16 +922,6 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = if (isSearchExpanded) Icons.Default.Close else Icons.Default.Search,
                                     contentDescription = if (isSearchExpanded) "Close Search" else "Search",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.navigateToScreen(AppScreen.SETTINGS) },
-                                modifier = Modifier.testTag("top_bar_settings_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = "Settings",
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -1082,14 +1069,13 @@ fun HomeScreen(
                                         buildList {
                                             add(Pair("all", "All Sources"))
                                             add(Pair("youtube", "YouTube"))
-                                            add(Pair("rutube", "RuTube"))
+                                            add(Pair("olamovies", "OlaMovies"))
                                             add(Pair("bilibili", "Bilibili"))
                                             add(Pair("tencent", "Tencent Video"))
                                             add(Pair("dailymotion", "Dailymotion"))
                                             add(Pair("archive_org", "Archive.org"))
-                                            add(Pair("torrent", "Cinema & Anime"))
                                             availableProviders
-                                                .filter { !viewModel.isAdultProviderId(it.id) && it.id !in setOf("all", "youtube", "rutube", "bilibili", "tencent", "dailymotion", "archive_org", "torrent") }
+                                                .filter { !viewModel.isAdultProviderId(it.id) && it.id !in setOf("all", "youtube", "olamovies", "rutube", "bilibili", "tencent", "dailymotion", "archive_org", "torrent") }
                                                 .forEach { add(Pair(it.id, it.name)) }
                                         }
                                     }

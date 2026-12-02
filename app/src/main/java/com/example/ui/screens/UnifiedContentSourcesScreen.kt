@@ -109,7 +109,7 @@ fun UnifiedContentSourcesScreen(
         val adultIds = setOf(
             "xnxx", "sextb", "supjav", "123av", "jav_all", "pornhub", "xvideos",
             "noodlemagazine", "tnaflix", "spankbang", "txxx",
-            "eporner", "hanime1", "xhamster", "beeg", "4tube", "rule34video"
+            "eporner", "hanime1", "xhamster", "beeg", "rule34video"
         )
         val defaultNormal = listOf(
             UnifiedSourceItem("youtube", "YouTube", SourcePillCategory.NORMAL, "Official YouTube Streams & Shorts via InnerTube API", enabledProviderIds.contains("youtube"), qualityTag = "4K / 1080p", icon = Icons.Outlined.PlayArrow),
@@ -117,8 +117,7 @@ fun UnifiedContentSourcesScreen(
             UnifiedSourceItem("bilibili", "Bilibili", SourcePillCategory.NORMAL, "Anime, gaming, creator streams & Danmaku community", enabledProviderIds.contains("bilibili"), qualityTag = "1080p 60FPS", icon = Icons.Outlined.Tv),
             UnifiedSourceItem("tencent", "Tencent Video (v.qq.com)", SourcePillCategory.NORMAL, "Official Chinese drama, anime, movies & VIP series with multi-bitrate HLS", enabledProviderIds.contains("tencent"), qualityTag = "1080p FHD", icon = Icons.Outlined.LiveTv),
             UnifiedSourceItem("dailymotion", "Dailymotion", SourcePillCategory.NORMAL, "Global news, trending videos & creator channels", enabledProviderIds.contains("dailymotion"), qualityTag = "1080p HD", icon = Icons.Outlined.VideoLibrary),
-            UnifiedSourceItem("archive_org", "Internet Archive", SourcePillCategory.NORMAL, "Public domain movies, educational broadcasts & historical media", enabledProviderIds.contains("archive_org") || enabledProviderIds.contains("archive"), qualityTag = "Direct MP4", icon = Icons.Outlined.AccountBalance),
-            UnifiedSourceItem("torrent", "Cinema & Anime (P2P / Cloud)", SourcePillCategory.NORMAL, "Movies, TV Series & Anime via Butterfly MediaServer", enabledProviderIds.contains("torrent"), qualityTag = "1080p / 4K", icon = Icons.Outlined.Movie)
+            UnifiedSourceItem("archive_org", "Internet Archive", SourcePillCategory.NORMAL, "Public domain movies, educational broadcasts & historical media", enabledProviderIds.contains("archive_org") || enabledProviderIds.contains("archive"), qualityTag = "Direct MP4", icon = Icons.Outlined.AccountBalance)
         )
         defaultNormal
     }
@@ -141,7 +140,6 @@ fun UnifiedContentSourcesScreen(
             UnifiedSourceItem("hanime1", "Hanime1", SourcePillCategory.ADULT, "Anime adult animation catalog & series", enabledProviderIds.contains("hanime1"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("xhamster", "XHamster", SourcePillCategory.ADULT, "XHamster high-speed video network", enabledProviderIds.contains("xhamster"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("beeg", "Beeg", SourcePillCategory.ADULT, "Clean modern design & direct MP4 streams", enabledProviderIds.contains("beeg"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("4tube", "4tube", SourcePillCategory.ADULT, "4tube & Fivetube video network", enabledProviderIds.contains("4tube"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("rule34video", "Rule34Video", SourcePillCategory.ADULT, "Animated 3D & 2D pop-culture adult animations", enabledProviderIds.contains("rule34video"), qualityTag = "1080p HD", icon = Icons.Default.Explicit)
         )
     }

@@ -220,12 +220,11 @@ fun SearchScreen(
         if (!adultContentEnabled) {
             val defaults = listOf(
                 ProviderSourceItemData("youtube", "YouTube", Icons.Default.PlayArrow, Color(0xFFFF0000)),
-                ProviderSourceItemData("rutube", "RuTube", Icons.Default.PlayArrow, Color(0xFF00A8E8)),
+                ProviderSourceItemData("olamovies", "OlaMovies", Icons.Default.Movie, Color(0xFF00C853)),
                 ProviderSourceItemData("bilibili", "Bilibili", Icons.Default.Tv, Color(0xFF00A1D6)),
                 ProviderSourceItemData("tencent", "Tencent Video", Icons.Default.Tv, Color(0xFF0052D9)),
                 ProviderSourceItemData("dailymotion", "Dailymotion", Icons.Default.Movie, Color(0xFF0066DC)),
-                ProviderSourceItemData("archive_org", "Archive.org", Icons.Default.Folder, Color(0xFF5D4037)),
-                ProviderSourceItemData("torrent", "Cinema & Anime", Icons.Default.Download, Color(0xFF7B1FA2))
+                ProviderSourceItemData("archive_org", "Archive.org", Icons.Default.Folder, Color(0xFF5D4037))
             )
             defaults.forEach { item ->
                 if (!processedIds.contains(item.id.lowercase())) {
@@ -402,6 +401,7 @@ fun SearchScreen(
                     data = chipData,
                     selected = isSelected,
                     onClick = {
+                        focusManager.clearFocus()
                         val newSource = if (isSelected && chipData.id != "ALL") "ALL" else chipData.id
                         viewModel.setSearchSourceProvider(newSource)
                     }
@@ -588,6 +588,14 @@ fun SearchScreen(
 
         // CONTENT AREA
         if (isSearching && searchResults.isEmpty()) {
+            val activeSourceLabel = remember(searchFilter.sourceProviderId, providerChips) {
+                val srcId = searchFilter.sourceProviderId
+                if (srcId.isBlank() || srcId.equals("ALL", ignoreCase = true)) {
+                    "video sources"
+                } else {
+                    providerChips.firstOrNull { it.id.equals(srcId, ignoreCase = true) }?.label ?: srcId
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -598,7 +606,7 @@ fun SearchScreen(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Searching across video sources...",
+                        text = "Searching $activeSourceLabel...",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1403,12 +1411,11 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
     return when (id.lowercase()) {
         "tencent" -> Triple("Tencent Video", Icons.Default.Tv, Color(0xFF0052D9))
         "youtube" -> Triple("YouTube", Icons.Default.PlayArrow, Color(0xFFFF0000))
-        "rutube", "rt" -> Triple("RuTube", Icons.Default.PlayArrow, Color(0xFF00A8E8))
+        "olamovies" -> Triple("OlaMovies", Icons.Default.Movie, Color(0xFF00C853))
         "bilibili" -> Triple("Bilibili", Icons.Default.Tv, Color(0xFF00A1D6))
         "tmdb_embed", "tmdb", "tmdb_movies" -> Triple("TMDB Movies", Icons.Default.Movie, Color(0xFF01B4E4))
         "tubitv", "tubi" -> Triple("Tubi TV", Icons.Default.Tv, Color(0xFFFA233B))
         "dailymotion" -> Triple("Dailymotion", Icons.Default.Movie, Color(0xFF0066DC))
-        "torrent" -> Triple("Torrent / Anime", Icons.Default.Download, Color(0xFF7B1FA2))
         "archive_org", "internet_archive" -> Triple("Archive.org", Icons.Default.Folder, Color(0xFF5D4037))
         "sonyliv" -> Triple("SonyLIV", Icons.Default.Tv, Color(0xFF003087))
         "hotstar" -> Triple("Hotstar", Icons.Default.Star, Color(0xFF001435))
@@ -1433,9 +1440,14 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
         "xvideos" -> Triple("XVideos", Icons.Default.Explicit, Color(0xFFD32F2F))
         "txxx" -> Triple("TXXX", Icons.Default.Explicit, Color(0xFFFF8F00))
         "eporner" -> Triple("Eporner", Icons.Default.Explicit, Color(0xFFC2185B))
-        "sextb" -> Triple("SEXТB", Icons.Default.Explicit, Color(0xFFE91E63))
+        "spankbang" -> Triple("SpankBang", Icons.Default.Explicit, Color(0xFFFF4081))
+        "sextb" -> Triple("SEXTB", Icons.Default.Explicit, Color(0xFFE91E63))
         "supjav" -> Triple("SupJav", Icons.Default.Explicit, Color(0xFFFF4081))
         "123av" -> Triple("123AV", Icons.Default.Explicit, Color(0xFF9C27B0))
+        "hanime1", "hanime" -> Triple("Hanime1", Icons.Default.Explicit, Color(0xFFE91E63))
+        "beeg" -> Triple("Beeg", Icons.Default.Explicit, Color(0xFFFF5252))
+        "rule34video", "rule34" -> Triple("Rule34Video", Icons.Default.Explicit, Color(0xFF66BB6A))
+        "noodlemagazine", "noodlemag" -> Triple("NoodleMagazine", Icons.Default.Explicit, Color(0xFFFF9800))
         "jav_all" -> Triple("All JAV", Icons.Default.Explicit, Color(0xFFE91E63))
         "apijav_server", "apijav" -> Triple("ApiJav", Icons.Default.Explicit, Color(0xFF8E24AA))
         "javinfo" -> Triple("JavInfo", Icons.Default.Explicit, Color(0xFF5E35B1))

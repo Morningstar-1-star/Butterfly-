@@ -231,6 +231,28 @@ fun ExploreScreen(
             },
             label = "explore_section_transition"
         ) { currentActiveSection ->
+            val handleExploreItemClick: (ExploreMediaItem) -> Unit = { item ->
+                if (item.id.startsWith("adult_video::")) {
+                    val parts = item.id.split("::")
+                    val providerId = parts.getOrNull(1) ?: "spankbang"
+                    val rawVideoId = parts.drop(2).joinToString("::")
+                    val videoItem = com.example.model.VideoItem(
+                        id = rawVideoId,
+                        title = item.title,
+                        thumbnailUrl = item.backdropUrl ?: item.posterUrl,
+                        uploaderName = item.overview.substringBefore(" • ").ifBlank { providerId.replaceFirstChar { it.uppercase() } },
+                        viewCount = 0L,
+                        durationSeconds = 0L,
+                        uploadDate = "Trending",
+                        description = item.overview,
+                        providerId = providerId
+                    )
+                    viewModel.playVideo(videoItem)
+                } else {
+                    selectedMediaForDetails = item
+                }
+            }
+
             if (currentActiveSection != null) {
                 // ==================== CATEGORY GRID SCREEN ====================
                 CategoryGridView(
@@ -239,7 +261,7 @@ fun ExploreScreen(
                     bottomPadding = bottomPadding,
                     isSaved = { id -> viewModel.isExploreMediaSaved(id) },
                     onBack = { activeCategorySection = null },
-                    onCardClick = { item -> selectedMediaForDetails = item },
+                    onCardClick = { item -> handleExploreItemClick(item) },
                     onSaveClick = { item -> viewModel.toggleSaveExploreMedia(item) }
                 )
             } else {
@@ -273,13 +295,17 @@ fun ExploreScreen(
                                 HeroSpotlightCarousel(
                                     items = heroItems,
                                     isSaved = { id -> viewModel.isExploreMediaSaved(id) },
-                                    onCardClick = { item -> selectedMediaForDetails = item },
+                                    onCardClick = { item -> handleExploreItemClick(item) },
                                     onSaveClick = { item -> viewModel.toggleSaveExploreMedia(item) },
                                     onWatchClick = { item ->
-                                        val searchQ = "${item.title} trailer"
-                                        viewModel.updateSearchQuery(searchQ)
-                                        viewModel.performSearch(searchQ)
-                                        viewModel.navigateToScreen(AppScreen.HOME)
+                                        if (item.id.startsWith("adult_video::")) {
+                                            handleExploreItemClick(item)
+                                        } else {
+                                            val searchQ = "${item.title} trailer"
+                                            viewModel.updateSearchQuery(searchQ)
+                                            viewModel.performSearch(searchQ)
+                                            viewModel.navigateToScreen(AppScreen.HOME)
+                                        }
                                     }
                                 )
                             }
@@ -352,7 +378,7 @@ fun ExploreScreen(
                                                 ExplorePosterCard(
                                                     item = mediaItem,
                                                     isSaved = isSaved,
-                                                    onCardClick = { selectedMediaForDetails = mediaItem },
+                                                    onCardClick = { handleExploreItemClick(mediaItem) },
                                                     onSaveClick = { viewModel.toggleSaveExploreMedia(mediaItem) }
                                                 )
                                             }
@@ -466,29 +492,47 @@ fun ExploreScreen(
                     },
                     onToggleSave = { viewModel.toggleSaveExploreMedia(displayItem) },
                     onPlay = {
-                        val isJav = adultEnabled || displayItem.source == ExploreSource.JAVINIZER || displayItem.mediaType == ExploreMediaType.JAV || displayItem.mediaType == ExploreMediaType.UNCENSORED || displayItem.mediaType == ExploreMediaType.HENTAI
-                        if (isJav) {
-                            val codeOrTitle = displayItem.tagline ?: com.example.metadata.JavIdParser.parse(displayItem.id) ?: com.example.metadata.JavIdParser.parse(displayItem.title) ?: displayItem.title
-                            selectedMediaForDetails = null
-                            resolvedMediaDetails = null
-                            viewModel.updateSearchQuery(codeOrTitle)
-                            viewModel.performSearch(codeOrTitle)
-                            viewModel.navigateToScreen(AppScreen.HOME)
-                        } else {
-                            val tmdbId = displayItem.tmdbId ?: displayItem.id
-                            val prefix = if (displayItem.mediaType == ExploreMediaType.TV || displayItem.mediaType == ExploreMediaType.ANIME) "tmdb_tv_" else "tmdb_movie_"
-                            val playId = if (tmdbId.startsWith("tmdb_")) tmdbId else "$prefix$tmdbId"
+                        if (displayItem.id.startsWith("adult_video::")) {
+                            val parts = displayItem.id.split("::", limit = 3)
+                            val providerId = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: displayItem.tagline ?: "spankbang"
+                            val videoId = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: displayItem.originalTitle ?: displayItem.id
                             val videoItem = com.example.model.VideoItem(
-                                id = playId,
+                                id = videoId,
                                 title = displayItem.title,
-                                uploaderName = displayItem.studio ?: displayItem.director ?: "TMDB • Butterfly MediaServer",
+                                uploaderName = displayItem.studio ?: providerId,
                                 thumbnailUrl = displayItem.backdropUrl ?: displayItem.posterUrl,
-                                providerId = "tmdb",
+                                providerId = providerId,
+                                previewThumbnails = displayItem.screenshots,
                                 description = displayItem.overview
                             )
                             selectedMediaForDetails = null
                             resolvedMediaDetails = null
-                            viewModel.playVideo(videoIdOrUrl = playId, providerIdHint = "tmdb", initialItem = videoItem)
+                            viewModel.playVideo(videoIdOrUrl = videoId, providerIdHint = providerId, initialItem = videoItem)
+                        } else {
+                            val isJav = adultEnabled || displayItem.source == ExploreSource.JAVINIZER || displayItem.mediaType == ExploreMediaType.JAV || displayItem.mediaType == ExploreMediaType.UNCENSORED || displayItem.mediaType == ExploreMediaType.HENTAI
+                            if (isJav) {
+                                val codeOrTitle = displayItem.tagline ?: com.example.metadata.JavIdParser.parse(displayItem.id) ?: com.example.metadata.JavIdParser.parse(displayItem.title) ?: displayItem.title
+                                selectedMediaForDetails = null
+                                resolvedMediaDetails = null
+                                viewModel.updateSearchQuery(codeOrTitle)
+                                viewModel.performSearch(codeOrTitle)
+                                viewModel.navigateToScreen(AppScreen.HOME)
+                            } else {
+                                val tmdbId = displayItem.tmdbId ?: displayItem.id
+                                val prefix = if (displayItem.mediaType == ExploreMediaType.TV || displayItem.mediaType == ExploreMediaType.ANIME) "tmdb_tv_" else "tmdb_movie_"
+                                val playId = if (tmdbId.startsWith("tmdb_")) tmdbId else "$prefix$tmdbId"
+                                val videoItem = com.example.model.VideoItem(
+                                    id = playId,
+                                    title = displayItem.title,
+                                    uploaderName = displayItem.studio ?: displayItem.director ?: "TMDB • Butterfly MediaServer",
+                                    thumbnailUrl = displayItem.backdropUrl ?: displayItem.posterUrl,
+                                    providerId = "tmdb",
+                                    description = displayItem.overview
+                                )
+                                selectedMediaForDetails = null
+                                resolvedMediaDetails = null
+                                viewModel.playVideo(videoIdOrUrl = playId, providerIdHint = "tmdb", initialItem = videoItem)
+                            }
                         }
                     },
                     onPlayTrailer = { trailerKey ->

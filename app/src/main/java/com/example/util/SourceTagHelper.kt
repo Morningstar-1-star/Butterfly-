@@ -40,7 +40,7 @@ object SourceTagHelper {
 
         // 2. Strict non-YouTube platform exclusions (protect native providers from false YouTube tags)
         if (pid == "tencent" || pid == "vqq" || pid == "qq" ||
-            pid == "bilibili" || pid == "dailymotion" || pid == "rutube" || pid == "vimeo" ||
+            pid == "bilibili" || pid == "dailymotion" || pid == "vimeo" ||
             pid == "twitch" || pid == "bigo" || pid == "bigolive" ||
             pid == "olamovies" || pid == "ola" ||
             pid == "bunkr" || pid == "mega" || pid == "telegram" ||
@@ -77,7 +77,6 @@ object SourceTagHelper {
             vid.startsWith("xh_", ignoreCase = true) ||
             vid.startsWith("spankbang:", ignoreCase = true) ||
             vid.startsWith("tnaflix:", ignoreCase = true) ||
-            vid.startsWith("4tube:", ignoreCase = true) ||
             vid.startsWith("archive_", ignoreCase = true) ||
             vid.startsWith("tmdb_", ignoreCase = true) ||
             vid.startsWith("anilist_", ignoreCase = true) ||
@@ -89,7 +88,6 @@ object SourceTagHelper {
 
         if (vidLower.contains("bilibili.com") ||
             vidLower.contains("dailymotion.com") ||
-            vidLower.contains("rutube.ru") ||
             vidLower.contains("vimeo.com") ||
             vidLower.contains("twitch.tv") ||
             vidLower.contains("archive.org") ||
@@ -208,17 +206,6 @@ object SourceTagHelper {
                 backgroundColor = bgColor,
                 contentColor = contentColor,
                 providerIdKey = "bilibili"
-            )
-        }
-
-        // RuTube
-        if (pid == "rutube" || vid.contains("rutube.ru") || vid.startsWith("rutube:") || thumb.contains("rtbcdn.ru")) {
-            val (bgColor, contentColor) = getBrandColors("RuTube")
-            return SourceBadge(
-                name = "RuTube",
-                backgroundColor = bgColor,
-                contentColor = contentColor,
-                providerIdKey = "rutube"
             )
         }
 
@@ -352,7 +339,6 @@ object SourceTagHelper {
             pid == "noodlemagazine" || pid == "noodlemag" -> "NoodleMag"
             pid == "hanime1" || pid == "hanime" -> "Hanime"
             pid == "beeg" -> "Beeg"
-            pid == "4tube" -> "4Tube"
             pid == "rule34video" -> "Rule34"
             pid == "123av" || pid == "javplayer" -> "123AV"
             pid == "jav_all" || pid == "all_jav" || pid == "javbus" || pid == "javapi" || pid == "javdex" -> "JAV"
@@ -397,7 +383,6 @@ object SourceTagHelper {
             vid.startsWith("eporner:") || vid.contains("eporner.com") -> "Eporner"
             vid.startsWith("spankbang:") || vid.contains("spankbang.com") -> "SpankBang"
             vid.startsWith("tnaflix:") || vid.contains("tnaflix.com") -> "TNAFlix"
-            vid.startsWith("4tube:") || vid.contains("4tube.com") -> "4Tube"
             vid.startsWith("ph_") || vid.contains("pornhub.com") -> "Pornhub"
             vid.startsWith("xv_") || vid.contains("xvideos.com") -> "XVideos"
             vid.startsWith("xh_") || vid.contains("xhamster.com") -> "xHamster"
@@ -468,7 +453,6 @@ object SourceTagHelper {
             s.contains("sonyliv") -> "sonyliv"
             s.contains("hotstar") -> "hotstar"
             s.contains("dailymotion") -> "dailymotion"
-            s.contains("rutube") -> "rutube"
             s.contains("twitch") -> "twitch"
             s.contains("bilibili") -> "bilibili"
             s.contains("tencent") -> "tencent"
@@ -522,7 +506,6 @@ object SourceTagHelper {
             s.contains("crunchyroll") -> Pair(Color(0xFFF47521), Color.White) // Crunchyroll Brand Orange
             s.contains("sonyliv") -> Pair(Color(0xFF4A148C), Color.White)     // SonyLIV Brand Royal Purple
             s.contains("dailymotion") -> Pair(Color(0xFF0066DC), Color.White)
-            s.contains("rutube") -> Pair(Color(0xFF001C3D), Color(0xFFFF3B30))
             s.contains("twitch") -> Pair(Color(0xFF9146FF), Color.White)
             s.contains("bigo") -> Pair(Color(0xFF00B0FF), Color.White)
             s.contains("bilibili") -> Pair(Color(0xFF00AEEC), Color.White)
@@ -580,7 +563,6 @@ object SourceTagHelper {
             s.contains("noodlemag") -> Pair(Color(0xFF880E4F), Color.White)
             s.contains("hanime") -> Pair(Color(0xFFFF4081), Color.White)
             s.contains("beeg") -> Pair(Color(0xFFFB8C00), Color.White)
-            s.contains("4tube") -> Pair(Color(0xFF00B0FF), Color.White)
             s.contains("rule34") -> Pair(Color(0xFF43A047), Color.White)
             s.contains("123av") -> Pair(Color(0xFF9C27B0), Color.White)
             s.contains("jav") -> Pair(Color(0xFF7B1FA2), Color.White)
@@ -620,10 +602,6 @@ object SourceTagHelper {
         }
         if ((target == "dailymotion" || target == "dm") &&
             (pId == "dailymotion" || pId == "dm")) {
-            return true
-        }
-        if ((target == "rutube" || target == "rt") &&
-            (pId == "rutube" || pId == "rt")) {
             return true
         }
         if ((target == "hotstar" || target == "jiohotstar" || target == "hotstarseries") &&
@@ -702,7 +680,7 @@ object SourceTagHelper {
         "eporner", "spankbang",
         "tnaflix", "txxx", "noodlemagazine", "noodlemag",
         "hanime1", "hanime",
-        "beeg", "4tube", "rule34video", "123av", "javplayer",
+        "beeg", "rule34video", "123av", "javplayer",
         "jav_all", "all_jav", "javbus", "javapi", "javdex", "sextb", "supjav"
     )
 

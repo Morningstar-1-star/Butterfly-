@@ -34,7 +34,7 @@ object AdultChannelExtractor {
         val urlLower = (channelUrlOrId ?: "").lowercase()
         val adultKeywords = listOf(
             "eporner", "pornhub", "xvideos", "xhamster",
-            "4tube", "beeg", "rule34video", "brazzers",
+            "beeg", "rule34video", "brazzers",
             "naughtyamerica", "vixen", "realitykings", "mofos", "bangbros",
             "evilangel", "wicked", "blacked", "tushy", "slr", "vrporn"
         )
@@ -80,12 +80,6 @@ object AdultChannelExtractor {
         // 5. Beeg Channel / Performer Hub
         if (urlLower.contains("beeg") || nameLower.contains("beeg")) {
             val details = fetchBeegChannel(cleanName, fallbackAvatar, channelUrlOrId)
-            if (details != null && details.videos.isNotEmpty()) return@withContext details
-        }
-
-        // 6. 4Tube Channel
-        if (urlLower.contains("4tube") || nameLower.contains("4tube")) {
-            val details = fetchFourTubeChannel(cleanName, fallbackAvatar, channelUrlOrId)
             if (details != null && details.videos.isNotEmpty()) return@withContext details
         }
 
@@ -383,51 +377,6 @@ object AdultChannelExtractor {
             )
         } catch (e: Exception) {
             Log.w(TAG, "fetchXHamsterChannel error: ${e.message}")
-        }
-        return null
-    }
-
-    private suspend fun fetchFourTubeChannel(
-        channelName: String,
-        fallbackAvatar: String?,
-        channelUrlOrId: String?
-    ): ChannelDetails? {
-        try {
-            val videoList = mutableListOf<VideoItem>()
-            var creatorName = channelName
-            var avatarUrl = fallbackAvatar
-            var subscriberText = "4Tube Verified Creator"
-            var description = "Official creator releases and channel uploads on 4Tube."
-
-            val slug = channelUrlOrId?.substringAfterLast("/")?.substringBefore("?") ?: channelName.trim().lowercase().replace(" ", "-")
-
-            // Fetch real creator videos from 4Tube
-            val fourTubeVideos = FourTubeProvider.getCreatorVideos(slug, limit = 50)
-            videoList.addAll(fourTubeVideos)
-
-            if (videoList.isEmpty()) {
-                val query = if (channelName.equals("4Tube", ignoreCase = true)) "popular" else channelName
-                videoList.addAll(FourTubeProvider.search(query, limit = 40))
-            }
-
-            val brand = com.example.util.ChannelLogoHelper.getBrandInfo(creatorName, avatarUrl)
-            val realAvatar = avatarUrl
-                ?: videoList.firstOrNull { !it.uploaderAvatarUrl.isNullOrBlank() }?.uploaderAvatarUrl
-                ?: brand.logoUrls.firstOrNull()
-
-            return ChannelDetails(
-                channelId = "ft_${creatorName.lowercase().replace("[^a-z0-9]".toRegex(), "")}",
-                name = creatorName,
-                handle = "@${creatorName.replace(" ", "").lowercase()}",
-                avatarUrl = realAvatar,
-                subscriberCount = subscriberText,
-                videoCount = "${videoList.size}+ Videos",
-                description = description,
-                isSubscribed = false,
-                videos = videoList
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchFourTubeChannel error: ${e.message}")
         }
         return null
     }

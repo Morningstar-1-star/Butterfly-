@@ -74,76 +74,34 @@ object Hanime1Provider {
     private const val STREAM_CACHE_TTL_MS = 10 * 60 * 1000L // 10 minutes
 
     fun cleanHanimeTitle(rawTitle: String, slugOrId: String = ""): String {
-        if (rawTitle.isBlank() && slugOrId.isBlank()) return "Hanime Anime OVA (1080p HD)"
-
-        var clean = org.jsoup.parser.Parser.unescapeEntities(rawTitle, false)
+        val unescaped = org.jsoup.parser.Parser.unescapeEntities(rawTitle, false)
             .replace(Regex("(?i)\\s*-\\s*Hanime1\\.(?:me|com|org|co)\\s*.*"), "")
             .replace(Regex("(?i)\\b(?:hanime1|hanime)\\.me\\b"), "")
             .replace(Regex("(?i)\\b(?:hanime1|hanime)\\.tv\\b"), "")
-            .trim()
-
-        // 1. Anime Term Translations (Japanese / Chinese -> Clean English)
-        val animeTranslations = listOf(
-            Regex("""(?i)(?:中文字幕|中文|字幕|Chinese Sub|Chs|Vietsub)""") to "English Sub",
-            Regex("""(?i)(?:無修正|無碼|Uncensored Leaked|Uncensored)""") to "Uncensored",
-            Regex("""(?i)(?:有碼|有修正|Censored)""") to "HD",
-            Regex("""(?i)(?:完全版|全編|Full Version|Complete)""") to "Complete Edition",
-            Regex("""(?i)(?:特別編|特別版|Special)""") to "Special OVA",
-            Regex("""(?i)(?:第0?1話|第0?1集|第0?1巻|Ep(?:isode)?\s*0?1)""") to "Episode 1",
-            Regex("""(?i)(?:第0?2話|第0?2集|第0?2巻|Ep(?:isode)?\s*0?2)""") to "Episode 2",
-            Regex("""(?i)(?:第0?3話|第0?3集|第0?3巻|Ep(?:isode)?\s*0?3)""") to "Episode 3",
-            Regex("""(?i)(?:第0?4話|第0?4集|第0?4巻|Ep(?:isode)?\s*0?4)""") to "Episode 4",
-            Regex("""(?i)(?:第0?5話|第0?5集|第0?5巻|Ep(?:isode)?\s*0?5)""") to "Episode 5",
-            Regex("""(?i)(?:第0?6話|第0?6集|第0?6巻|Ep(?:isode)?\s*0?6)""") to "Episode 6",
-            Regex("""(?i)(?:總集篇|総集編|傑作選)""") to "Greatest Hits Special",
-            Regex("""(?i)(?:前篇|前編)""") to "Part 1",
-            Regex("""(?i)(?:後篇|後編)""") to "Part 2",
-            Regex("""(?i)(?:劇場版|Movie)""") to "The Movie",
-            Regex("""(?i)(?:草野優衣、居残りレッスン♡)""") to "Yui Kusano - After School Lesson",
-            Regex("""(?i)(?:溢れて零れる)""") to "Overflowing Passion",
-            Regex("""(?i)(?:学園で時間よ止まれ)""") to "Time Stop in High School",
-            Regex("""(?i)(?:彼女×彼女×彼女)""") to "Kanojo x Kanojo x Kanojo",
-            Regex("""(?i)(?:異世界ハーレム物語)""") to "Isekai Harem Monogatari",
-            Regex("""(?i)(?:ランス)""") to "Rance",
-            Regex("""(?i)(?:万華鏡)""") to "Kaleidoscope",
-            Regex("""(?i)(?:対魔忍)""") to "Taimanin"
-        )
-        for ((p, r) in animeTranslations) {
-            clean = clean.replace(p, " $r ")
-        }
-
-        // 2. Clean out Asian brackets and special formatting
-        clean = clean
-            .replace(Regex("""[【】「」『』《》〈〉［］（）]"""), " ")
-            .replace(Regex("""[\u0E00-\u0E7F]"""), " ") // Thai
-            .replace(Regex("""[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]"""), " ") // CJK ideographs
-            .replace(Regex("""[\u3040-\u309F\u30A0-\u30FF]"""), " ") // Hiragana & Katakana
-            .replace(Regex("""[\uAC00-\uD7AF\u1100-\u11FF]"""), " ") // Hangul
-            .replace(Regex("""[\u0400-\u04FF]"""), " ") // Cyrillic
             .replace(Regex("""\s+"""), " ")
-            .replace(Regex("""\[\s*\]"""), "")
-            .replace(Regex("""\(\s*\)"""), "")
-            .replace(Regex("""\s*[-–—_|,:]\s*"""), " ")
-            .replace(Regex("""^[\s,-]+|[\s,-]+$"""), "")
             .trim()
 
-        // 3. Fallback to slug if Latin letters are scarce
-        val latinLetters = clean.filter { it.isLetter() }
-        if (latinLetters.length < 4) {
-            val slugWords = slugOrId
-                .replace(Regex("""(?i)(?:https?://|hanime1\.me|hanime\.tv|watch|v=|\.html|\d{5,})"""), " ")
-                .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-                .split(" ")
-                .filter { it.length > 2 && it.matches(Regex("""^[A-Za-z]+$""")) }
-
-            clean = if (slugWords.isNotEmpty()) {
-                slugWords.take(5).joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } } + " - Episode 1 (1080p HD)"
-            } else {
-                "Hanime Exclusive Anime Special (1080p Full HD)"
-            }
+        if (unescaped.length >= 2 && !unescaped.equals("Hanime", ignoreCase = true)) {
+            return unescaped
         }
 
-        return clean.ifBlank { "Hanime Anime Feature (1080p HD)" }
+        val mappedSlug = HanimeHandshakeExtractor.ID_TO_SLUG_MAP[slugOrId.removePrefix("hanime1:")]
+            ?: slugOrId
+        val slugWords = mappedSlug
+            .removePrefix("hanimetv:")
+            .removePrefix("hanime1:")
+            .replace("-", " ")
+            .replace("_", " ")
+            .trim()
+            .split(Regex("""\s+"""))
+            .filter { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
+            .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+
+        return if (slugWords.length >= 3) {
+            slugWords
+        } else {
+            ""
+        }
     }
 
     fun extractVideoId(raw: String): String {
@@ -716,47 +674,60 @@ object Hanime1Provider {
         val items = mutableListOf<VideoItem>()
         val seenIds = mutableSetOf<String>()
         try {
-            val doc = Jsoup.parse(html)
-            val cards = doc.select(".video-item-container, .horizontal-card, .home-rows-videos-div, .search-result-video-card, .card-mobile-panel, .video-card, .col-xs-6, .col-md-3, .col-lg-2, .card, .video-item, div.load-content, a.icon-hover, .content-padding-responsive a")
+            val doc = Jsoup.parse(html, baseUrl)
+            val watchLinks = doc.select("a[href*='watch?v='], a[href*='/watch/']")
 
-            for (card in cards) {
+            for (linkEl in watchLinks) {
                 if (items.size >= limit) break
-                val linkEl = if (card.tagName() == "a" && (card.attr("href").contains("watch?v=") || card.attr("href").contains("/watch/"))) {
-                    card
-                } else {
-                    card.select("a.video-link, a[href*='watch?v='], a[href*='/watch/'], a.icon-hover").firstOrNull() ?: card.select("a").firstOrNull()
-                } ?: continue
-
-                val href = linkEl.attr("href")
+                val href = linkEl.attr("href").trim()
                 val videoId = extractVideoId(href)
                 if (videoId.isBlank() || seenIds.contains(videoId)) continue
 
-                var rawTitle = card.select(".title, .home-rows-video-title, .video-title, h5, h4, .search-result-video-title").text().trim()
-                if (rawTitle.isBlank()) rawTitle = card.attr("title").trim()
-                if (rawTitle.isBlank()) rawTitle = linkEl.attr("title").trim()
-                val title = cleanHanimeTitle(rawTitle, videoId)
+                val card = linkEl.closest(
+                    ".video-item-container, .horizontal-card, .home-rows-videos-div, .search-result-video-card, .card-mobile-panel, .video-card, .search-doujin-videos, .multiple-link-wrapper, .video-item, .col-xs-6"
+                ) ?: linkEl.parent() ?: linkEl
 
-                val imgEl = card.select("img.main-thumb, img").firstOrNull()
-                var thumb = listOf(
-                    imgEl?.attr("data-src") ?: "",
-                    imgEl?.attr("data-original") ?: "",
-                    imgEl?.attr("data-lazy") ?: "",
-                    imgEl?.attr("src") ?: ""
-                ).firstOrNull {
-                    it.isNotBlank() &&
-                        !it.startsWith("data:image", ignoreCase = true) &&
-                        !it.contains("placeholder", ignoreCase = true) &&
-                        !it.endsWith("blank.gif", ignoreCase = true)
-                } ?: ""
+                var rawTitle = card.select(
+                    ".title, .home-rows-video-title, .home-rows-videos-title, .card-mobile-title, .video-title, h5, h4, .search-result-video-title"
+                ).text().trim()
+                if (rawTitle.isBlank()) rawTitle = linkEl.attr("title").trim()
+                if (rawTitle.isBlank()) rawTitle = card.attr("title").trim()
+                if (rawTitle.isBlank()) rawTitle = card.selectFirst("img[alt]")?.attr("alt")?.trim().orEmpty()
+
+                val title = cleanHanimeTitle(rawTitle, videoId)
+                if (title.isBlank()) continue
+
+                var thumb = ""
+                for (imgEl in card.select("img")) {
+                    val candidate = listOf(
+                        imgEl.attr("data-src"),
+                        imgEl.attr("data-original"),
+                        imgEl.attr("data-lazy"),
+                        imgEl.attr("src")
+                    ).firstOrNull {
+                        it.isNotBlank() &&
+                            !it.startsWith("data:image", ignoreCase = true) &&
+                            !it.contains("placeholder", ignoreCase = true) &&
+                            !it.contains("avatar", ignoreCase = true) &&
+                            !it.contains("logo", ignoreCase = true) &&
+                            !it.endsWith("blank.gif", ignoreCase = true)
+                    }.orEmpty().trim()
+                    if (candidate.isNotBlank()) {
+                        thumb = candidate
+                        break
+                    }
+                }
                 if (thumb.startsWith("//")) thumb = "https:$thumb"
                 else if (thumb.startsWith("/") && !thumb.startsWith("http")) thumb = "$baseUrl$thumb"
-                if (thumb.isBlank()) {
+                if (thumb.isBlank() && HanimeHandshakeExtractor.ID_TO_SLUG_MAP.containsKey(videoId)) {
                     thumb = HanimeHandshakeExtractor.getCoverForSlug(HanimeHandshakeExtractor.resolveSlug(videoId))
                 }
+                if (thumb.isBlank() || !thumb.startsWith("http")) continue
 
-                val duration = card.select(".duration, .video-duration, .time").text().trim()
+                val duration = card.select(".duration, .card-mobile-duration, .video-duration, .time").text().trim()
                 val durationSec = parseDurationToSeconds(duration)
-                val studio = card.select(".home-rows-video-artist, .artist, .user-name, .sub-title").text().trim().ifBlank { "Hanime Animation" }
+                val studio = card.select(".home-rows-video-artist, .card-mobile-user, .artist, .user-name, .sub-title")
+                    .text().trim().ifBlank { "Hanime" }
 
                 seenIds.add(videoId)
                 items.add(
@@ -765,63 +736,14 @@ object Hanime1Provider {
                         title = title,
                         uploaderName = studio,
                         uploaderAvatarUrl = null,
-                        viewCount = 240_000L,
-                        uploadDate = "Hanime",
-                        durationSeconds = if (durationSec > 0) durationSec else 1380L,
+                        viewCount = 0L,
+                        uploadDate = "",
+                        durationSeconds = durationSec,
                         thumbnailUrl = thumb,
                         providerId = PROVIDER_ID,
-                        description = title
+                        description = "$title • $studio"
                     )
                 )
-            }
-
-            // Regex parsing fallback to capture all watch items
-            if (items.isEmpty()) {
-                val pattern = Pattern.compile("""<a[^>]+href=["']([^"']*(?:watch\?v=|\/watch\/)([a-zA-Z0-9_-]+))["'][^>]*>(.*?)</a>""", Pattern.DOTALL)
-                val matcher = pattern.matcher(html)
-                while (matcher.find()) {
-                    if (items.size >= limit) break
-                    val vidId = matcher.group(2) ?: continue
-                    val inner = matcher.group(3) ?: ""
-                    if (seenIds.contains(vidId) || vidId.contains(".")) continue
-
-                    val thumbMatcher = Pattern.compile("""<img[^>]+(?:src|data-src|data-original)=["']([^"']+)["']""").matcher(inner)
-                    var thumb = if (thumbMatcher.find()) thumbMatcher.group(1) ?: "" else ""
-                    if (thumb.startsWith("//")) thumb = "https:$thumb"
-                    else if (thumb.startsWith("/") && !thumb.startsWith("http")) thumb = "$baseUrl$thumb"
-                    if (thumb.isBlank()) {
-                        thumb = HanimeHandshakeExtractor.getCoverForSlug(HanimeHandshakeExtractor.resolveSlug(vidId))
-                    }
-
-                    val titleMatcher = Pattern.compile("""<div[^>]+class=["'][^"']*title[^"']*["'][^>]*>(.*?)</div>""", Pattern.DOTALL).matcher(inner)
-                    val rawTitle = if (titleMatcher.find()) {
-                        titleMatcher.group(1)?.replace(Regex("<[^>]+>"), "")?.trim() ?: ""
-                    } else {
-                        inner.replace(Regex("<[^>]+>"), " ").trim().replace(Regex("""^\d{1,2}:\d{2}(?::\d{2})?\s*"""), "").trim()
-                    }
-                    val title = cleanHanimeTitle(rawTitle, vidId)
-
-                    val durMatcher = Pattern.compile("""<div[^>]+class=["'][^"']*duration[^"']*["'][^>]*>(.*?)</div>""", Pattern.DOTALL).matcher(inner)
-                    val dur = if (durMatcher.find()) durMatcher.group(1)?.trim() ?: "" else ""
-                    val durationSec = parseDurationToSeconds(dur)
-
-                    val uploader = "Hanime Studio"
-                    val desc = "Animation Studio: $uploader\nQuality: 1080p Full HD Uncut Anime OVA"
-
-                    seenIds.add(vidId)
-                    items.add(
-                        VideoItem(
-                            id = vidId,
-                            title = title,
-                            uploaderName = uploader,
-                            uploaderUrl = "hanime1_studio",
-                            thumbnailUrl = thumb,
-                            durationSeconds = if (durationSec > 0) durationSec else 1440L,
-                            providerId = PROVIDER_ID,
-                            description = desc
-                        )
-                    )
-                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "parseAnimeList error: ${e.message}")

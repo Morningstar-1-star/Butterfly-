@@ -106,12 +106,6 @@ object LanguageFilterHelper {
      * Check if a video item is in one of the allowed languages (English, Hindi, Chinese, Japanese).
      */
     fun isAllowedVideoItem(item: VideoItem): Boolean {
-        val pid = (item.providerId ?: "").lowercase().trim()
-        val idLower = item.id.lowercase()
-        if (pid == "rutube" || idLower.contains("rutube.ru") || idLower.startsWith("rutube:")) {
-            return true
-        }
-
         // 1. Check title for disallowed scripts & regional news spam keywords
         if (hasDisallowedScript(item.title)) {
             return false
@@ -132,7 +126,6 @@ object LanguageFilterHelper {
      * General metadata check.
      */
     fun isAllowed(title: String?, uploaderName: String? = null, providerId: String? = null): Boolean {
-        if (providerId.equals("rutube", ignoreCase = true)) return true
         if (hasDisallowedScript(title) || hasDisallowedScript(uploaderName)) return false
         if (containsDisallowedKeywords(title) || containsDisallowedKeywords(uploaderName)) return false
         return true

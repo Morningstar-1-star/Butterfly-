@@ -36,7 +36,7 @@ object UniversalSearchSuggestionEngine {
         val lower = providerId.lowercase()
         return lower in setOf(
             "eporner", "spankbang", "xnxx", "pornhub", "xvideos",
-            "xhamster", "beeg", "hanime1", "4tube",
+            "xhamster", "beeg", "hanime1",
             "rule34video", "tnaflix", "noodlemagazine", "txxx",
             "supjav", "123av", "jav_all", "sextb"
         )

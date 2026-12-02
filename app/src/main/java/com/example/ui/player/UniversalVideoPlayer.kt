@@ -628,7 +628,12 @@ fun UniversalVideoPlayer(
                             } else if (isDraggingHorizontally) {
                                 if (enableSlideToSeek) {
                                     val totalWidth = size.width.toFloat().coerceAtLeast(100f)
-                                    val durationMs = GlobalPlayerManager.durationMs.value.coerceAtLeast(1L)
+                                    val fallbackDur = (previewItem?.durationSeconds?.takeIf { it > 0L }?.times(1000L))
+                                        ?: com.example.model.parseDurationToSeconds(previewItem?.displayDuration).takeIf { it > 0L }?.times(1000L)
+                                        ?: 0L
+                                    val durationMs = GlobalPlayerManager.durationMs.value.takeIf { it > 0L }
+                                        ?: fallbackDur.takeIf { it > 0L }
+                                        ?: 1L
                                     val maxSweepSecs = (durationMs / 1000L * 0.25f).coerceIn(30f, 240f)
                                     val deltaSecs = ((accumulatedDx / totalWidth) * maxSweepSecs).toLong()
                                     val targetPos = (dragStartPosMs + (deltaSecs * 1000L)).coerceIn(0L, durationMs)
@@ -638,6 +643,7 @@ fun UniversalVideoPlayer(
                                     }
                                     slideSeekTargetMs = targetPos
                                     slideSeekDeltaSecs = deltaSecs
+                                    GlobalPlayerManager.seekScrubbing(targetPos)
                                 }
                             } else if (isDraggingVertically && !isSwipingUpForLandscapeRelated) {
                                 // Volume and Brightness gestures (guarded by Swipe Controls setting)
@@ -753,7 +759,7 @@ fun UniversalVideoPlayer(
                         if (isDraggingHorizontally && slideSeekTargetMs != null) {
                             val targetMs = slideSeekTargetMs!!
                             val sign = if (slideSeekDeltaSecs >= 0) "+" else ""
-                            GlobalPlayerManager.seekTo(targetMs)
+                            GlobalPlayerManager.finishScrubSeek(targetMs)
                             seekNoticeText = "$sign${slideSeekDeltaSecs}s (${formatVideoTimestamp(targetMs)})"
                             slideSeekTargetMs = null
                         }
@@ -1292,6 +1298,17 @@ fun UniversalVideoPlayer(
             val currentPosMs by GlobalPlayerManager.currentPositionMs.collectAsState()
             val totalDurMs by GlobalPlayerManager.durationMs.collectAsState()
             val bufferedPosMs by GlobalPlayerManager.bufferedPositionMs.collectAsState()
+            val fallbackMetaDurMs = remember(previewItem?.durationSeconds, previewItem?.displayDuration) {
+                val sec = previewItem?.durationSeconds ?: 0L
+                if (sec > 0L) sec * 1000L
+                else com.example.model.parseDurationToSeconds(previewItem?.displayDuration).takeIf { it > 0L }?.times(1000L) ?: 0L
+            }
+            val effectiveDurationMs = if (totalDurMs > 0L) totalDurMs else fallbackMetaDurMs
+            LaunchedEffect(currentStream?.videoId, fallbackMetaDurMs) {
+                if (fallbackMetaDurMs > 0L) {
+                    GlobalPlayerManager.seedDurationIfUnknown(fallbackMetaDurMs)
+                }
+            }
 
             val candidateFrames = remember(currentStream, previewItem) {
                 val direct = currentStream?.previewThumbnails?.takeIf { it.isNotEmpty() }
@@ -1365,7 +1382,7 @@ fun UniversalVideoPlayer(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val genuineLiveProviders = listOf("stripchat", "chaturbate", "cam4", "cammodels", "bigo_live", "twitch_live")
-                                val isLive = genuineLiveProviders.any { providerId?.lowercase() == it || providerId?.lowercase()?.contains(it) == true } && totalDurMs <= 0L
+                                val isLive = genuineLiveProviders.any { providerId?.lowercase() == it || providerId?.lowercase()?.contains(it) == true } && effectiveDurationMs <= 0L
                                 if (isLive) {
                                     Box(
                                         modifier = Modifier
@@ -1381,7 +1398,7 @@ fun UniversalVideoPlayer(
                                     }
                                 } else {
                                     Text(
-                                        text = "${formatVideoTimestamp(currentPosMs)} / ${formatVideoTimestamp(totalDurMs)}",
+                                        text = "${formatVideoTimestamp(currentPosMs)} / ${formatVideoTimestamp(effectiveDurationMs)}",
                                         color = Color.White,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -1553,7 +1570,7 @@ fun UniversalVideoPlayer(
 
                         YouTubePreciseSeekBar(
                             currentPositionMs = currentPosMs,
-                            durationMs = totalDurMs,
+                            durationMs = effectiveDurationMs,
                             bufferedPositionMs = bufferedPosMs,
                             isControlsVisible = areControlsVisible,
                             externalScrubPositionMs = slideSeekTargetMs,
@@ -1584,14 +1601,16 @@ fun UniversalVideoPlayer(
                             onSeekStarted = {
                                 GlobalPlayerManager.showControls()
                                 seekbarScrubPositionMs = currentPosMs
+                                GlobalPlayerManager.seekScrubbing(currentPosMs)
                             },
                             onSeekScrubbing = { targetMs ->
                                 seekbarScrubPositionMs = targetMs
                                 GlobalPlayerManager.showControls()
+                                GlobalPlayerManager.seekScrubbing(targetMs)
                             },
                             onSeekFinished = { targetMs ->
                                 seekbarScrubPositionMs = null
-                                GlobalPlayerManager.seekTo(targetMs)
+                                GlobalPlayerManager.finishScrubSeek(targetMs)
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1617,7 +1636,7 @@ fun UniversalVideoPlayer(
             // Unified YouTube-Style Floating Scene Thumbnail Preview Overlay (full player height, zero squashing or overlap)
             YouTubeScrubPreviewOverlay(
                 scrubPositionMs = activeScrubPositionMs,
-                durationMs = totalDurMs,
+                durationMs = effectiveDurationMs,
                 isLandscape = isLandscape,
                 storyboard = currentStream?.storyboard,
                 previewFrames = candidateFrames,
@@ -3007,19 +3026,26 @@ fun UniversalVideoPlayer(
         }
 
         // YouTube Fine Scrubbing Filmstrip Overlay
+        val fineScrubRawDur by GlobalPlayerManager.durationMs.collectAsState()
+        val fineScrubFallbackDur = remember(previewItem?.durationSeconds, previewItem?.displayDuration) {
+            val sec = previewItem?.durationSeconds ?: 0L
+            if (sec > 0L) sec * 1000L
+            else com.example.model.parseDurationToSeconds(previewItem?.displayDuration).takeIf { it > 0L }?.times(1000L) ?: 0L
+        }
         FineScrubbingOverlay(
             isVisible = showFineScrubbing,
             currentPositionMs = GlobalPlayerManager.currentPositionMs.collectAsState().value,
-            durationMs = GlobalPlayerManager.durationMs.collectAsState().value,
+            durationMs = if (fineScrubRawDur > 0L) fineScrubRawDur else fineScrubFallbackDur,
             streamData = streamData ?: activeStreamData,
             previewItem = previewItem,
-            onScrubPositionChange = { /* realtime scrubbing feedback */ },
+            onScrubPositionChange = { targetMs -> GlobalPlayerManager.seekScrubbing(targetMs) },
             onConfirmSeek = { targetMs ->
                 showFineScrubbing = false
-                GlobalPlayerManager.seekTo(targetMs)
+                GlobalPlayerManager.finishScrubSeek(targetMs)
             },
             onCancel = {
                 showFineScrubbing = false
+                GlobalPlayerManager.finishScrubSeek(GlobalPlayerManager.currentPositionMs.value)
             }
         )
 

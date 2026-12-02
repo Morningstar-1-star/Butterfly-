@@ -127,10 +127,18 @@ object Rule34VideoProvider {
                 val vidId = extractVideoId(fullHref)
                 if (vidId.isBlank() || !seenIds.add(vidId)) continue
 
-                val title = card.selectFirst(".thumb_title, .title, .video-title")?.text()?.trim()?.takeIf { it.isNotBlank() }
+                val slugFallback = fullHref.removeSuffix("/").substringAfterLast("/")
+                    .takeIf { !it.all { ch -> ch.isDigit() } }
+                    ?.replace("-", " ")
+                    ?.replace("_", " ")
+                    ?.trim()
+                    ?.replaceFirstChar { it.uppercase() }
+
+                val title = card.selectFirst(".thumb_title, .title, .video-title, .wrap_image + .title")?.text()?.trim()?.takeIf { it.isNotBlank() }
                     ?: link.attr("title").trim().takeIf { it.isNotBlank() }
                     ?: card.selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: "Rule34Video #$vidId"
+                    ?: slugFallback?.takeIf { it.length >= 3 }
+                    ?: continue
 
                 val img = card.selectFirst("img")
                 val rawThumb = img?.attr("data-original")?.takeIf { it.isNotBlank() }
@@ -139,7 +147,7 @@ object Rule34VideoProvider {
                     ?: img?.attr("src")
                 val numId = vidId.toLongOrNull() ?: 0L
                 val thumb = normalizeThumbUrl(rawThumb)
-                    ?: "$BASE_URL/contents/videos_screenshots/${(numId / 1000L) * 1000L}/$vidId/preview.jpg"
+                    ?: if (numId > 0L) "$BASE_URL/contents/videos_screenshots/${(numId / 1000L) * 1000L}/$vidId/preview.jpg" else continue
 
                 val durText = card.selectFirst(".time, .duration, .thumb_duration")?.text()?.trim().orEmpty()
                 val durationSec = parseDurationToSeconds(durText)
@@ -147,15 +155,6 @@ object Rule34VideoProvider {
                 val views = Regex("""[\d,]+""").find(viewsText)?.value?.replace(",", "")?.toLongOrNull() ?: 0L
 
                 val previewUrl = card.selectFirst("[data-preview]")?.attr("data-preview")?.takeIf { it.isNotBlank() }
-                val previewThumbs = buildList {
-                    add(thumb)
-                    if (numId > 0L) {
-                        val bucket = (numId / 1000L) * 1000L
-                        for (i in 1..10) {
-                            add("$BASE_URL/contents/videos_screenshots/$bucket/$vidId/320x180/$i.jpg")
-                        }
-                    }
-                }.distinct()
 
                 items.add(
                     VideoItem(
@@ -167,7 +166,7 @@ object Rule34VideoProvider {
                         durationSeconds = durationSec,
                         viewCount = views,
                         providerId = PROVIDER_ID,
-                        previewThumbnails = previewThumbs,
+                        previewThumbnails = listOf(thumb),
                         description = if (previewUrl != null) "Rule34Video HD Animation" else null
                     )
                 )

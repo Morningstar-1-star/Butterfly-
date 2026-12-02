@@ -286,9 +286,13 @@ object PornhubProvider {
                 if (vk.isBlank() || seenKeys.contains(vk)) continue
                 seenKeys.add(vk)
 
-                val title = card.select(".title, .linkVideoThumb, a[title], .title a").attr("title").ifBlank {
+                val rawTitle = card.select(".title a, .linkVideoThumb, a[title]").attr("title").trim().ifBlank {
                     card.select(".title, .linkVideoThumb, h5, a").text().trim()
-                }.ifBlank { "Pornhub Video $vk" }
+                }
+                val title = rawTitle.replace(Regex("""\s+"""), " ").trim()
+                if (title.isBlank() || title.startsWith("Pornhub Video", ignoreCase = true) || title.equals("Spicevids", ignoreCase = true)) {
+                    continue
+                }
 
                 val imgEl = card.select("img").firstOrNull()
                 var thumb = listOf(
@@ -298,7 +302,9 @@ object PornhubProvider {
                     imgEl?.attr("data-image"),
                     imgEl?.attr("data-src"),
                     imgEl?.attr("src")
-                ).firstNotNullOfOrNull { cleanThumbUrl(it).takeIf { u -> u.isNotBlank() } }.orEmpty()
+                ).firstNotNullOfOrNull { cleanThumbUrl(it).takeIf { u -> u.isNotBlank() && u.startsWith("http") } }.orEmpty()
+
+                if (thumb.isBlank()) continue
 
                 if (thumb.contains("(m=eaSaaOfW_baaaa)")) {
                     thumb = thumb.replace("(m=eaSaaOfW_baaaa)", "(m=eGNUXgaaW_baaaa)")
@@ -368,13 +374,20 @@ object PornhubProvider {
                     if (!href.contains("viewkey=")) continue
                     val vk = extractViewkey(href)
                     if (vk.isBlank() || seenKeys.contains(vk)) continue
-                    seenKeys.add(vk)
 
-                    val title = a.attr("title").ifBlank { a.text().trim() }.ifBlank { "Pornhub $vk" }
+                    val title = a.attr("title").ifBlank { a.text().trim() }
+                    if (title.isBlank()) continue
                     val img = a.select("img").firstOrNull() ?: a.parent()?.select("img")?.firstOrNull()
-                    var thumb = img?.attr("data-src")?.ifBlank { img.attr("src") } ?: ""
-                    if (thumb.startsWith("//")) thumb = "https:$thumb"
+                    val thumb = listOf(
+                        img?.attr("data-mediumthumb"),
+                        img?.attr("data-thumb_url"),
+                        img?.attr("data-image"),
+                        img?.attr("data-src"),
+                        img?.attr("src")
+                    ).firstNotNullOfOrNull { cleanThumbUrl(it).takeIf { u -> u.isNotBlank() && u.startsWith("http") } }.orEmpty()
+                    if (thumb.isBlank()) continue
 
+                    seenKeys.add(vk)
                     val fullUrl = if (href.startsWith("http")) href else "https://www.pornhub.com/view_video.php?viewkey=$vk"
                     list.add(
                         VideoItem(
@@ -698,13 +711,24 @@ object PornhubProvider {
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .build()
 
+                var mergedCookies = BYPASS_COOKIES
                 val html = httpClient.newCall(req).execute().use { resp ->
+                    val setCookies = resp.headers("Set-Cookie")
+                        .mapNotNull { it.substringBefore(";").trim().takeIf { kv -> kv.contains("=") } }
+                    if (setCookies.isNotEmpty()) {
+                        mergedCookies = (BYPASS_COOKIES.split(";").map { it.trim() } + setCookies)
+                            .filter { it.isNotBlank() }
+                            .distinctBy { it.substringBefore("=") }
+                            .joinToString("; ")
+                    }
                     if (resp.isSuccessful) resp.body?.string() else null
                 }
 
                 if (html.isNullOrEmpty() || html.length < 500) {
                     continue
                 }
+
+                val sessionHeaders = defaultHeaders + ("Cookie" to mergedCookies)
 
                 // Extract Title
                 var title = "Pornhub Video"
@@ -782,12 +806,14 @@ object PornhubProvider {
 
                                 val isDirectMedia = rawUrl.contains(".m3u8") || rawUrl.contains(".mp4")
                                 if (!isDirectMedia && (rawUrl.contains("pornhub.") || rawUrl.contains("/video/get_media"))) {
-                                    // Resolve /video/get_media JSON endpoint using the same session cookie jar
+                                    // Resolve /video/get_media JSON endpoint using the active page cookies
                                     try {
                                         val subReq = Request.Builder()
                                             .url(rawUrl)
                                             .header("User-Agent", DEFAULT_UA)
+                                            .header("Cookie", mergedCookies)
                                             .header("Referer", targetUrl)
+                                            .header("X-Requested-With", "XMLHttpRequest")
                                             .header("Accept", "application/json, text/plain, */*")
                                             .build()
                                         val subResp = httpClient.newCall(subReq).execute().use { r ->
@@ -809,7 +835,7 @@ object PornhubProvider {
                                                             isMuxed = true,
                                                             videoUrl = subVideoUrl,
                                                             providerType = ProviderType.DIRECT,
-                                                            headers = defaultHeaders,
+                                                            headers = sessionHeaders,
                                                             sourceName = "Pornhub"
                                                         )
                                                     )
@@ -831,7 +857,7 @@ object PornhubProvider {
                                         isMuxed = true,
                                         videoUrl = rawUrl,
                                         providerType = ProviderType.DIRECT,
-                                        headers = defaultHeaders,
+                                        headers = sessionHeaders,
                                         sourceName = "Pornhub"
                                     )
                                 )
@@ -842,7 +868,45 @@ object PornhubProvider {
                     }
                 }
 
-                // Fallback: If flashvars didn't yield options, regex search for mediaUrl / m3u8 in html
+                // Fallback A: Decode Pornhub JS variable concatenation (var media_0 = /*...*/ + ...)
+                if (streamOptions.isEmpty()) {
+                    try {
+                        val jsVars = mutableMapOf<String, String>()
+                        val varPattern = Pattern.compile("""var\s+([a-zA-Z0-9_]+)\s*=\s*["']([^"']*)["']\s*;""")
+                        val vm = varPattern.matcher(html)
+                        while (vm.find()) {
+                            val k = vm.group(1) ?: continue
+                            val v = vm.group(2) ?: continue
+                            jsVars[k] = v
+                        }
+                        val mediaPattern = Pattern.compile("""var\s+media_\d+\s*=\s*([^;]+);""")
+                        val mm = mediaPattern.matcher(html)
+                        while (mm.find()) {
+                            val expr = mm.group(1)?.replace(Regex("""/\*.*?\*/"""), "") ?: continue
+                            val assembled = expr.split("+").joinToString("") { token ->
+                                val t = token.trim().trim('"', '\'')
+                                jsVars[t] ?: t
+                            }.replace("\\/", "/").trim()
+                            if (assembled.startsWith("http") && (assembled.contains(".mp4") || assembled.contains(".m3u8"))) {
+                                val isHls = assembled.contains(".m3u8")
+                                val qMatch = Regex("""(\d{3,4})P""", RegexOption.IGNORE_CASE).find(assembled)?.groupValues?.get(1) ?: "720"
+                                streamOptions.add(
+                                    PlayableStreamOption(
+                                        qualityLabel = "${qMatch}p (${if (isHls) "HLS" else "MP4"})",
+                                        format = if (isHls) "m3u8" else "mp4",
+                                        isMuxed = true,
+                                        videoUrl = assembled,
+                                        providerType = ProviderType.DIRECT,
+                                        headers = sessionHeaders,
+                                        sourceName = "Pornhub"
+                                    )
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                // Fallback B: If flashvars didn't yield options, regex search for mediaUrl / m3u8 in html
                 if (streamOptions.isEmpty()) {
                     val urlPattern = Pattern.compile("https?:[\\\\/]+[^\\s\"'<>]+\\.(?:mp4|m3u8)[^\\s\"'<>]*", Pattern.CASE_INSENSITIVE)
                     val matcher = urlPattern.matcher(html)
@@ -860,7 +924,7 @@ object PornhubProvider {
                                 isMuxed = true,
                                 videoUrl = rawUrl,
                                 providerType = ProviderType.OTHER,
-                                headers = defaultHeaders
+                                headers = sessionHeaders
                             )
                         )
                     }

@@ -450,8 +450,8 @@ object SmartRecommendationEngine {
         val vid = video.id.trim()
         val channel = video.uploaderName.lowercase(Locale.ROOT).trim()
 
-        // 0. ABSOLUTE EXCLUSION: If user disliked this video or channel, drop immediately
-        if (tasteVector.dislikedVideoIds.contains(vid) || UserActivityMemory.isDisliked(vid)) {
+        // 0. ABSOLUTE EXCLUSION: If user disliked this video, title, or channel, drop immediately
+        if (tasteVector.dislikedVideoIds.contains(vid) || UserActivityMemory.isDisliked(vid) || UserActivityMemory.isTitleDisliked(video.title)) {
             return ScoredVideo(video, -9999.0f, "⛔ Disliked video")
         }
         if (channel.isNotBlank() && (tasteVector.dislikedChannels.contains(channel) || UserActivityMemory.getDislikedChannels().contains(channel))) {
@@ -465,12 +465,18 @@ object SmartRecommendationEngine {
         val descLower = (video.description ?: "").lowercase(Locale.ROOT)
         val lang = detectLanguage(video)
 
-        // Negative keyword suppression
+        // Negative keyword suppression (escalating penalty when multiple disliked keywords match)
         if (tasteVector.dislikedKeywords.isNotEmpty()) {
+            var negHits = 0
             for (negKw in tasteVector.dislikedKeywords) {
                 if (titleLower.contains(negKw)) {
-                    score -= 30.0f
+                    negHits++
                 }
+            }
+            if (negHits >= 3) {
+                return ScoredVideo(video, -9999.0f, "⛔ Matches multiple disliked topics")
+            } else if (negHits > 0) {
+                score -= negHits * 35.0f
             }
         }
 
@@ -478,7 +484,7 @@ object SmartRecommendationEngine {
         for (tag in tags) {
             val negPenalty = tasteVector.dislikedCategories[tag.category] ?: 0
             if (negPenalty > 0) {
-                score -= negPenalty * 15.0f
+                score -= negPenalty * 18.0f
             }
         }
 
@@ -717,6 +723,7 @@ object SmartRecommendationEngine {
                 blockedVideoIds.contains(vid) ||
                 tasteVector.dislikedVideoIds.contains(vid) ||
                 UserActivityMemory.isDisliked(vid) ||
+                UserActivityMemory.isTitleDisliked(video.title) ||
                 (ch.isNotEmpty() && (blockedChannels.contains(ch) || tasteVector.dislikedChannels.contains(ch) || UserActivityMemory.getDislikedChannels().contains(ch)))
             }
 
@@ -733,7 +740,7 @@ object SmartRecommendationEngine {
         val result = mutableListOf<VideoItem>()
 
         for (scored in scoredList) {
-            val video = scored.video.copy(recommendationReason = scored.explanation)
+            val video = scored.video.copy(recommendationReason = null)
             val ch = video.uploaderName?.lowercase(Locale.ROOT)?.trim() ?: "unknown"
             val count = channelCounts[ch] ?: 0
             val limit = if (tasteVector.favoriteChannels.contains(ch)) maxChannelLimit + 2 else maxChannelLimit
@@ -748,7 +755,7 @@ object SmartRecommendationEngine {
         if (result.size < scoredList.size) {
             for (scored in scoredList) {
                 if (result.none { it.id == scored.video.id }) {
-                    result.add(scored.video.copy(recommendationReason = scored.explanation))
+                    result.add(scored.video.copy(recommendationReason = null))
                 }
             }
         }

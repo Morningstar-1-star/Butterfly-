@@ -169,6 +169,8 @@ dependencies {
   implementation(libs.jsoup)
 
   implementation(libs.yt.dlp.android)
+  implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+  implementation(libs.mlkit.translate)
 
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

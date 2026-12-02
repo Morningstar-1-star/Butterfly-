@@ -105,13 +105,6 @@ object MirrorManager {
         )
         registerMirror(
             MirrorConfig(
-                providerId = "4tube",
-                primaryDomain = "https://www.4tube.com",
-                mirrors = listOf("https://www.4tube.com", "https://m.4tube.com")
-            )
-        )
-        registerMirror(
-            MirrorConfig(
                 providerId = "beeg",
                 primaryDomain = "https://beeg.com",
                 mirrors = listOf("https://beeg.com", "https://api.beeg.com")

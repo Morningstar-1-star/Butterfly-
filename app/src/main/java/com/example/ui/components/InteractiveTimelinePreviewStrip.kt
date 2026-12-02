@@ -1,10 +1,16 @@
 package com.example.ui.components
 
-import androidx.compose.animation.*
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,27 +36,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.model.StoryboardSpec
 import com.example.model.StreamData
 import com.example.model.VideoItem
+import com.example.model.parseDurationToSeconds
+import com.example.ui.player.LiveScrubPreviewManager
 import com.example.ui.player.formatVideoTimestamp
 import com.example.util.PreviewFrameResolver
+import com.example.util.StoryboardPreviewHelper
+import com.example.util.StoryboardPreviewImage
+import com.example.util.ThumbnailOptimizer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlin.math.roundToInt
 
 /**
- * Interactive Screenshot & Scene Timing Gallery with Arrow Dropdown (SpankBang & Universal Video Sources).
- * Allows users to click any screenshot timing of the video and have the player instantly seek and play
- * from that exact timestamp across SpankBang, YouTube, XNXX, Eporner, Xvideos, HellPorno, Bilibili, and all sources.
+ * Universal Interactive Screenshot & Scene Timing Gallery.
+ * Supports:
+ * 1. Sprite-sheet storyboards (YouTube / yt-dlp / StoryboardSpec)
+ * 2. Validated discrete preview frames (SpankBang, Eporner, Xvideos, XNXX, Pornhub, xHamster, Rule34, TXXX)
+ * 3. Progressive MP4/MKV keyframe extraction via MediaMetadataRetriever + LiveScrubPreviewManager cache
+ * 4. Proper CDN Referer/Origin headers & error-safe fallback to primary thumbnail
  */
 @Composable
 fun InteractiveTimelinePreviewStrip(
@@ -69,18 +89,13 @@ fun InteractiveTimelinePreviewStrip(
     var isExpanded by remember { mutableStateOf(initiallyExpanded) }
     var isGridView by remember { mutableStateOf(false) }
 
-    // 1. Resolve timeline frames from streamData or previewItem
-    val rawFrames: List<String> = remember(streamData?.videoId, previewItem?.id, streamData?.thumbnailUrl, previewItem?.thumbnailUrl, streamData?.previewThumbnails, previewItem?.previewThumbnails) {
-        val streamPreviews = streamData?.previewThumbnails?.takeIf { it.isNotEmpty() }
-        val itemPreviews = previewItem?.previewThumbnails?.takeIf { it.isNotEmpty() }
-        if (!streamPreviews.isNullOrEmpty()) {
-            streamPreviews
-        } else if (!itemPreviews.isNullOrEmpty()) {
-            itemPreviews
-        } else if (previewItem != null) {
-            PreviewFrameResolver.resolvePreviewFrames(previewItem)
-        } else if (streamData != null) {
-            val dummyItem = VideoItem(
+    val targetVideoItem = remember(streamData?.videoId, previewItem?.id, streamData?.thumbnailUrl, previewItem?.thumbnailUrl, streamData?.previewThumbnails, previewItem?.previewThumbnails) {
+        when {
+            previewItem != null && !streamData?.previewThumbnails.isNullOrEmpty() -> {
+                previewItem.copy(previewThumbnails = streamData!!.previewThumbnails)
+            }
+            previewItem != null -> previewItem
+            streamData != null -> VideoItem(
                 id = streamData.videoId,
                 title = streamData.title,
                 uploaderName = streamData.channelName,
@@ -88,66 +103,181 @@ fun InteractiveTimelinePreviewStrip(
                 providerId = streamData.providerId,
                 previewThumbnails = streamData.previewThumbnails
             )
-            PreviewFrameResolver.resolvePreviewFrames(dummyItem)
-        } else {
-            emptyList()
+            else -> null
         }
     }
 
-    val safeDuration = durationMs.coerceAtLeast(10_000L)
+    val storyboard = streamData?.storyboard
+    val hasStoryboard = storyboard != null && storyboard.sheetUrls.isNotEmpty()
+    val fallbackThumbnailUrl = streamData?.thumbnailUrl?.takeIf { it.isNotBlank() }
+        ?: previewItem?.thumbnailUrl?.takeIf { it.isNotBlank() }
+        ?: ""
 
-    // Calculate timestamp per frame index
-    val timelineCards: List<TimelineFrameData> = remember(rawFrames, safeDuration, streamData?.chapters) {
-        val chapters = streamData?.chapters ?: emptyList()
-        if (rawFrames.size > 1) {
-            rawFrames.mapIndexed { index, url ->
-                val timeMs = ((index.toDouble() / (rawFrames.size - 1).coerceAtLeast(1)) * safeDuration).toLong()
-                val matchedChapter = chapters.lastOrNull { timeMs >= it.startTimeMs }
-                TimelineFrameData(
-                    index = index,
-                    imageUrl = url,
-                    timestampMs = timeMs,
-                    timeLabel = formatVideoTimestamp(timeMs),
-                    chapterTitle = matchedChapter?.title
-                )
-            }
-        } else if (chapters.size > 1) {
-            // If chapters available, map each chapter to a timing card
-            chapters.mapIndexed { index, ch ->
-                TimelineFrameData(
-                    index = index,
-                    imageUrl = rawFrames.firstOrNull() ?: streamData?.thumbnailUrl ?: "",
-                    timestampMs = ch.startTimeMs,
-                    timeLabel = formatVideoTimestamp(ch.startTimeMs),
-                    chapterTitle = ch.title
-                )
-            }
-        } else if (rawFrames.size == 1 && safeDuration > 30_000L) {
-            // Single thumbnail fallback: create interval timing cards across the video
-            val baseThumb = rawFrames.first()
-            val totalPoints = 12
-            (0 until totalPoints).map { i ->
-                val timeMs = ((i.toDouble() / (totalPoints - 1).coerceAtLeast(1)) * safeDuration).toLong()
-                TimelineFrameData(
-                    index = i,
-                    imageUrl = baseThumb,
-                    timestampMs = timeMs,
-                    timeLabel = formatVideoTimestamp(timeMs)
-                )
-            }
-        } else {
+    val candidateFrames: List<String> = remember(targetVideoItem, fallbackThumbnailUrl) {
+        if (targetVideoItem == null) {
             emptyList()
+        } else {
+            val resolved = PreviewFrameResolver.resolvePreviewFrames(targetVideoItem)
+            if (resolved.isNotEmpty()) resolved
+            else if (fallbackThumbnailUrl.isNotBlank()) listOf(fallbackThumbnailUrl)
+            else emptyList()
+        }
+    }
+
+    var validatedFrames by remember(targetVideoItem?.id, candidateFrames) {
+        mutableStateOf(
+            targetVideoItem?.let { PreviewFrameResolver.getCachedFrames(it) } ?: candidateFrames
+        )
+    }
+
+    LaunchedEffect(targetVideoItem?.id, candidateFrames, hasStoryboard) {
+        if (!hasStoryboard && targetVideoItem != null && candidateFrames.size > 1) {
+            val valid = PreviewFrameResolver.preloadAndValidateFrames(context, targetVideoItem)
+            if (valid.isNotEmpty()) {
+                validatedFrames = valid
+            }
+        } else if (hasStoryboard && storyboard != null) {
+            StoryboardPreviewHelper.prefetchStoryboardSheets(context, storyboard)
+        }
+    }
+
+    val metadataDurationMs = remember(previewItem?.durationSeconds, previewItem?.displayDuration) {
+        val sec = previewItem?.durationSeconds ?: 0L
+        if (sec > 0L) sec * 1000L
+        else parseDurationToSeconds(previewItem?.displayDuration).takeIf { it > 0L }?.times(1000L) ?: 0L
+    }
+    val effectiveDuration = if (durationMs > 0L) durationMs else metadataDurationMs
+    val safeDuration = effectiveDuration.coerceAtLeast(10_000L)
+
+    val mediaUrl = streamData?.selectedStreamOption?.videoUrl
+        ?: streamData?.selectedStreamOption?.videoStream?.url
+        ?: streamData?.videoUrl
+        ?: streamData?.hlsUrl
+    val mediaHeaders = remember(streamData?.headers, streamData?.selectedStreamOption?.headers) {
+        LinkedHashMap<String, String>().apply {
+            streamData?.headers?.let { putAll(it) }
+            streamData?.selectedStreamOption?.headers?.let { putAll(it) }
+        }
+    }
+
+    // Calculate timeline cards across storyboard, validated frames, chapters, or keyframe timestamps
+    val timelineCards: List<TimelineFrameData> = remember(
+        hasStoryboard,
+        storyboard,
+        validatedFrames,
+        safeDuration,
+        effectiveDuration,
+        streamData?.chapters,
+        fallbackThumbnailUrl
+    ) {
+        val chapters = streamData?.chapters ?: emptyList()
+        when {
+            hasStoryboard -> {
+                val totalPoints = if (chapters.size > 1) chapters.size.coerceAtMost(18) else 12
+                if (chapters.size > 1) {
+                    chapters.mapIndexed { index, ch ->
+                        TimelineFrameData(
+                            index = index,
+                            imageUrl = fallbackThumbnailUrl,
+                            timestampMs = ch.startTimeMs.coerceIn(0L, safeDuration),
+                            timeLabel = formatVideoTimestamp(ch.startTimeMs),
+                            chapterTitle = ch.title,
+                            useStoryboard = true
+                        )
+                    }
+                } else {
+                    (0 until totalPoints).map { index ->
+                        val timeMs = ((index.toDouble() / (totalPoints - 1).coerceAtLeast(1)) * safeDuration).toLong()
+                        TimelineFrameData(
+                            index = index,
+                            imageUrl = fallbackThumbnailUrl,
+                            timestampMs = timeMs,
+                            timeLabel = formatVideoTimestamp(timeMs),
+                            useStoryboard = true
+                        )
+                    }
+                }
+            }
+            validatedFrames.size > 1 -> {
+                validatedFrames.mapIndexed { index, url ->
+                    val timeMs = ((index.toDouble() / (validatedFrames.size - 1).coerceAtLeast(1)) * safeDuration).toLong()
+                    val matchedChapter = chapters.lastOrNull { timeMs >= it.startTimeMs }
+                    TimelineFrameData(
+                        index = index,
+                        imageUrl = url,
+                        timestampMs = timeMs,
+                        timeLabel = formatVideoTimestamp(timeMs),
+                        chapterTitle = matchedChapter?.title
+                    )
+                }
+            }
+            chapters.size > 1 -> {
+                chapters.mapIndexed { index, ch ->
+                    TimelineFrameData(
+                        index = index,
+                        imageUrl = validatedFrames.firstOrNull() ?: fallbackThumbnailUrl,
+                        timestampMs = ch.startTimeMs,
+                        timeLabel = formatVideoTimestamp(ch.startTimeMs),
+                        chapterTitle = ch.title
+                    )
+                }
+            }
+            effectiveDuration > 15_000L && (!mediaUrl.isNullOrBlank() || fallbackThumbnailUrl.isNotBlank()) -> {
+                val totalPoints = 10
+                val baseThumb = validatedFrames.firstOrNull() ?: fallbackThumbnailUrl
+                (0 until totalPoints).map { i ->
+                    val timeMs = ((i.toDouble() / (totalPoints - 1).coerceAtLeast(1)) * safeDuration).toLong()
+                    TimelineFrameData(
+                        index = i,
+                        imageUrl = baseThumb,
+                        timestampMs = timeMs,
+                        timeLabel = formatVideoTimestamp(timeMs)
+                    )
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    // Background keyframe extraction for progressive streams that lack storyboard/discrete frames
+    val extractedKeyframes = remember(mediaUrl) { mutableStateMapOf<Long, Bitmap>() }
+    val frameCacheGen by LiveScrubPreviewManager.frameCacheGeneration.collectAsState()
+    LaunchedEffect(isExpanded, hasStoryboard, validatedFrames.size, mediaUrl, timelineCards.size) {
+        if (!isExpanded || hasStoryboard || validatedFrames.size > 1 || mediaUrl.isNullOrBlank() || timelineCards.isEmpty()) {
+            return@LaunchedEffect
+        }
+        if (!StoryboardPreviewHelper.isStreamingManifestUrl(mediaUrl)) {
+            val semaphore = Semaphore(2)
+            timelineCards.forEach { card ->
+                if (extractedKeyframes[card.timestampMs] == null) {
+                    launch {
+                        semaphore.withPermit {
+                            val cached = StoryboardPreviewHelper.getCachedPreviewFrame(
+                                videoUrl = mediaUrl,
+                                positionMs = card.timestampMs,
+                                allowLatestFallback = false
+                            )
+                            val bmp = cached ?: StoryboardPreviewHelper.extractProgressiveFrame(
+                                videoUrl = mediaUrl,
+                                headers = mediaHeaders,
+                                positionMs = card.timestampMs
+                            )
+                            if (bmp != null && !bmp.isRecycled) {
+                                extractedKeyframes[card.timestampMs] = bmp
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (timelineCards.isEmpty()) return
 
-    // Find active frame matching current playback time
     val activeIndex = remember(currentPositionMs, timelineCards) {
         timelineCards.indexOfLast { currentPositionMs >= it.timestampMs }.coerceAtLeast(0)
     }
 
-    // Auto-scroll carousel to keep active frame in center
     LaunchedEffect(activeIndex, isExpanded, isGridView) {
         if (isExpanded && !isGridView && !listState.isScrollInProgress && activeIndex in timelineCards.indices) {
             val targetIndex = (activeIndex - 1).coerceAtLeast(0)
@@ -169,7 +299,6 @@ fun InteractiveTimelinePreviewStrip(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-            // 1. Arrow Dropdown Header Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -208,7 +337,6 @@ fun InteractiveTimelinePreviewStrip(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            // Count Badge
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
@@ -235,7 +363,6 @@ fun InteractiveTimelinePreviewStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Grid / Carousel Toggle
                     if (isExpanded) {
                         IconButton(
                             onClick = { isGridView = !isGridView },
@@ -250,7 +377,6 @@ fun InteractiveTimelinePreviewStrip(
                         }
                     }
 
-                    // Dropdown Arrow Button
                     IconButton(
                         onClick = { isExpanded = !isExpanded },
                         modifier = Modifier.size(32.dp)
@@ -267,7 +393,6 @@ fun InteractiveTimelinePreviewStrip(
                 }
             }
 
-            // 2. Expandable Content: Carousel Strip or Grid of Screenshot Timing Cards
             AnimatedVisibility(
                 visible = isExpanded,
                 enter = expandVertically() + fadeIn(),
@@ -279,7 +404,6 @@ fun InteractiveTimelinePreviewStrip(
                         .padding(top = 8.dp)
                 ) {
                     if (isGridView) {
-                        // Matrix Grid Layout
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 130.dp),
                             modifier = Modifier
@@ -290,20 +414,32 @@ fun InteractiveTimelinePreviewStrip(
                             contentPadding = PaddingValues(vertical = 4.dp)
                         ) {
                             itemsIndexed(timelineCards, key = { idx, item -> "${item.timestampMs}_$idx" }) { index, item ->
+                                val liveBitmap = extractedKeyframes[item.timestampMs]
+                                    ?: remember(mediaUrl, item.timestampMs, frameCacheGen) {
+                                        if (!item.useStoryboard && validatedFrames.size <= 1) {
+                                            StoryboardPreviewHelper.getCachedPreviewFrame(
+                                                videoUrl = mediaUrl,
+                                                positionMs = item.timestampMs,
+                                                allowLatestFallback = false
+                                            )
+                                        } else null
+                                    }
                                 ScreenshotTimingCard(
                                     item = item,
                                     isActive = index == activeIndex,
+                                    durationMs = safeDuration,
+                                    storyboard = if (item.useStoryboard) storyboard else null,
+                                    fallbackThumbnailUrl = fallbackThumbnailUrl,
+                                    extractedBitmap = liveBitmap,
                                     onSeekTo = onSeekTo
                                 )
                             }
                         }
                     } else {
-                        // Horizontal Carousel Strip with Arrow Navigation
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Left Arrow Button (<)
                             IconButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -325,7 +461,6 @@ fun InteractiveTimelinePreviewStrip(
                                 )
                             }
 
-                            // Horizontal Frame Carousel
                             LazyRow(
                                 state = listState,
                                 modifier = Modifier
@@ -335,15 +470,28 @@ fun InteractiveTimelinePreviewStrip(
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
                             ) {
                                 itemsIndexed(timelineCards, key = { idx, item -> "${item.timestampMs}_$idx" }) { index, item ->
+                                    val liveBitmap = extractedKeyframes[item.timestampMs]
+                                        ?: remember(mediaUrl, item.timestampMs, frameCacheGen) {
+                                            if (!item.useStoryboard && validatedFrames.size <= 1) {
+                                                StoryboardPreviewHelper.getCachedPreviewFrame(
+                                                    videoUrl = mediaUrl,
+                                                    positionMs = item.timestampMs,
+                                                    allowLatestFallback = false
+                                                )
+                                            } else null
+                                        }
                                     ScreenshotTimingCard(
                                         item = item,
                                         isActive = index == activeIndex,
+                                        durationMs = safeDuration,
+                                        storyboard = if (item.useStoryboard) storyboard else null,
+                                        fallbackThumbnailUrl = fallbackThumbnailUrl,
+                                        extractedBitmap = liveBitmap,
                                         onSeekTo = onSeekTo
                                     )
                                 }
                             }
 
-                            // Right Arrow Button (>)
                             IconButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -376,6 +524,10 @@ fun InteractiveTimelinePreviewStrip(
 fun ScreenshotTimingCard(
     item: TimelineFrameData,
     isActive: Boolean,
+    durationMs: Long,
+    storyboard: StoryboardSpec? = null,
+    fallbackThumbnailUrl: String = "",
+    extractedBitmap: Bitmap? = null,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -388,6 +540,9 @@ fun ScreenshotTimingCard(
         targetValue = if (isActive) 2.5.dp else 1.dp,
         label = "frameBorderWidth"
     )
+
+    var useFallbackImage by remember(item.imageUrl) { mutableStateOf(false) }
+    val displayUrl = if (useFallbackImage && fallbackThumbnailUrl.isNotBlank()) fallbackThumbnailUrl else item.imageUrl
 
     Surface(
         modifier = modifier
@@ -402,15 +557,54 @@ fun ScreenshotTimingCard(
         shadowElevation = if (isActive) 6.dp else 2.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "Scene at ${item.timeLabel}",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            when {
+                extractedBitmap != null && !extractedBitmap.isRecycled -> {
+                    val imgBitmap = remember(extractedBitmap) { extractedBitmap.asImageBitmap() }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawImage(
+                            image = imgBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(extractedBitmap.width, extractedBitmap.height),
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                width = size.width.roundToInt().coerceAtLeast(1),
+                                height = size.height.roundToInt().coerceAtLeast(1)
+                            )
+                        )
+                    }
+                }
+                storyboard != null -> {
+                    StoryboardPreviewImage(
+                        positionMs = item.timestampMs,
+                        durationMs = durationMs,
+                        storyboard = storyboard,
+                        fallbackThumbnailUrl = fallbackThumbnailUrl,
+                        enableLiveVideoPreview = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                displayUrl.isNotBlank() -> {
+                    AsyncImage(
+                        model = ThumbnailOptimizer.buildThumbnailRequest(
+                            context = context,
+                            url = displayUrl,
+                            crossfadeMillis = 150,
+                            preferCompact = true
+                        ) ?: ImageRequest.Builder(context)
+                            .data(displayUrl)
+                            .crossfade(true)
+                            .build(),
+                        onError = {
+                            if (!useFallbackImage && fallbackThumbnailUrl.isNotBlank() && fallbackThumbnailUrl != item.imageUrl) {
+                                useFallbackImage = true
+                            }
+                        },
+                        contentDescription = "Scene at ${item.timeLabel}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
 
             // Vignette gradient
             Box(
@@ -508,5 +702,6 @@ data class TimelineFrameData(
     val imageUrl: String,
     val timestampMs: Long,
     val timeLabel: String,
-    val chapterTitle: String? = null
+    val chapterTitle: String? = null,
+    val useStoryboard: Boolean = false
 )

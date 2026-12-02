@@ -220,36 +220,37 @@ object JavEnglishTitleHelper {
 
         val cleanLatinPhrase = latinWords.joinToString(" ").trim()
 
-        // 6. Build the final 100% English Title
+        // 6. Build the final Title
         val codePrefix = if (javCode.isNotBlank()) "[$javCode] " else ""
         val actressPart = if (!detectedActress.isNullOrBlank()) "$detectedActress - " else ""
 
+        val cleanedOriginal = text
+            .replace(Regex("""(?i)\b$javCode\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '|', '•', ':')
+
         val themePart = when {
+            englishThemes.isNotEmpty() && cleanLatinPhrase.length > 5 -> "$cleanLatinPhrase • ${englishThemes.take(2).joinToString(" & ")}"
+            cleanLatinPhrase.length >= 4 -> cleanLatinPhrase
             englishThemes.isNotEmpty() -> englishThemes.take(3).joinToString(" & ")
-            cleanLatinPhrase.length > 5 -> cleanLatinPhrase
+            cleanedOriginal.length >= 2 -> cleanedOriginal
             slug.isNotBlank() -> slug.replace("-", " ").replace("_", " ").split(" ")
-                .filter { it.length > 2 && !it.equals(javCode, ignoreCase = true) }
-                .take(4).joinToString(" ")
-            else -> "Passionate Encounter & Secret Romance"
+                .filter { it.length > 1 && !it.equals(javCode, ignoreCase = true) }
+                .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+            else -> ""
         }
 
-        var finalTitle = buildString {
+        val finalTitle = buildString {
             append(codePrefix)
             append(actressPart)
             append(themePart)
-            if (!themePart.contains("1080p") && !themePart.contains("HD") && !themePart.contains("Full HD")) {
-                append(" (1080p Full HD)")
-            }
-        }.trim()
+        }.replace(Regex("""\s+"""), " ").trim(' ', '-', '|')
 
-        // 7. Ensure no Asian / Thai / Vietnamese / Chinese / Indonesian characters remain
-        finalTitle = stripNonLatinChars(finalTitle)
-
-        if (finalTitle.length < 10) {
-            finalTitle = if (javCode.isNotBlank()) {
-                "[$javCode] Japanese Adult Video Special Feature (1080p Full HD)"
+        if (finalTitle.length < 3) {
+            return if (javCode.isNotBlank()) {
+                "[$javCode] Full HD"
             } else {
-                "SupJav Premium Japanese Feature (1080p Full HD)"
+                rawTitle.trim()
             }
         }
 
@@ -263,14 +264,5 @@ object JavEnglishTitleHelper {
             return m.group(1).uppercase().replace(" ", "-")
         }
         return ""
-    }
-
-    private fun stripNonLatinChars(input: String): String {
-        return input
-            .replace(Regex("""[\p{InCJK_UNIFIED_IDEOGRAPHS}\p{InHIRAGANA}\p{InKATAKANA}\p{InTHAI}\p{InHANGUL_SYLLABLES}\p{InCYRILLIC}]"""), "")
-            .replace(Regex("""\s{2,}"""), " ")
-            .replace(" - - ", " - ")
-            .replace("[]", "")
-            .trim()
     }
 }

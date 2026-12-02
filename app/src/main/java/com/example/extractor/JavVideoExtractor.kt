@@ -104,7 +104,7 @@ object JavVideoExtractor {
             val urls = listOf(
                 if (page <= 1) "$mirror/en/new-release" else "$mirror/en/new-release?page=$page",
                 if (page <= 1) "$mirror/en" else "$mirror/en/new?page=$page",
-                if (page <= 1) "$mirror/en/ranking" else "$mirror/en/ranking?page=$page"
+                if (page <= 1) "$mirror/en/trending" else "$mirror/en/trending?page=$page"
             )
             for (u in urls) {
                 val list = parse123AvPage(u, mirror, limit)
@@ -132,7 +132,7 @@ object JavVideoExtractor {
         val t = raw?.trim() ?: return null
         if (t.isBlank()) return null
         val lower = t.lowercase()
-        if (lower.startsWith("data:") || lower.endsWith(".svg") || lower.contains("placeholder") || lower.contains("blank.gif")) {
+        if (lower.startsWith("data:") || lower.endsWith(".svg") || lower.contains("placeholder") || lower.contains("blank.gif") || lower.contains("loading")) {
             return null
         }
         return when {
@@ -160,29 +160,31 @@ object JavVideoExtractor {
 
             for (card in cards) {
                 if (items.size >= limit) break
-                val linkEl = card.select("a.card__link, a.card__cover, .thumb a[href*='/v/'], .detail a[href*='/v/'], a[href*='/en/v/'], a[href*='/v/']").firstOrNull()
+                val linkEl = card.select("a.card__link, a.card__cover, .thumb a[href*='/v/'], .detail a[href*='/v/'], a[href*='/en/v/'], a[href*='/v/'], a[href*='/dm']").firstOrNull()
                     ?: continue
                 val href = linkEl.attr("href").trim()
                 if (href.isBlank()) continue
 
-                val codeMatch = Regex("/(?:[a-z]{2}/)?v/([^/?#]+)").find(href)
+                val codeMatch = Regex("/(?:[a-z]{2}/)?(?:dm\\d+/)?v/([^/?#]+)").find(href)
                 val rawId = codeMatch?.groupValues?.get(1)?.trim() ?: href.substringAfterLast("/").substringBefore("?")
                 if (rawId.isBlank() || !seenIds.add(rawId)) continue
 
-                val rawTitle = card.select(".detail a, .card__title, .title, h3").text().trim().ifBlank {
+                val rawTitle = card.select(".detail a, .card__title, .title, h3, h4").text().trim().ifBlank {
                     linkEl.attr("title").trim().ifBlank {
                         card.selectFirst("img")?.attr("alt")?.trim().orEmpty().ifBlank { rawId.uppercase() }
                     }
                 }
 
                 val title = JavEnglishTitleHelper.toEnglishTitle(rawTitle, rawId)
+                if (title.isBlank()) continue
                 val code = JavEnglishTitleHelper.extractJavCode(title).ifBlank { rawId.uppercase() }
 
                 val imgEl = card.select("img.card__img, .thumb img, img").firstOrNull()
                 val thumb = listOf("data-src", "data-original", "data-lazy-src", "src")
                     .firstNotNullOfOrNull { normalize123AvThumb(imgEl?.attr(it), baseMirror) }
+                    ?: continue
 
-                val durText = card.select(".duration, .card__dur, span.badge").text().trim()
+                val durText = card.select(".duration, .card__dur, span.badge, .time").text().trim()
                 val durationSec = parseDurationToSeconds(durText)
 
                 val viewsText = card.select(".card__views, .views").text().trim()
@@ -198,7 +200,7 @@ object JavVideoExtractor {
                         durationSeconds = durationSec,
                         viewCount = views,
                         providerId = "123av",
-                        description = "123AV JAV Direct Stream • Code: $code"
+                        description = "$title • Code: $code"
                     )
                 )
             }

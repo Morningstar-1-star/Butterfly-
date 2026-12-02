@@ -12,6 +12,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
@@ -110,7 +111,12 @@ class PlayerCore(
             ): AudioSink? {
                 return try {
                     DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(arrayOf(audioEnhancementProcessor))
+                        .setAudioProcessors(
+                            arrayOf(
+                                audioEnhancementProcessor,
+                                com.example.subtitle.LiveAudioTap.processorInstance
+                            )
+                        )
                         .setEnableFloatOutput(false)
                         .setEnableAudioTrackPlaybackParams(true)
                         .build()
@@ -186,6 +192,14 @@ class PlayerCore(
     fun seekTo(positionMs: Long) {
         runOnMain {
             player?.seekTo(positionMs)
+        }
+    }
+
+    fun setScrubSeekMode(active: Boolean) {
+        runOnMain {
+            player?.setSeekParameters(
+                if (active) SeekParameters.CLOSEST_SYNC else SeekParameters.DEFAULT
+            )
         }
     }
 
@@ -309,6 +323,7 @@ class PlayerCore(
     fun resetPlayback() {
         runOnMain {
             try {
+                com.example.subtitle.LiveSubtitleEngine.clearCurrentCue()
                 player?.playWhenReady = false
                 player?.pause()
                 player?.stop()
@@ -322,6 +337,7 @@ class PlayerCore(
     fun release() {
         runOnMain {
             try {
+                com.example.subtitle.LiveSubtitleEngine.release()
                 player?.playWhenReady = false
                 player?.stop()
                 player?.clearMediaItems()

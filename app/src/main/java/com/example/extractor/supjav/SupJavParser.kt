@@ -74,13 +74,14 @@ object SupJavParser {
                     }
 
                     val title = cleanTitle(rawTitle, slug)
+                    if (title.isBlank()) continue
 
                     // Extract standard JAV Code from title or slug (e.g. SSIS-123)
                     val code = extractJavCode(title).ifBlank { extractJavCode(slug) }
 
                     // Accurate Thumbnail extraction
                     val imgEl = card.selectFirst("img.video-image, img.wp-post-image, .thumb img, .post-thumbnail img, .poster img, a[itemprop='url'] img, a:has(img) img, img")
-                    val thumb = extractBestImageUrl(imgEl, card, baseUrl)
+                    val thumb = extractBestImageUrl(imgEl, card, baseUrl) ?: continue
 
                     // Duration extraction
                     val durEl = card.selectFirst(".duration, .meta-duration, span.dur, .meta .time, .badge-duration")
@@ -104,20 +105,9 @@ object SupJavParser {
                         SupJavResolver.registerPageUrl(code, pageUrl)
                     }
 
-                    val previewList = mutableListOf<String>()
-                    if (!thumb.isNullOrBlank()) {
-                        previewList.add(thumb)
-                        val sjFrameMatch = Regex("""/(\d+)\.(jpg|webp|jpeg)""").find(thumb)
-                        if (sjFrameMatch != null) {
-                            val base = thumb.substring(0, sjFrameMatch.range.first)
-                            val ext = sjFrameMatch.groupValues[2]
-                            previewList.addAll((1..16).map { idx -> "$base/$idx.$ext" })
-                        }
-                    }
-
                     val desc = buildString {
                         if (code.isNotBlank()) append("JAV Code: $code • ")
-                        append("SupJav Official Asian & Japanese Release\nQuality: 1080p HD Uncensored Stream")
+                        append(title)
                     }
 
                     val item = VideoItem(
@@ -130,7 +120,7 @@ object SupJavParser {
                         durationSeconds = durationSec,
                         viewCount = viewCount,
                         providerId = "supjav",
-                        previewThumbnails = previewList.distinct(),
+                        previewThumbnails = listOf(thumb),
                         description = desc
                     )
                     items.add(item)

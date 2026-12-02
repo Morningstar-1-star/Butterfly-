@@ -263,14 +263,44 @@ object OlaMoviesProvider {
     // STAGE 1: HOME CATALOG, SEARCH & DETAILS / QUALITY LIST
     // =========================================================================
 
+    private fun unwrapNextImageUrl(raw: String, baseUrl: String): String {
+        var url = raw.trim()
+        if (url.contains("/_next/image") && url.contains("url=")) {
+            val encoded = url.substringAfter("url=").substringBefore("&")
+            val decoded = try {
+                URLDecoder.decode(encoded, "UTF-8")
+            } catch (_: Exception) {
+                encoded
+            }
+            if (decoded.isNotBlank()) {
+                url = if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
+                    decoded
+                } else if (decoded.startsWith("/")) {
+                    "$baseUrl$decoded"
+                } else {
+                    "$baseUrl/$decoded"
+                }
+            }
+        }
+        return url
+    }
+
     private fun cardImage(anchor: Element, baseUrl: String): String {
         val imgs = anchor.select("img")
         for (img in imgs) {
-            val src = img.attr("src").trim()
-            if (src.isNotBlank() && !src.startsWith("data:")) {
-                return normalizePosterUrl(src, baseUrl)
+            val candidates = listOf(
+                img.attr("src").trim(),
+                img.attr("data-src").trim(),
+                img.attr("data-lazy-src").trim(),
+                img.attr("data-original").trim()
+            )
+            for (cand in candidates) {
+                if (cand.isNotBlank() && !cand.startsWith("data:") && !cand.contains("placeholder", ignoreCase = true)) {
+                    val unwrapped = unwrapNextImageUrl(cand, baseUrl)
+                    return normalizePosterUrl(unwrapped, baseUrl)
+                }
             }
-            val srcset = img.attr("srcset").ifBlank { img.attr("srcSet") }.trim()
+            val srcset = img.attr("srcset").ifBlank { img.attr("srcSet") }.ifBlank { img.attr("data-srcset") }.trim()
             if (srcset.isNotBlank()) {
                 val m = Pattern.compile("[?&]url=([^&\\s]+)").matcher(srcset)
                 if (m.find()) {
@@ -282,19 +312,93 @@ object OlaMoviesProvider {
                         return normalizePosterUrl(encoded, baseUrl)
                     }
                 }
+                val firstSrc = srcset.split(",").firstOrNull()?.trim()?.substringBefore(" ")?.trim().orEmpty()
+                if (firstSrc.isNotBlank() && !firstSrc.startsWith("data:")) {
+                    return normalizePosterUrl(unwrapNextImageUrl(firstSrc, baseUrl), baseUrl)
+                }
+            }
+        }
+        val bgElement = anchor.selectFirst("[style*=background-image]")
+        if (bgElement != null) {
+            val style = bgElement.attr("style")
+            val m = Pattern.compile("url\\(['\"]?([^'\")]+)['\"]?\\)").matcher(style)
+            if (m.find()) {
+                val bgUrl = m.group(1)?.trim().orEmpty()
+                if (bgUrl.isNotBlank() && !bgUrl.startsWith("data:")) {
+                    return normalizePosterUrl(unwrapNextImageUrl(bgUrl, baseUrl), baseUrl)
+                }
             }
         }
         return ""
     }
 
+    private fun isJunkOrCommentTitle(title: String, href: String): Boolean {
+        val t = title.trim()
+        if (t.length < 2) return true
+        val lower = t.lowercase()
+        val hrefLower = href.lowercase()
+
+        // Filter out "#comment", "/top-250", pagination, or bare numeric badges like "250"
+        if (hrefLower.contains("#comment") || hrefLower.contains("?replytocom=") || hrefLower.contains("/top-250") || hrefLower.contains("/page/")) {
+            return true
+        }
+        if (t.matches(Regex("^\\d+$"))) return true
+        if (lower == "250" || lower == "top 250" || lower == "top 250 movies" || lower == "top 250 tv" || lower == "comments" || lower == "recent comments") {
+            return true
+        }
+        // Filter out user/admin comment strings e.g. "Admin on Hanuman Ansh (2026)Wait more, but there's no guarantee."
+        if (Regex("^(?:admin|moderator|guest|user|[a-z0-9_.-]{2,24})\\s+on\\s+.+", RegexOption.IGNORE_CASE).matches(t)) {
+            return true
+        }
+        if (t.contains(")Wait ", ignoreCase = true) ||
+            lower.contains("there's no guarantee") ||
+            lower.contains("leave a comment") ||
+            lower.contains("leave a reply") ||
+            lower.startsWith("reply to ") ||
+            lower.startsWith("comment on ")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isInsideCommentOrNavContainer(anchor: Element): Boolean {
+        var cur: Element? = anchor
+        var depth = 0
+        while (cur != null && depth < 7) {
+            val tag = cur.tagName().lowercase()
+            if (tag == "nav" || tag == "header" || tag == "footer" || tag == "aside") return true
+            val idAndClass = "${cur.id()} ${cur.className()}".lowercase()
+            if (idAndClass.contains("comment") ||
+                idAndClass.contains("navbar") ||
+                idAndClass.contains("sidebar") ||
+                idAndClass.contains("breadcrumb") ||
+                idAndClass.contains("pagination") ||
+                idAndClass.contains("top-250")
+            ) {
+                return true
+            }
+            cur = cur.parent()
+            depth++
+        }
+        return false
+    }
+
     private fun cardTitle(anchor: Element): String {
-        val clamp = anchor.selectFirst("span.line-clamp-3")?.text()?.trim().orEmpty()
-        if (clamp.isNotBlank()) return clamp
+        val clamp = anchor.selectFirst("span.line-clamp-3, h2, h3, h4, .title, [class*=title]")?.text()?.trim().orEmpty()
+        if (clamp.isNotBlank() && !clamp.matches(Regex("^\\d+$"))) return clamp
+        val imgAlt = anchor.selectFirst("img[alt]")?.attr("alt")?.trim().orEmpty()
+        if (imgAlt.length >= 3 && !imgAlt.equals("poster", ignoreCase = true) && !imgAlt.matches(Regex("^\\d+$"))) {
+            return imgAlt
+        }
         var best = ""
-        val spans = anchor.select("span")
+        val spans = anchor.select("span, p")
         for (sp in spans) {
             if (sp.select("img").isNotEmpty()) continue
             val t = sp.text().trim()
+            if (t.matches(Regex("^\\d+$")) || t.matches(Regex("^(?:HD|4K|UHD|1080p|720p|2160p|480p|CAM|WEB-DL|BluRay)$", RegexOption.IGNORE_CASE))) {
+                continue
+            }
             if (t.length > best.length) best = t
         }
         return best
@@ -308,22 +412,38 @@ object OlaMoviesProvider {
 
         val anchors = doc.select("a[href^=/movies/], a[href^=/tv-series/], a[href^=/tv-shows/]")
         for (a in anchors) {
-            val href = a.attr("href").trim()
+            val rawHref = a.attr("href").trim()
+            if (rawHref.isBlank() || rawHref.contains("#")) continue
+            val href = rawHref.substringBefore("?").trimEnd('/')
             if (href.isBlank() || seen.contains(href)) continue
-            if (Pattern.compile("^/(movies|tv-series|tv-shows)/?$").matcher(href).matches()) continue
+            if (Pattern.compile("^/(movies|tv-series|tv-shows)(?:/top-250|/page/.*)?$", Pattern.CASE_INSENSITIVE).matcher(href).matches()) continue
+            if (isInsideCommentOrNavContainer(a)) continue
+
+            val image = cardImage(a, baseUrl)
+            // Real movie/series catalog cards on OlaMovies always contain an <img> poster element
+            if (image.isBlank() && a.selectFirst("img") == null) continue
 
             val title = cardTitle(a)
-            if (title.isBlank()) continue
+            if (title.isBlank() || isJunkOrCommentTitle(title, href)) continue
 
             seen.add(href)
-            val image = cardImage(a, baseUrl)
+            var finalImage = image
+            if (finalImage.isBlank()) {
+                val imdbMatch = Pattern.compile("(tt\\d{7,10})").matcher(a.outerHtml())
+                if (imdbMatch.find()) {
+                    val tt = imdbMatch.group(1)
+                    if (!tt.isNullOrBlank()) {
+                        finalImage = "https://images.metahub.space/poster/medium/$tt/img"
+                    }
+                }
+            }
             val isSeries = href.startsWith("/tv-series/") || href.startsWith("/tv-shows/")
             out.add(
                 VideoItem(
                     id = "olamovies::$href",
                     title = title,
                     uploaderName = if (isSeries) "OlaMovies • TV Series" else "OlaMovies • Movie",
-                    thumbnailUrl = image,
+                    thumbnailUrl = finalImage,
                     providerId = "olamovies",
                     description = "$baseUrl$href"
                 )
@@ -377,7 +497,21 @@ object OlaMoviesProvider {
             }
         }
 
-        results.take(limit)
+        // Resolve any missing thumbnails via TMDB poster lookup in parallel for top items
+        val finalList = results.take(limit).map { item ->
+            if (!item.thumbnailUrl.isNullOrBlank()) {
+                item
+            } else {
+                val (cleanTitle, _) = extractCleanCinemaTitle(item.title, item.id.removePrefix("olamovies::"))
+                val fallbackThumb = try {
+                    withTimeoutOrNull(2200L) {
+                        com.example.util.TMDBHelper.resolveRealPoster(cleanTitle, "olamovies")
+                    }
+                } catch (_: Exception) { null }
+                if (!fallbackThumb.isNullOrBlank()) item.copy(thumbnailUrl = fallbackThumb) else item
+            }
+        }
+        finalList
     }
 
     suspend fun search(query: String, limit: Int = 24, page: Int = 1, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -404,7 +538,7 @@ object OlaMoviesProvider {
                         val it = items.optJSONObject(i) ?: continue
                         val title = it.optString("title").trim()
                         val urlPath = it.optString("url").trim()
-                        if (title.isBlank() || urlPath.isBlank()) continue
+                        if (title.isBlank() || urlPath.isBlank() || isJunkOrCommentTitle(title, urlPath)) continue
                         val normalizedPath = if (urlPath.startsWith("http")) {
                             try { URI(urlPath).path ?: urlPath } catch (_: Exception) { urlPath }
                         } else if (!urlPath.startsWith("/")) {
@@ -413,8 +547,14 @@ object OlaMoviesProvider {
                             urlPath
                         }
                         if (!seen.add(normalizedPath)) continue
-                        val rawImg = it.optString("poster").ifBlank { it.optString("image") }
-                        val image = normalizePosterUrl(rawImg, baseUrl)
+                        val rawImg = it.optString("poster").ifBlank { it.optString("image") }.ifBlank { it.optString("thumbnail") }
+                        var image = normalizePosterUrl(unwrapNextImageUrl(rawImg, baseUrl), baseUrl)
+                        if (image.isBlank()) {
+                            val imdb = it.optString("imdbId").ifBlank { it.optString("imdb_id") }
+                            if (imdb.startsWith("tt")) {
+                                image = "https://images.metahub.space/poster/medium/$imdb/img"
+                            }
+                        }
                         val isSeries = normalizedPath.startsWith("/tv-series/") || normalizedPath.startsWith("/tv-shows/")
                         out.add(
                             VideoItem(
@@ -433,6 +573,22 @@ object OlaMoviesProvider {
             Log.w(TAG, "search API error for '$q': ${e.message}")
         }
 
+        if (out.isEmpty()) {
+            try {
+                val searchPageUrl = "$baseUrl/?s=${URLEncoder.encode(q, "UTF-8")}"
+                val (status, html) = workerGet(searchPageUrl, mapOf("Referer" to "$baseUrl/"))
+                if (!isCloudflareChallenge(status, html) && html.isNotBlank()) {
+                    for (card in parseCards(html, baseUrl)) {
+                        val path = card.id.removePrefix("olamovies::")
+                        if (seen.add(path)) {
+                            out.add(card)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         out.take(limit)
     }
 
@@ -441,12 +597,11 @@ object OlaMoviesProvider {
      */
     private fun extractFlightBlob(html: String): String {
         val chunks = mutableListOf<String>()
-        val re = Pattern.compile("self\\.__next_f\\.push\\(\\[1,\"((?:[^\"\\\\]|\\\\.)*)\"\\]\\)</script>")
+        val re = Pattern.compile("self\\.__next_f\\.push\\(\\[\\d+,\"((?:[^\"\\\\]|\\\\.)*)\"\\]\\)")
         val m = re.matcher(html)
         while (m.find()) {
             val raw = m.group(1) ?: continue
             try {
-                // Parse via JSONArray to unescape standard JSON string escapes cleanly
                 val unescaped = JSONArray("[\"$raw\"]").getString(0)
                 chunks.add(unescaped)
             } catch (_: Exception) {
@@ -539,8 +694,16 @@ object OlaMoviesProvider {
         return m?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..40 }
     }
 
+    private fun extractEpisodeFromText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val sxe = Regex("""(?i)\bs\d{1,2}[._\s-]*e(\d{1,3})\b""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (sxe != null && sxe in 1..500) return sxe
+        val ep = Regex("""(?i)\b(?:ep|episode)[._\s-]*(\d{1,3})\b""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return ep?.takeIf { it in 1..500 }
+    }
+
     private fun extractAlternativeCinemaTitles(rawTitle: String, fallbackPath: String = ""): List<String> {
-        val (primary, year) = extractCleanCinemaTitle(rawTitle, fallbackPath)
+        val (primary, _) = extractCleanCinemaTitle(rawTitle, fallbackPath)
         val candidates = mutableListOf<String>()
         if (primary.isNotBlank()) candidates.add(primary)
         val noCollection = primary
@@ -548,7 +711,6 @@ object OlaMoviesProvider {
             .replace(Regex("""\s+"""), " ")
             .trim()
         if (noCollection.length >= 2 && noCollection !in candidates) candidates.add(noCollection)
-        val (_, pathYear) = extractCleanCinemaTitle("", fallbackPath)
         val slugFallback = fallbackPath.trimEnd('/').substringAfterLast('/')
             .replace(Regex("""-(19\d{2}|20\d{2}).*$"""), "")
             .replace(Regex("""(?i)-(duology|trilogy|collection|480p|720p|1080p|2160p|4k|season-\d+|s\d+).*$"""), "")
@@ -601,7 +763,7 @@ object OlaMoviesProvider {
         val baseUrl = getBaseUrl()
         val pageUrl = "$baseUrl$path"
         val (status, html) = try {
-            withTimeoutOrNull(5500L) {
+            withTimeoutOrNull(6500L) {
                 workerGet(pageUrl, mapOf("Referer" to "$baseUrl/"))
             } ?: Pair(0, "")
         } catch (_: Exception) {
@@ -632,17 +794,17 @@ object OlaMoviesProvider {
         }
 
         val doc = Jsoup.parse(html)
-        val rawTitle = doc.selectFirst("title")?.text()?.trim().orEmpty()
+        val rawTitle = doc.selectFirst("h1")?.text()?.trim().takeIf { !it.isNullOrBlank() }
+            ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim().takeIf { !it.isNullOrBlank() }
+            ?: doc.selectFirst("title")?.text()?.trim().orEmpty()
         val title = rawTitle
             .replace(Regex("\\s*\\|\\s*OlaMovies.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*-\\s*OlaMovies.*$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*Download.*$", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { slugTitle }
 
-        val synopsis = doc.selectFirst("meta[name=description]")?.attr("content")?.trim().orEmpty()
-        val isSeries = isSeriesFromPath ||
-            Regex("\\bseason\\b", RegexOption.IGNORE_CASE).containsMatchIn(title)
-
+        val synopsis = doc.selectFirst("meta[name=description], meta[property=og:description]")?.attr("content")?.trim().orEmpty()
         val blob = extractFlightBlob(html)
         val releases = extractReleaseBlocks(blob)
 
@@ -675,13 +837,22 @@ object OlaMoviesProvider {
                     if (u.isBlank() || broken) continue
 
                     val filename = it.optString("filename").trim()
-                    val epNum = if (it.has("episode") && !it.isNull("episode")) it.optInt("episode", -1).takeIf { n -> n >= 0 } else null
-                    val seasonNum = extractSeasonFromText(filename) ?: extractSeasonFromText(heading)
+                    val labelText = it.optString("label").trim()
+                    val faceTitle = it.optJSONObject("face")?.optString("title")?.trim().orEmpty()
+                    val epNum = (if (it.has("episode") && !it.isNull("episode")) it.optInt("episode", -1).takeIf { n -> n > 0 } else null)
+                        ?: extractEpisodeFromText(filename)
+                        ?: extractEpisodeFromText(labelText)
+                        ?: extractEpisodeFromText(faceTitle)
+                    val seasonNum = (if (it.has("season") && !it.isNull("season")) it.optInt("season", -1).takeIf { n -> n > 0 } else null)
+                        ?: extractSeasonFromText(filename)
+                        ?: extractSeasonFromText(heading)
+                        ?: extractSeasonFromText(labelText)
+                        ?: extractSeasonFromText(title)
                     val epLabel = when {
                         epNum != null && seasonNum != null -> "S%02dE%02d".format(seasonNum, epNum)
                         epNum != null -> "Episode $epNum"
-                        it.optString("label").isNotBlank() -> it.optString("label").trim()
-                        it.optJSONObject("face")?.optString("title")?.isNotBlank() == true -> it.optJSONObject("face")!!.optString("title").trim()
+                        labelText.isNotBlank() -> labelText
+                        faceTitle.isNotBlank() -> faceTitle
                         filename.isNotBlank() -> filename
                         isPack -> "Complete Pack"
                         else -> "Play / Download"
@@ -715,17 +886,59 @@ object OlaMoviesProvider {
             collectItems(rel.optJSONArray("packs"), isPack = true)
         }
 
-        var poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
-            ?.let { normalizePosterUrl(it, baseUrl) }
+        // Fallback: also scan HTML anchors for ol-am.top / hubcloud / hubdrive / gofile / drive.google links if flight blocks missed any
+        if (allDirectLinks.isEmpty()) {
+            val dlAnchors = doc.select("a[href*=ol-am.top], a[href*=hubcloud], a[href*=hubdrive], a[href*=gofile.io], a[href*=drive.google.com]")
+            for (a in dlAnchors) {
+                val href = a.attr("href").trim()
+                if (href.isBlank()) continue
+                val text = a.text().trim().ifBlank { "Play / Download" }
+                val contextText = "${a.parent()?.text().orEmpty()} $text"
+                val qMatch = Pattern.compile("(\\d{3,4}p)", Pattern.CASE_INSENSITIVE).matcher(contextText)
+                val quality = if (qMatch.find()) qMatch.group(1) ?: "HD" else "HD"
+                val epNum = extractEpisodeFromText(contextText)
+                val seasonNum = extractSeasonFromText(contextText) ?: extractSeasonFromText(title)
+                allDirectLinks.add(
+                    OlaDirectLink(
+                        title = if (epNum != null && seasonNum != null) "S%02dE%02d • $text".format(seasonNum, epNum) else text,
+                        link = href,
+                        quality = quality,
+                        groupTitle = title,
+                        episodeNumber = epNum,
+                        seasonNumber = seasonNum
+                    )
+                )
+            }
+        }
+
+        val isSeries = isSeriesFromPath ||
+            Regex("\\b(season|s\\d{1,2}e\\d{1,3}|tv\\s*series)\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) ||
+            allDirectLinks.any { it.episodeNumber != null }
+
+        var poster = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]")?.attr("content")?.trim()
+            ?.let { normalizePosterUrl(unwrapNextImageUrl(it, baseUrl), baseUrl) }
             .orEmpty()
         if (poster.isBlank()) {
             poster = cardImage(doc, baseUrl)
         }
 
         var imdbId = ""
-        val imFromPoster = Pattern.compile("/posters/(tt\\d+)/").matcher(poster)
-        if (imFromPoster.find()) {
-            imdbId = imFromPoster.group(1) ?: ""
+        val combinedSource = "$poster\n$blob\n$html"
+        val imdbPatterns = listOf(
+            Pattern.compile("/posters/(tt\\d{7,10})/"),
+            Pattern.compile("imdb\\.com/title/(tt\\d{7,10})"),
+            Pattern.compile("\"imdb(?:Id|_id)\"\\s*:\\s*\"(tt\\d{7,10})\""),
+            Pattern.compile("\\b(tt\\d{7,10})\\b")
+        )
+        for (pat in imdbPatterns) {
+            val m = pat.matcher(combinedSource)
+            if (m.find()) {
+                val candidateTt = m.group(1).orEmpty()
+                if (candidateTt.isNotBlank() && !candidateTt.equals("tt0076009", ignoreCase = true)) {
+                    imdbId = candidateTt
+                    break
+                }
+            }
         }
         if (poster.isBlank() && imdbId.isNotBlank()) {
             poster = "https://images.metahub.space/poster/medium/$imdbId/img"
@@ -1452,32 +1665,38 @@ object OlaMoviesProvider {
     private fun probeStreamPlayable(option: PlayableStreamOption): Boolean {
         if (isKnownUnplayableCandidate(option)) return false
         val url = option.videoUrl?.trim().orEmpty()
+        val isHls = url.contains(".m3u8", ignoreCase = true) || option.format.equals("hls", ignoreCase = true)
         return try {
             val reqBuilder = okhttp3.Request.Builder()
                 .url(url)
-                .header("Range", "bytes=0-1023")
                 .header("User-Agent", option.headers["User-Agent"] ?: USER_AGENT)
+            if (!isHls) {
+                reqBuilder.header("Range", "bytes=0-1023")
+            }
             option.headers.forEach { (k, v) ->
                 if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true) && v.isNotBlank()) {
                     reqBuilder.header(k, v)
                 }
             }
             fastProbeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code !in 200..299) return@use false
+                if (resp.code !in 200..299 && resp.code != 416) return@use false
                 val contentType = resp.header("Content-Type")?.lowercase(java.util.Locale.US).orEmpty()
-                if (contentType.contains("text/html") ||
-                    contentType.contains("application/xml") ||
-                    contentType.contains("text/xml") ||
-                    contentType.contains("application/json")
-                ) {
+                if (contentType.contains("text/html")) {
                     return@use false
                 }
                 val sniff = try { resp.peekBody(512L).string().trimStart() } catch (_: Exception) { "" }
+                if (sniff.startsWith("#EXTM3U", ignoreCase = true)) {
+                    return@use true
+                }
                 if (sniff.startsWith("<!DOCTYPE", ignoreCase = true) ||
                     sniff.startsWith("<html", ignoreCase = true) ||
                     sniff.startsWith("<?xml", ignoreCase = true) ||
-                    sniff.startsWith("<Error>", ignoreCase = true)
+                    sniff.startsWith("<Error>", ignoreCase = true) ||
+                    sniff.startsWith("{\"error\"", ignoreCase = true)
                 ) {
+                    return@use false
+                }
+                if (isHls && (contentType.contains("application/json") || contentType.contains("application/xml"))) {
                     return@use false
                 }
                 true
@@ -1513,8 +1732,8 @@ object OlaMoviesProvider {
         filterEpisode: Int? = null
     ): List<PlayableStreamOption> {
         val options = mutableListOf<PlayableStreamOption>()
-        options.addAll(verifiedCinema.filter { !isKnownUnplayableCandidate(it) })
 
+        // 1. Prioritize OlaMovies' own resolved hoster streams FIRST so the exact release on the card plays
         for (s in resolvedHoster) {
             if (s.link.isBlank()) continue
             val isHls = s.link.contains(".m3u8", ignoreCase = true)
@@ -1535,6 +1754,10 @@ object OlaMoviesProvider {
             )
         }
 
+        // 2. Add verified cinema streams (matching exact IMDb/TMDB ID + release year)
+        options.addAll(verifiedCinema.filter { !isKnownUnplayableCandidate(it) })
+
+        // 3. Add remaining on-demand OlaMovies release links for manual quality switching
         for (dl in metaDirectLinks) {
             if (isPackOrArchiveLink(dl)) continue
             if (!excludeShortenerUrl.isNullOrBlank() && dl.link == excludeShortenerUrl) continue
@@ -1563,19 +1786,20 @@ object OlaMoviesProvider {
     private suspend fun resolveTmdbIdMulti(
         imdbId: String?,
         searchTitles: List<String>,
-        isSeries: Boolean
+        isSeries: Boolean,
+        expectedYear: Int? = null
     ): String {
         val cleanImdb = imdbId?.trim().orEmpty()
         if (cleanImdb.startsWith("tt") && !cleanImdb.equals("tt0076009", ignoreCase = true)) {
-            val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(cleanImdb, if (isSeries) "tv" else "movie").first
+            val found = com.example.util.TMDBHelper.resolveTmdbAndImdb(cleanImdb, if (isSeries) "tv" else "movie", expectedYear).first
             if (!found.isNullOrBlank()) return found
         }
         val primaryType = if (isSeries) "tv" else "movie"
         val fallbackType = if (isSeries) "movie" else "tv"
         for (title in searchTitles.filter { it.isNotBlank() }.distinct().take(4)) {
-            val primaryHit = com.example.util.TMDBHelper.resolveTmdbAndImdb(title, primaryType).first
+            val primaryHit = com.example.util.TMDBHelper.resolveTmdbAndImdb(title, primaryType, expectedYear).first
             if (!primaryHit.isNullOrBlank()) return primaryHit
-            val fallbackHit = com.example.util.TMDBHelper.resolveTmdbAndImdb(title, fallbackType).first
+            val fallbackHit = com.example.util.TMDBHelper.resolveTmdbAndImdb(title, fallbackType, expectedYear).first
             if (!fallbackHit.isNullOrBlank()) return fallbackHit
         }
         return ""
@@ -1608,7 +1832,7 @@ object OlaMoviesProvider {
             )
             launch {
                 try {
-                    val tmdbStreams = withTimeoutOrNull(8000L) {
+                    val tmdbStreams = withTimeoutOrNull(8500L) {
                         com.example.extractor.tmdbembed.TMDBEmbedExtractorEngine.resolveStreamOptions(context, tmdbReq)
                     }.orEmpty()
                     tmdbStreams.forEach { st ->
@@ -1627,7 +1851,7 @@ object OlaMoviesProvider {
             }
             launch {
                 try {
-                    val wasmStreams = withTimeoutOrNull(8000L) {
+                    val wasmStreams = withTimeoutOrNull(8500L) {
                         com.example.extractor.vidsrc.VidSrcStreamExtractor.resolveViaWasmDecryption(
                             context = context,
                             tmdbId = tmdbId,
@@ -1643,7 +1867,7 @@ object OlaMoviesProvider {
             }
             launch {
                 try {
-                    val nuvioStreams = withTimeoutOrNull(9000L) {
+                    val nuvioStreams = withTimeoutOrNull(9500L) {
                         com.example.extractor.nuvio.NuvioProviderEngine.resolveNuvioStreams(context, tmdbReq)
                     }.orEmpty()
                     nuvioStreams.forEach { st ->
@@ -1661,10 +1885,10 @@ object OlaMoviesProvider {
             }
         }
 
-        if (cleanTitles.isNotEmpty()) {
+        if (cleanTitles.isNotEmpty() && tmdbId.isNotBlank()) {
             launch {
                 try {
-                    var unified = withTimeoutOrNull(14_000L) {
+                    var unified = withTimeoutOrNull(13_000L) {
                         com.example.vega.VegaProviderClient.resolveUnified(
                             title = cleanTitles[0],
                             tmdbId = tmdbId,
@@ -1674,7 +1898,7 @@ object OlaMoviesProvider {
                         )
                     }.orEmpty()
                     if (unified.isEmpty() && cleanTitles.size > 1) {
-                        unified = withTimeoutOrNull(8000L) {
+                        unified = withTimeoutOrNull(7500L) {
                             com.example.vega.VegaProviderClient.resolveUnified(
                                 title = cleanTitles[1],
                                 tmdbId = tmdbId,
@@ -1719,9 +1943,9 @@ object OlaMoviesProvider {
     )
 
     private suspend fun runProbedStreamRace(
-        maxWaitMs: Long = 15_500L,
-        graceAfterFirstHitMs: Long = 1400L,
-        skipShortenerCooldown: Boolean = true,
+        maxWaitMs: Long = 16_000L,
+        graceAfterFirstHitMs: Long = 1600L,
+        skipShortenerCooldown: Boolean = false,
         cinemaCollector: suspend (MutableList<PlayableStreamOption>) -> Unit,
         shortenerCandidatesProvider: suspend () -> List<OlaDirectLink>,
         context: Context?
@@ -1737,22 +1961,11 @@ object OlaMoviesProvider {
             val probedUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
             val activeProbeCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-            val cinemaJob = raceScope.launch {
-                try {
-                    cinemaCollector(rawCinemaOptions)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cinema stream collection failed: ${e.message}")
-                }
-            }
-
             val shortenerJob = raceScope.launch {
                 val candidates = try { shortenerCandidatesProvider() } catch (_: Exception) { emptyList() }
                 if (candidates.isEmpty()) return@launch
-                if (skipShortenerCooldown && System.currentTimeMillis() < olamShortenerCooldownUntilMs) {
-                    return@launch
-                }
-                withTimeoutOrNull(8500L) {
-                    for (candidate in candidates.take(2)) {
+                withTimeoutOrNull(11_500L) {
+                    for (candidate in candidates.take(3)) {
                         try {
                             val streams = resolveStreamForLink(candidate.link, context)
                             if (streams.isNotEmpty()) {
@@ -1762,20 +1975,16 @@ object OlaMoviesProvider {
                             }
                         } catch (e: Exception) {
                             lastResolveError = e.message
-                            val isTimeoutOrBlocked = e is java.net.SocketTimeoutException ||
-                                e is java.io.InterruptedIOException ||
-                                e is java.net.UnknownHostException ||
-                                e.message?.contains("timeout", ignoreCase = true) == true ||
-                                e.message?.contains("timed out", ignoreCase = true) == true
-                            if (isTimeoutOrBlocked) {
-                                olamShortenerCooldownUntilMs = System.currentTimeMillis() + 180_000L
-                                break
-                            }
-                            if (e.message?.contains("shortener", ignoreCase = true) == true ||
-                                e.message?.contains("Cloudflare", ignoreCase = true) == true
-                            ) break
                         }
                     }
+                }
+            }
+
+            val cinemaJob = raceScope.launch {
+                try {
+                    cinemaCollector(rawCinemaOptions)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cinema stream collection failed: ${e.message}")
                 }
             }
 
@@ -1785,7 +1994,7 @@ object OlaMoviesProvider {
                 val snapshot = synchronized(rawCinemaOptions) { rawCinemaOptions.toList() }
                 snapshot.forEach { opt ->
                     val url = opt.videoUrl?.trim().orEmpty()
-                    if (!isKnownUnplayableCandidate(opt) && probedUrls.size < 18 && probedUrls.add(url)) {
+                    if (!isKnownUnplayableCandidate(opt) && probedUrls.size < 22 && probedUrls.add(url)) {
                         activeProbeCount.incrementAndGet()
                         raceScope.launch {
                             try {
@@ -1799,25 +2008,42 @@ object OlaMoviesProvider {
                     }
                 }
 
-                val hasVerified = verifiedCinemaOptions.isNotEmpty() || !resolvedStreams.isNullOrEmpty()
-                if (hasVerified) {
+                // If native OlaMovies hoster stream resolved, finish promptly
+                if (!resolvedStreams.isNullOrEmpty()) {
                     if (firstVerifiedAt == 0L) firstVerifiedAt = System.currentTimeMillis()
-                    if (System.currentTimeMillis() - firstVerifiedAt >= graceAfterFirstHitMs) break
+                    if (System.currentTimeMillis() - firstVerifiedAt >= 700L) break
+                } else if (verifiedCinemaOptions.isNotEmpty()) {
+                    if (firstVerifiedAt == 0L) firstVerifiedAt = System.currentTimeMillis()
+                    // Give shortenerJob an extra grace window to finish so native release link is preferred
+                    val effectiveGrace = if (shortenerJob.isActive) maxOf(graceAfterFirstHitMs, 2600L) else graceAfterFirstHitMs
+                    if (System.currentTimeMillis() - firstVerifiedAt >= effectiveGrace) break
                 }
 
                 val noPendingUnprobed = synchronized(rawCinemaOptions) {
-                    rawCinemaOptions.all { it.videoUrl?.trim().orEmpty() in probedUrls || probedUrls.size >= 18 }
+                    rawCinemaOptions.all { it.videoUrl?.trim().orEmpty() in probedUrls || probedUrls.size >= 22 }
                 }
                 if (!cinemaJob.isActive && !shortenerJob.isActive && activeProbeCount.get() <= 0 && noPendingUnprobed) {
                     break
                 }
-                delay(150L)
+                delay(140L)
             }
             raceScope.cancel()
         }
 
         val rankedVerified = synchronized(verifiedCinemaOptions) {
-            verifiedCinemaOptions.distinctBy { it.videoUrl }.sortedBy { streamQualityRank(it) }
+            val verifiedList = verifiedCinemaOptions.distinctBy { it.videoUrl }.sortedBy { streamQualityRank(it) }
+            if (verifiedList.isNotEmpty()) {
+                verifiedList
+            } else {
+                // Fallback to unprobed non-embed direct stream candidates if strict range probe timed out
+                synchronized(rawCinemaOptions) {
+                    rawCinemaOptions
+                        .filterNot { isKnownUnplayableCandidate(it) }
+                        .distinctBy { it.videoUrl }
+                        .sortedBy { streamQualityRank(it) }
+                        .take(6)
+                }
+            }
         }
         return ProbedRaceOutcome(
             verifiedCinemaOptions = rankedVerified,
@@ -1871,28 +2097,25 @@ object OlaMoviesProvider {
             )).map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
             val raceOutcome = runProbedStreamRace(
-                maxWaitMs = 15_500L,
+                maxWaitMs = 16_000L,
                 graceAfterFirstHitMs = 1500L,
-                skipShortenerCooldown = true,
+                skipShortenerCooldown = false,
                 context = context,
                 cinemaCollector = { out ->
+                    val loadedMeta = cachedMeta ?: withTimeoutOrNull(4000L) { metaDeferred?.await() }
                     var searchTitles = initialTitles
                     var effectiveYear = parsedYear
-                    var tmdbId = explicitTmdbId.ifBlank {
-                        resolveTmdbIdMulti(cachedMeta?.imdbId, searchTitles, isSeries = true)
+                    if (loadedMeta != null) {
+                        val (mClean, mYear) = extractCleanCinemaTitle(loadedMeta.title, normalizedPath)
+                        val updated = (listOf(mClean) + extractAlternativeCinemaTitles(loadedMeta.title, normalizedPath) + searchTitles)
+                            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                        if (updated.isNotEmpty()) searchTitles = updated
+                        if (effectiveYear == null) effectiveYear = mYear
                     }
-                    if (tmdbId.isBlank() && metaDeferred != null) {
-                        val loadedMeta = withTimeoutOrNull(3200L) { metaDeferred.await() }
-                        if (loadedMeta != null) {
-                            val (mClean, mYear) = extractCleanCinemaTitle(loadedMeta.title, normalizedPath)
-                            val updated = (listOf(mClean) + extractAlternativeCinemaTitles(loadedMeta.title, normalizedPath) + searchTitles)
-                                .map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                            if (updated.isNotEmpty()) searchTitles = updated
-                            if (effectiveYear == null) effectiveYear = mYear
-                            tmdbId = resolveTmdbIdMulti(loadedMeta.imdbId, searchTitles, isSeries = true)
-                        }
+                    val tmdbId = explicitTmdbId.ifBlank {
+                        resolveTmdbIdMulti(loadedMeta?.imdbId ?: cachedMeta?.imdbId, searchTitles, isSeries = true, expectedYear = effectiveYear)
                     }
-                    val releaseTitle = cachedMeta?.title?.takeIf { it.isNotBlank() } ?: searchTitles.firstOrNull().orEmpty()
+                    val releaseTitle = loadedMeta?.title?.takeIf { it.isNotBlank() } ?: searchTitles.firstOrNull().orEmpty()
                     collectCinemaDirectStreams(
                         context = context,
                         tmdbId = tmdbId,
@@ -1908,17 +2131,17 @@ object OlaMoviesProvider {
                 },
                 shortenerCandidatesProvider = {
                     val m = cachedMeta ?: try {
-                        withTimeoutOrNull(4000L) { metaDeferred?.await() }
+                        withTimeoutOrNull(4500L) { metaDeferred?.await() }
                     } catch (_: Exception) { null }
                     m?.directLinks.orEmpty()
                         .filter { dl ->
                             !isPackOrArchiveLink(dl) &&
                                 (dl.seasonNumber == null || dl.seasonNumber == seasonNum) &&
-                                (dl.episodeNumber == null || dl.episodeNumber == epNum)
+                                (dl.episodeNumber == epNum)
                         }
                         .sortedWith(
                             compareBy<OlaDirectLink>(
-                                { if (it.episodeNumber == epNum) 0 else 1 },
+                                { if (it.seasonNumber == seasonNum && it.episodeNumber == epNum) 0 else 1 },
                                 {
                                     when {
                                         it.quality.equals("1080p", true) -> 0
@@ -1984,7 +2207,9 @@ object OlaMoviesProvider {
             val qualityLabel = parts.getOrNull(1)?.trim().orEmpty().ifBlank { "1080p" }
             val parentPath = parts.getOrNull(2)?.trim().orEmpty()
             val normalizedPath = if (parentPath.isNotBlank()) extractPath(parentPath) else ""
-            val parentMeta = if (normalizedPath.isNotBlank()) metaCache[normalizedPath] else null
+            val parentMeta = if (normalizedPath.isNotBlank()) {
+                metaCache[normalizedPath] ?: try { getMeta(normalizedPath, context) } catch (_: Exception) { null }
+            } else null
             val matchedDirect = parentMeta?.directLinks?.firstOrNull { it.link == shortenerUrl }
 
             val (cleanTitle, parsedYear) = extractCleanCinemaTitle(parentMeta?.title ?: qualityLabel, normalizedPath)
@@ -2006,12 +2231,12 @@ object OlaMoviesProvider {
                 ?: 1
 
             val raceOutcome = runProbedStreamRace(
-                maxWaitMs = 14_500L,
+                maxWaitMs = 15_500L,
                 graceAfterFirstHitMs = 1200L,
                 skipShortenerCooldown = false,
                 context = context,
                 cinemaCollector = { out ->
-                    val tmdbId = resolveTmdbIdMulti(parentMeta?.imdbId, searchTitles, isSeries)
+                    val tmdbId = resolveTmdbIdMulti(parentMeta?.imdbId, searchTitles, isSeries, expectedYear = parsedYear)
                     collectCinemaDirectStreams(
                         context = context,
                         tmdbId = tmdbId,
@@ -2080,7 +2305,7 @@ object OlaMoviesProvider {
             )
         }
 
-        // Case B: Standard movie/series page -> Parallel Stage 1 (getMeta) + Verified Stream Race
+        // Case B: Standard movie/series page -> Await getMeta first so we have exact IMDb ID, release year, and native hoster links
         val path = extractPath(raw)
         val (slugSearchTitle, slugYear) = extractCleanCinemaTitle("", path)
         val isSeriesGuess = Regex("^/(?:tv-series|tv-shows|web-series|series)/", RegexOption.IGNORE_CASE).containsMatchIn(path) ||
@@ -2092,40 +2317,43 @@ object OlaMoviesProvider {
         }
 
         val cachedMeta = metaCache[path]
-        val cachedTitle = cachedMeta?.title.orEmpty()
-        val (initialCleanTitle, initialYear) = extractCleanCinemaTitle(cachedTitle, path)
+        val loadedMeta = cachedMeta ?: withTimeoutOrNull(4500L) { metaDeferred.await() }
+        val metaTitle = loadedMeta?.title.orEmpty()
+        val (initialCleanTitle, initialYear) = extractCleanCinemaTitle(metaTitle, path)
         val effectiveSearchTitle = initialCleanTitle.ifBlank { slugSearchTitle }
         val effectiveYear = initialYear ?: slugYear
-        val initialTitles = (listOf(effectiveSearchTitle) + extractAlternativeCinemaTitles(cachedTitle, path))
+        val initialTitles = (listOf(effectiveSearchTitle) + extractAlternativeCinemaTitles(metaTitle, path))
             .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val effectiveSeason = extractSeasonFromText(metaTitle)
+            ?: loadedMeta?.directLinks?.mapNotNull { it.seasonNumber }?.minOrNull()
+            ?: seasonGuess
 
         val raceOutcome = runProbedStreamRace(
-            maxWaitMs = 15_500L,
+            maxWaitMs = 16_000L,
             graceAfterFirstHitMs = 1500L,
-            skipShortenerCooldown = true,
+            skipShortenerCooldown = false,
             context = context,
             cinemaCollector = { out ->
+                val currentMeta = loadedMeta ?: withTimeoutOrNull(2500L) { metaDeferred.await() }
                 var searchTitles = initialTitles
                 var finalYear = effectiveYear
-                var finalIsSeries = cachedMeta?.isSeries ?: isSeriesGuess
-                var tmdbId = resolveTmdbIdMulti(cachedMeta?.imdbId, searchTitles, finalIsSeries)
-
-                if (tmdbId.isBlank() || searchTitles.isEmpty()) {
-                    val earlyMeta = withTimeoutOrNull(3500L) { metaDeferred.await() }
-                    if (earlyMeta != null) {
-                        finalIsSeries = earlyMeta.isSeries || isSeriesGuess
-                        val (metaClean, metaYr) = extractCleanCinemaTitle(earlyMeta.title, path)
-                        val updated = (listOf(metaClean) + extractAlternativeCinemaTitles(earlyMeta.title, path) + searchTitles)
-                            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                        if (updated.isNotEmpty()) searchTitles = updated
-                        if (finalYear == null) finalYear = metaYr
-                        if (tmdbId.isBlank()) {
-                            tmdbId = resolveTmdbIdMulti(earlyMeta.imdbId, searchTitles, finalIsSeries)
-                        }
-                    }
+                var finalIsSeries = currentMeta?.isSeries ?: isSeriesGuess
+                if (currentMeta != null) {
+                    finalIsSeries = currentMeta.isSeries || isSeriesGuess
+                    val (metaClean, metaYr) = extractCleanCinemaTitle(currentMeta.title, path)
+                    val updated = (listOf(metaClean) + extractAlternativeCinemaTitles(currentMeta.title, path) + searchTitles)
+                        .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                    if (updated.isNotEmpty()) searchTitles = updated
+                    if (finalYear == null) finalYear = metaYr
                 }
+                val tmdbId = resolveTmdbIdMulti(
+                    imdbId = currentMeta?.imdbId,
+                    searchTitles = searchTitles,
+                    isSeries = finalIsSeries,
+                    expectedYear = finalYear
+                )
 
-                val releaseTitle = cachedMeta?.title?.takeIf { it.isNotBlank() }
+                val releaseTitle = currentMeta?.title?.takeIf { it.isNotBlank() }
                     ?: searchTitles.firstOrNull().orEmpty().ifBlank { "OlaMovies" }
                 collectCinemaDirectStreams(
                     context = context,
@@ -2133,16 +2361,16 @@ object OlaMoviesProvider {
                     searchTitles = searchTitles,
                     year = finalYear,
                     isSeries = finalIsSeries,
-                    season = seasonGuess,
+                    season = effectiveSeason,
                     episode = 1,
-                    qualityPrefix = if (finalIsSeries) String.format(java.util.Locale.US, "S%02dE01", seasonGuess) else "OlaMovies",
+                    qualityPrefix = if (finalIsSeries) String.format(java.util.Locale.US, "S%02dE01", effectiveSeason) else "OlaMovies",
                     releaseTitle = releaseTitle,
                     outList = out
                 )
             },
             shortenerCandidatesProvider = {
-                val m = try {
-                    withTimeoutOrNull(4500L) { metaDeferred.await() }
+                val m = loadedMeta ?: try {
+                    withTimeoutOrNull(3000L) { metaDeferred.await() }
                 } catch (_: Exception) { null } ?: return@runProbedStreamRace emptyList()
 
                 val isTv = m.isSeries || isSeriesGuess
@@ -2150,7 +2378,7 @@ object OlaMoviesProvider {
                     .filter { dl ->
                         !isPackOrArchiveLink(dl) && (
                             !isTv || (
-                                (dl.seasonNumber == null || dl.seasonNumber == seasonGuess) &&
+                                (dl.seasonNumber == null || dl.seasonNumber == effectiveSeason) &&
                                     (dl.episodeNumber == null || dl.episodeNumber == 1)
                                 )
                             )

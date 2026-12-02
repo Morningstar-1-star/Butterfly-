@@ -15,7 +15,7 @@ object CategoryTagDetector {
     )
 
     private val URL_REGEX = Regex(
-        "(?i)^(https?://|www\\.|youtu\\.be/|youtube\\.com/|dailymotion\\.com/|dai\\.ly/|rutube\\.ru/|pornhub\\.com/|xvideos\\.com/|xhamster\\.com/|spankbang\\.com/|eporner\\.com/|xnxx\\.com/|sextb\\.net/|sextb\\.date/|sextb\\.cc/|streamtb\\.me/|supjav\\.com/|supjav\\.mom/|123av\\.com/|123av\\.ws/|123av\\.me/|hanime\\.tv/|hanime1\\.me/|hanime1\\.co/|rule34video\\.com/|beeg\\.com/|noodlemagazine\\.com/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
+        "(?i)^(https?://|www\\.|youtu\\.be/|youtube\\.com/|dailymotion\\.com/|dai\\.ly/|pornhub\\.com/|xvideos\\.com/|xhamster\\.com/|spankbang\\.com/|eporner\\.com/|xnxx\\.com/|sextb\\.net/|sextb\\.date/|sextb\\.cc/|streamtb\\.me/|supjav\\.com/|supjav\\.mom/|123av\\.com/|123av\\.ws/|123av\\.me/|hanime\\.tv/|hanime1\\.me/|hanime1\\.co/|rule34video\\.com/|beeg\\.com/|noodlemagazine\\.com/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
     )
 
     private val ADULT_KEYWORDS = listOf(
@@ -189,7 +189,6 @@ object CategoryTagDetector {
             lower.contains("archive.org") -> "archive_org"
             lower.contains("spankbang.com") -> "spankbang"
             lower.contains("xhamster.com") -> "xhamster"
-            lower.contains("rutube.ru") -> "rutube"
             lower.contains("mega.nz") || lower.contains("mega.io") -> "mega"
             lower.contains("t.me") || lower.contains("telegram") -> "telegram"
             lower.contains("sextb.net") || lower.contains("sextb") || lower.contains("streamtb.me") || lower.contains("stbturbo") -> "sextb"

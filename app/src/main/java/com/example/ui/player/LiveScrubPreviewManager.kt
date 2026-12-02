@@ -66,6 +66,7 @@ object LiveScrubPreviewManager {
     private var targetPositionMs: Long = -1L
     private var lastDispatchedSeekMs: Long = -1L
     private var lastSeekDispatchTimeMs: Long = 0L
+    private var seekCaptureSequence: Long = 0L
 
     private val _hasRenderedFrame = MutableStateFlow(false)
     val hasRenderedFrame: StateFlow<Boolean> = _hasRenderedFrame.asStateFlow()
@@ -153,6 +154,7 @@ object LiveScrubPreviewManager {
                 }
                 attachedTextureView = textureView
                 try {
+                    installSurfaceCaptureListener(textureView)
                     player.setVideoTextureView(textureView)
                 } catch (e: Throwable) {
                     Log.w(TAG, "Failed setting preview TextureView: ${e.message}")
@@ -240,8 +242,13 @@ object LiveScrubPreviewManager {
             if (player.playbackState == Player.STATE_IDLE) {
                 player.prepare()
             }
-            mainHandler.postDelayed({ captureCurrentTextureBitmapOnMain() }, 90L)
-            mainHandler.postDelayed({ captureCurrentTextureBitmapOnMain() }, 220L)
+            val token = ++seekCaptureSequence
+            mainHandler.postDelayed({
+                if (token == seekCaptureSequence) captureCurrentTextureBitmapOnMain()
+            }, 90L)
+            mainHandler.postDelayed({
+                if (token == seekCaptureSequence) captureCurrentTextureBitmapOnMain()
+            }, 220L)
         } catch (e: Throwable) {
             Log.w(TAG, "Preview seek error: ${e.message}")
         }

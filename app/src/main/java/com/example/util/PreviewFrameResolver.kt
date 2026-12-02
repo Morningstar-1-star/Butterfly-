@@ -42,7 +42,7 @@ object PreviewFrameResolver {
             return false
         }
         val isAdultTube = com.example.util.SourceTagHelper.isAdultSource(provider) ||
-                provider in setOf("spankbang", "eporner", "xvideos", "xnxx", "pornhub", "thumbzilla", "xhamster", "4tube", "rule34", "rule34video", "txxx")
+                provider in setOf("spankbang", "eporner", "xvideos", "xnxx", "pornhub", "thumbzilla", "xhamster", "rule34", "rule34video", "txxx")
         val result = if (isAdultTube) {
             if (video.previewThumbnails.size > 1) true
             else resolvePreviewFrames(video).size > 1
@@ -228,20 +228,6 @@ object PreviewFrameResolver {
             }
         }
 
-        // 6. 4TUBE (16 storyboard teaser frames: 1.jpg .. 16.jpg)
-        if (provider.contains("4tube") || thumbLower.contains("ttcache.com") || thumbLower.contains("4tube")) {
-            val ttHostMatch = Regex("""(https://c\d+\.ttcache\.com/thumbnail/[^/]+/288x162/)[^/]+""").find(rawThumb)
-            if (ttHostMatch != null) {
-                val prefix = ttHostMatch.groupValues[1]
-                return (1..16).map { idx -> "${prefix}${idx}.jpg" }
-            }
-            val numMatch = Regex("""/([1-9]|1[0-6])\.jpg""").find(rawThumb)
-            if (numMatch != null) {
-                val base = rawThumb.substring(0, numMatch.range.first)
-                return (1..16).map { idx -> "$base/$idx.jpg" }
-            }
-        }
-
         // 9. RULE34VIDEO & KVS (10-15 frames: /1.jpg .. /10.jpg)
         if (provider.contains("rule34") || thumbLower.contains("rule34video") || thumbLower.contains("videos_screenshots")) {
             val r34Matcher = Regex("""/([1-9]|1[0-5])\.jpg""").find(rawThumb)
@@ -262,6 +248,16 @@ object PreviewFrameResolver {
             if (rawThumb.contains("/preview.jpg")) {
                 val base = rawThumb.substringBeforeLast("/preview.jpg")
                 return (1..12).map { idx -> "$base/$idx.jpg" }
+            }
+        }
+
+        // 10. BEEG (externulls storyboard frames)
+        if (provider.contains("beeg") || thumbLower.contains("externulls.com")) {
+            val beegNumeric = Regex("""/(\d+)\.(jpg|webp|jpeg)""", RegexOption.IGNORE_CASE).find(rawThumb)
+            if (beegNumeric != null && rawThumb.contains("/facts/")) {
+                val ext = beegNumeric.groupValues[2]
+                val base = rawThumb.substring(0, beegNumeric.range.first)
+                return (0..9).map { idx -> "$base/$idx.$ext" }
             }
         }
 

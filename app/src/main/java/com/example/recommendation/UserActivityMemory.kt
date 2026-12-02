@@ -50,9 +50,17 @@ object UserActivityMemory {
     )
 
     private val dislikedVideos = ConcurrentHashMap<String, DislikedVideoInfo>()
+    private val dislikedTitles = ConcurrentHashMap.newKeySet<String>()
     private val dislikedChannels = ConcurrentHashMap.newKeySet<String>()
     private val dislikedCategories = ConcurrentHashMap<String, Int>()
     private val dislikedKeywords = ConcurrentHashMap.newKeySet<String>()
+
+    private fun normalizeTitleForBlock(title: String?): String {
+        if (title.isNullOrBlank()) return ""
+        return title.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}0-9]+"), " ")
+            .trim()
+    }
 
     private val likedVideos = ConcurrentHashMap<String, LikedVideoInfo>()
     private val favoriteChannels = ConcurrentHashMap<String, Float>() // channel -> affinity weight
@@ -149,6 +157,10 @@ object UserActivityMemory {
             providerId = video.providerId
         )
         dislikedVideos[vid] = info
+        val normTitle = normalizeTitleForBlock(video.title)
+        if (normTitle.length >= 3) {
+            dislikedTitles.add(normTitle)
+        }
 
         if (channel.isNotBlank() && channel != "butterfly stream") {
             dislikedChannels.add(channel)
@@ -183,10 +195,70 @@ object UserActivityMemory {
         persistKnowledgeAffinities(context)
     }
 
+    /**
+     * Records a "Not Interested" action: permanently blocks the video ID and normalized title
+     * across all sources, penalizes its topics/hashtags/keywords, and reduces creator weight
+     * (auto-blocking the creator if 3+ videos from that creator were marked Not Interested).
+     */
+    fun recordNotInterested(video: VideoItem, context: Context) {
+        ensureInitialized()
+        val vid = video.id.trim()
+        if (vid.isEmpty()) return
+
+        val knowledge = VideoKnowledgeExtractor.extractKnowledge(video)
+        val channel = video.uploaderName.trim().lowercase(Locale.ROOT)
+        val extractedTags = SmartTagExtractor.extractSemanticKeywords(video)
+        val mainCat = knowledge.primaryCategory
+
+        val info = DislikedVideoInfo(
+            videoId = vid,
+            title = video.title,
+            channelName = channel,
+            tags = extractedTags,
+            category = mainCat,
+            timestamp = System.currentTimeMillis(),
+            providerId = video.providerId
+        )
+        dislikedVideos[vid] = info
+        val normTitle = normalizeTitleForBlock(video.title)
+        if (normTitle.length >= 3) {
+            dislikedTitles.add(normTitle)
+        }
+
+        dislikedCategories[mainCat] = (dislikedCategories[mainCat] ?: 0) + 1
+        categoryAffinities[mainCat] = (categoryAffinities[mainCat] ?: 0f) - 18f
+        for (ht in knowledge.hashtags) {
+            hashtagAffinities[ht] = (hashtagAffinities[ht] ?: 0f) - 14f
+        }
+
+        val stopWords = setOf("the", "and", "for", "with", "video", "official", "movie", "trailer", "part", "hindi", "english")
+        val keywords = video.title.lowercase(Locale.ROOT)
+            .split(Regex("[^a-zA-Z0-9]+"))
+            .filter { it.length >= 4 && it !in stopWords }
+        dislikedKeywords.addAll(keywords.take(6))
+
+        likedVideos.remove(vid)
+        if (channel.isNotBlank() && channel != "butterfly stream") {
+            favoriteChannels[channel] = (favoriteChannels[channel] ?: 0f) - 15f
+            val channelDislikeCount = dislikedVideos.values.count { it.channelName == channel }
+            if (channelDislikeCount >= 3) {
+                dislikedChannels.add(channel)
+            }
+        }
+
+        persistDislikes(context)
+        persistChannelAffinities(context)
+        persistKnowledgeAffinities(context)
+    }
+
     fun removeDislike(videoId: String, context: Context) {
         val vid = videoId.trim()
         val removed = dislikedVideos.remove(vid)
         if (removed != null) {
+            val normTitle = normalizeTitleForBlock(removed.title)
+            if (normTitle.isNotBlank()) {
+                dislikedTitles.remove(normTitle)
+            }
             val ch = removed.channelName
             // If no other disliked video shares this channel, optionally keep or reduce
             val otherDislikedWithChannel = dislikedVideos.values.any { it.channelName == ch }
@@ -238,6 +310,12 @@ object UserActivityMemory {
     }
 
     fun isDisliked(videoId: String): Boolean { ensureInitialized(); return dislikedVideos.containsKey(videoId.trim()) }
+
+    fun isTitleDisliked(title: String?): Boolean {
+        ensureInitialized()
+        val norm = normalizeTitleForBlock(title)
+        return norm.length >= 3 && dislikedTitles.contains(norm)
+    }
 
     // ==========================================
     // LIKE RECORDING & POSITIVE SIGNAL BOOSTING
@@ -657,6 +735,7 @@ object UserActivityMemory {
                 .putString("disliked_videos_json", array.toString())
                 .putStringSet("disliked_channels_set", dislikedChannels)
                 .putStringSet("disliked_keywords_set", dislikedKeywords)
+                .putStringSet("disliked_titles_set", dislikedTitles)
                 .apply()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist dislikes", e)
@@ -665,6 +744,13 @@ object UserActivityMemory {
 
     private fun loadDislikes(prefs: SharedPreferences) {
         try {
+            val savedTitles = prefs.getStringSet("disliked_titles_set", emptySet()) ?: emptySet()
+            dislikedTitles.addAll(savedTitles)
+            val chans = prefs.getStringSet("disliked_channels_set", emptySet()) ?: emptySet()
+            dislikedChannels.addAll(chans)
+            val keywords = prefs.getStringSet("disliked_keywords_set", emptySet()) ?: emptySet()
+            dislikedKeywords.addAll(keywords)
+
             val jsonStr = prefs.getString("disliked_videos_json", null) ?: return
             val array = JSONArray(jsonStr)
             for (i in 0 until array.length()) {
@@ -678,9 +764,10 @@ object UserActivityMemory {
                             tagsList.add(tagsArray.getString(j))
                         }
                     }
+                    val title = obj.optString("title")
                     val info = DislikedVideoInfo(
                         videoId = id,
-                        title = obj.optString("title"),
+                        title = title,
                         channelName = obj.optString("channel").lowercase(Locale.ROOT),
                         tags = tagsList,
                         category = obj.optString("category", "general"),
@@ -688,12 +775,12 @@ object UserActivityMemory {
                         providerId = obj.optString("providerId").takeIf { it.isNotBlank() }
                     )
                     dislikedVideos[id] = info
+                    val normTitle = normalizeTitleForBlock(title)
+                    if (normTitle.length >= 3) {
+                        dislikedTitles.add(normTitle)
+                    }
                 }
             }
-            val chans = prefs.getStringSet("disliked_channels_set", emptySet()) ?: emptySet()
-            dislikedChannels.addAll(chans)
-            val keywords = prefs.getStringSet("disliked_keywords_set", emptySet()) ?: emptySet()
-            dislikedKeywords.addAll(keywords)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load dislikes", e)
         }

@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -50,13 +52,13 @@ import kotlinx.coroutines.launch
 
 private val SEASON_EPISODE_REGEX = Regex("""s(\d+)\s*e(\d+)""", RegexOption.IGNORE_CASE)
 private val MOVIE_MEDIA_PROVIDERS = setOf(
-    "torrent", "tmdb", "anilist", "jikan", "jikan_anime", "vega", "vegacloud", "vidsrc", "vidrock", "tubitv", "tubi"
+    "olamovies", "tmdb", "anilist", "jikan", "vega", "vegacloud", "vidsrc", "vidrock", "tubitv", "tubi"
 )
 private val STANDARD_VIDEO_TUBES = setOf(
-    "pornhub", "thumbzilla", "xvideos", "redtube", "spankbang", "eporner", "youporn", "xhamster",
-    "thisvid", "tnaflix", "noodlemagazine", "rule34video", "dailymotion", "vimeo", "bilibili", "twitch", "beeg", "4tube"
+    "pornhub", "thumbzilla", "xvideos", "spankbang", "eporner", "xhamster",
+    "tnaflix", "noodlemagazine", "rule34video", "dailymotion", "vimeo", "bilibili", "twitch", "beeg"
 )
-private val POSTER_PROVIDERS = setOf("tmdb", "anilist", "jikan", "torrent", "vidsrc", "vega", "tubitv", "tubi")
+private val POSTER_PROVIDERS = setOf("olamovies", "tmdb", "anilist", "jikan", "vidsrc", "vega", "tubitv", "tubi")
 private val THUMB_SCRIM_BRUSH = Brush.verticalGradient(
     colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
     startY = 120f
@@ -90,7 +92,7 @@ fun VideoCard(
     isWatchLater: Boolean = false,
     isInQueue: Boolean = false,
     reaction: String? = null,
-    whyRecommended: String? = video.recommendationReason,
+    whyRecommended: String? = null,
     onToggleLike: ((VideoItem) -> Unit)? = null,
     onToggleDislike: ((VideoItem) -> Unit)? = null
 ) {
@@ -213,23 +215,43 @@ fun VideoCard(
         }
     }
 
-    var isAutoPlaying by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
-    var currentFrameIndex by remember { mutableIntStateOf(0) }
+    var isAutoPlaying by remember(video.id) { mutableStateOf(false) }
+    var isSwipingPreview by remember(video.id) { mutableStateOf(false) }
+    var scrubFraction by remember(video.id) { mutableFloatStateOf(0f) }
+    var currentFrameIndex by remember(video.id) { mutableIntStateOf(0) }
 
     val hasScrubbingTeaser = remember(video.providerId, video.thumbnailUrl, video.previewThumbnails) {
         PreviewFrameResolver.supportsScrubbing(video)
     }
 
-    val previewFrames = remember(video.id, hasScrubbingTeaser, isAutoPlaying) {
-        if (hasScrubbingTeaser && isAutoPlaying) PreviewFrameResolver.resolvePreviewFrames(video) else emptyList()
+    var previewFrames by remember(video.id, hasScrubbingTeaser) {
+        mutableStateOf(
+            if (hasScrubbingTeaser) {
+                PreviewFrameResolver.getCachedFrames(video) ?: PreviewFrameResolver.resolvePreviewFrames(video)
+            } else {
+                emptyList()
+            }
+        )
     }
 
-    val isPreviewActive = isAutoPlaying && hasScrubbingTeaser && previewFrames.size > 1
+    val isPreviewActive = (isAutoPlaying || isSwipingPreview) && hasScrubbingTeaser && previewFrames.size > 1
+
+    LaunchedEffect(video.id, isSwipingPreview, isAutoPlaying) {
+        if ((isSwipingPreview || isAutoPlaying) && hasScrubbingTeaser && previewFrames.size > 1) {
+            PreviewFrameResolver.prefetchFrames(context, previewFrames, maxFrames = 16)
+            val validated = PreviewFrameResolver.preloadAndValidateFrames(context, video)
+            if (validated.size > 1) {
+                previewFrames = validated
+                if (currentFrameIndex >= validated.size) {
+                    currentFrameIndex = validated.lastIndex
+                }
+            }
+        }
+    }
 
     LaunchedEffect(isAutoPlaying, isPreviewActive, previewFrames.size) {
-        if (isAutoPlaying && isPreviewActive && previewFrames.size > 1) {
-            while (isAutoPlaying) {
+        if (isAutoPlaying && !isSwipingPreview && isPreviewActive && previewFrames.size > 1) {
+            while (isAutoPlaying && !isSwipingPreview) {
                 kotlinx.coroutines.delay(140L)
                 currentFrameIndex = (currentFrameIndex + 1) % previewFrames.size
                 scrubFraction = (currentFrameIndex + 1).toFloat() / previewFrames.size
@@ -300,11 +322,44 @@ fun VideoCard(
             }
     ) {
         // Thumbnail container with Duration Badge and Teaser Playback
+        val canSwipeMiniPromo = hasScrubbingTeaser && previewFrames.size > 1
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(
+                    if (canSwipeMiniPromo) {
+                        Modifier.pointerInput(video.id, previewFrames.size) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { startOffset ->
+                                    isSwipingPreview = true
+                                    val w = size.width.coerceAtLeast(1)
+                                    val frac = (startOffset.x / w.toFloat()).coerceIn(0f, 1f)
+                                    scrubFraction = frac
+                                    currentFrameIndex = (frac * (previewFrames.size - 1)).toInt()
+                                        .coerceIn(0, (previewFrames.size - 1).coerceAtLeast(0))
+                                },
+                                onDragEnd = {
+                                    isSwipingPreview = false
+                                },
+                                onDragCancel = {
+                                    isSwipingPreview = false
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    val w = size.width.coerceAtLeast(1)
+                                    val frac = (change.position.x / w.toFloat()).coerceIn(0f, 1f)
+                                    scrubFraction = frac
+                                    currentFrameIndex = (frac * (previewFrames.size - 1)).toInt()
+                                        .coerceIn(0, (previewFrames.size - 1).coerceAtLeast(0))
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             if (thumbnailImageRequest != null && !allThumbnailsFailed) {
                 val isStandardVideoTube = remember(video.providerId) {
@@ -806,37 +861,6 @@ fun VideoCard(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                        }
-                    }
-                }
-
-                // Gemini "Why Recommended" pill badge
-                if (!whyRecommended.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        modifier = Modifier.testTag("why_recommended_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = whyRecommended,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }

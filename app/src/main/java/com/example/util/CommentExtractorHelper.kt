@@ -62,7 +62,7 @@ object CommentExtractorHelper {
         // 1. Adult providers
         val isAdult = cleanProvider == "eporner" || cleanProvider == "pornhub" || cleanProvider == "xvideos" ||
                 cleanProvider == "xhamster" ||
-                cleanProvider == "4tube" || cleanProvider == "beeg" || cleanProvider == "rule34video" ||
+                cleanProvider == "beeg" || cleanProvider == "rule34video" ||
                 videoId.contains("eporner") || videoId.contains("pornhub") || videoId.contains("xvideos") ||
                 videoId.contains("xhamster")
 
@@ -560,7 +560,6 @@ object CommentExtractorHelper {
             prov == "pornhub" || videoId.contains("pornhub") -> fetchPornhubComments(videoId)
             prov == "xvideos" || videoId.contains("xvideos") -> fetchXVideosComments(videoId)
             prov == "xhamster" || videoId.contains("xhamster") -> fetchXHamsterComments(videoId)
-            prov == "4tube" || videoId.contains("4tube") -> fetchFourTubeComments(videoId, title)
             prov == "rule34video" || videoId.contains("rule34video") -> fetchRule34VideoComments(videoId)
             else -> fetchGenericAdultHtmlComments(videoId, title)
         }
@@ -863,10 +862,6 @@ object CommentExtractorHelper {
             Log.w(TAG, "fetchXHamsterComments error: ${e.message}")
         }
         return list
-    }
-
-    private fun fetchFourTubeComments(rawId: String, title: String): List<VideoComment> {
-        return emptyList()
     }
 
     private fun fetchRule34VideoComments(rawId: String): List<VideoComment> {

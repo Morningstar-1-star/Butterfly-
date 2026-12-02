@@ -226,6 +226,18 @@ object GlobalPlayerManager {
         sessionInstance?.seekTo(positionMs)
     }
 
+    fun seekScrubbing(positionMs: Long) {
+        sessionInstance?.seekScrubbing(positionMs)
+    }
+
+    fun finishScrubSeek(positionMs: Long) {
+        sessionInstance?.finishScrubSeek(positionMs)
+    }
+
+    fun seedDurationIfUnknown(durationMs: Long) {
+        sessionInstance?.seedDurationIfUnknown(durationMs)
+    }
+
     fun seekForward(deltaMs: Long = 10000L) {
         sessionInstance?.seekForward(deltaMs)
     }

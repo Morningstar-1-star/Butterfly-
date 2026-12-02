@@ -161,14 +161,12 @@ fun VideoDetailsSection(
         }
     }
 
-    val effectiveLikes = remember(currentLikeCount, rydMetrics?.likes, currentViewCount) {
+    val effectiveLikes = remember(currentLikeCount, rydMetrics?.likes) {
         val rydLikes = rydMetrics?.likes
-        if (rydLikes != null && rydLikes >= 0) {
+        if (rydLikes != null && rydLikes > 0) {
             rydLikes
         } else if (currentLikeCount > 0) {
             currentLikeCount
-        } else if (currentViewCount > 0) {
-            (currentViewCount * 0.05).toLong().coerceAtLeast(1L)
         } else {
             0L
         }
@@ -178,20 +176,20 @@ fun VideoDetailsSection(
         val total = if (isLiked) effectiveLikes + 1 else effectiveLikes
         if (total <= 0) "Like"
         else if (total >= 1_000_000) String.format(java.util.Locale.US, "%.1fM", total / 1_000_000.0)
-        else if (total >= 1000) "${total / 1000}K"
+        else if (total >= 1000) String.format(java.util.Locale.US, "%.1fK", total / 1000.0).replace(".0K", "K")
         else "$total"
     }
 
     val effectiveDislikes = remember(rydMetrics?.dislikes) {
         val rydDislikes = rydMetrics?.dislikes
-        if (rydDislikes != null && rydDislikes >= 0) rydDislikes else 0L
+        if (rydDislikes != null && rydDislikes > 0) rydDislikes else 0L
     }
 
     val formattedDislikes = remember(effectiveDislikes, isDisliked) {
         val total = if (isDisliked) effectiveDislikes + 1 else effectiveDislikes
         if (total <= 0) ""
         else if (total >= 1_000_000) String.format(java.util.Locale.US, "%.1fM", total / 1_000_000.0)
-        else if (total >= 1000) "${total / 1000}K"
+        else if (total >= 1000) String.format(java.util.Locale.US, "%.1fK", total / 1000.0).replace(".0K", "K")
         else "$total"
     }
 
@@ -208,16 +206,38 @@ fun VideoDetailsSection(
         }
     }
 
-    val accurateDate = remember(currentUploadDate, mediaDetails) {
+    val accurateDate = remember(currentUploadDate, mediaDetails, currentProviderId) {
         val tmdbDate = mediaDetails?.releaseDateFormatted
         if (!tmdbDate.isNullOrBlank()) {
             tmdbDate
         } else if (!currentUploadDate.isNullOrBlank()) {
-            val rel = com.example.util.DateUtils.formatRelativeTime(currentUploadDate)
-            if (rel.isNotBlank()) rel else currentUploadDate
+            val raw = currentUploadDate.trim()
+            val pid = (currentProviderId ?: "").lowercase()
+            // Ignore fake uploadDates that are just the provider name or quality label
+            val isProviderLabel = raw.equals(pid, ignoreCase = true) ||
+                raw.equals("Hanime", ignoreCase = true) ||
+                raw.equals("NoodleMagazine", ignoreCase = true) ||
+                raw.equals("Thumbzilla", ignoreCase = true) ||
+                raw.equals("HD Uncensored", ignoreCase = true) ||
+                raw.equals("Official Release", ignoreCase = true)
+            if (isProviderLabel) {
+                ""
+            } else {
+                val rel = com.example.util.DateUtils.formatRelativeTime(raw, fallbackSeed = null)
+                if (rel.isNotBlank() && !rel.equals("recently", ignoreCase = true)) rel else raw
+            }
         } else {
             ""
         }
+    }
+
+    val sanitizedDescription = remember(currentDescription, currentTitle, currentChannelName, streamData?.tags) {
+        sanitizeVideoDescription(
+            rawDescription = currentDescription,
+            title = currentTitle,
+            channelName = currentChannelName,
+            tags = streamData?.tags ?: emptyList()
+        )
     }
 
     val brandInfo = remember(currentChannelName, currentChannelAvatarUrl, currentTitle) {
@@ -672,11 +692,11 @@ fun VideoDetailsSection(
             subscriberCountText = displaySubCount,
             isSubscribed = isSubscribed,
             onSubscribeClick = onSubscribeClick,
-            likesCountText = formattedLikes,
+            likesCountText = if (formattedLikes.equals("Like", ignoreCase = true)) "–" else formattedLikes,
             viewsCountText = if (effectiveViewCount > 0) String.format(java.util.Locale.US, "%,d", effectiveViewCount) else viewCountText.replace(" views", "").ifBlank { "–" },
-            timeAgoText = accurateDate.ifBlank { "Recently" },
-            exactDateText = currentUploadDate?.takeIf { it.isNotBlank() } ?: accurateDate.ifBlank { "Recently" },
-            fullDescription = (currentDescription ?: "").ifBlank { "Watch $currentTitle on Butterfly Player." },
+            timeAgoText = accurateDate.ifBlank { "–" },
+            exactDateText = accurateDate.ifBlank { "–" },
+            fullDescription = sanitizedDescription,
             tags = topTagsList,
             streamData = streamData,
             previewItem = previewItem,
@@ -936,7 +956,7 @@ fun DescriptionPanel(
                     }
                 }
 
-                // Time Ago Card
+                // Upload Date Card
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color(0xFF272727),
@@ -947,16 +967,26 @@ fun DescriptionPanel(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp)
                     ) {
+                        val cleanTimeDisplay = remember(timeAgoText) {
+                            timeAgoText.removeSuffix(" ago").removeSuffix(" Ago").trim().ifBlank { "–" }
+                        }
+                        val subLabel = remember(timeAgoText) {
+                            if (timeAgoText.contains("ago", ignoreCase = true)) "Ago" else "Uploaded"
+                        }
                         Text(
-                            text = timeAgoText.take(6),
+                            text = cleanTimeDisplay,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
+                            fontSize = if (cleanTimeDisplay.length > 9) 13.sp else 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = Color.White
                         )
                         Text(
-                            text = "Ago",
+                            text = subLabel,
                             fontSize = 11.sp,
                             color = Color(0xFFAAAAAA)
                         )
@@ -1714,3 +1744,78 @@ fun CastFilmographyBottomSheet(
     }
 }
 }
+
+private fun sanitizeVideoDescription(
+    rawDescription: String?,
+    title: String,
+    channelName: String,
+    tags: List<String>
+): String {
+    if (rawDescription.isNullOrBlank()) {
+        return buildCleanFallbackDescription(title, channelName, tags)
+    }
+
+    var text = rawDescription
+        // Remove embedded <script> and <style> blocks
+        .replace(Regex("""(?is)<script[^>]*>.*?</script>"""), " ")
+        .replace(Regex("""(?is)<style[^>]*>.*?</style>"""), " ")
+        // Preserve line breaks for <br>, <p>, <div>, <li>
+        .replace(Regex("""(?i)<br\s*/?>"""), "\n")
+        .replace(Regex("""(?i)</(?:p|div|li|h[1-6])>"""), "\n")
+        // Strip remaining HTML tags
+        .replace(Regex("""<[^>]+>"""), " ")
+
+    text = try {
+        org.jsoup.parser.Parser.unescapeEntities(text, false)
+    } catch (_: Exception) {
+        text
+    }
+
+    // Filter out lines that contain raw JS/CSS/JSON code or distorted scraper dumps
+    val cleanedLines = text.lines()
+        .map { line ->
+            line.replace(Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]"""), "")
+                .replace(Regex("""[ \t]+"""), " ")
+                .trim()
+        }
+        .filter { line ->
+            if (line.isBlank()) return@filter false
+            val lower = line.lowercase()
+            val isCodeOrGarbage = lower.contains("function(") ||
+                lower.contains("window.") ||
+                lower.contains("document.") ||
+                lower.contains("var flashvars") ||
+                lower.contains("mediadefinitions") ||
+                lower.contains("cloudflare") ||
+                lower.contains("javascript:") ||
+                lower.contains("{\"") ||
+                lower.contains("\":\"") ||
+                (line.count { it == '{' || it == '}' || it == ';' } >= 4)
+            !isCodeOrGarbage
+        }
+        .distinct()
+
+    val joined = cleanedLines.joinToString("\n").trim()
+    return if (joined.length >= 4) {
+        joined
+    } else {
+        buildCleanFallbackDescription(title, channelName, tags)
+    }
+}
+
+private fun buildCleanFallbackDescription(
+    title: String,
+    channelName: String,
+    tags: List<String>
+): String {
+    return buildString {
+        append(title)
+        if (channelName.isNotBlank() && !channelName.equals("Video Creator", ignoreCase = true)) {
+            append("\nChannel: ").append(channelName)
+        }
+        if (tags.isNotEmpty()) {
+            append("\nTags: ").append(tags.take(8).joinToString(", "))
+        }
+    }
+}
+

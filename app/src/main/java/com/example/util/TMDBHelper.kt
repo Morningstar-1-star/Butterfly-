@@ -1387,7 +1387,8 @@ object TMDBHelper {
 
     suspend fun resolveTmdbAndImdb(
         title: String,
-        mediaType: String = "movie"
+        mediaType: String = "movie",
+        expectedYear: Int? = null
     ): Pair<String?, String?> = withContext(Dispatchers.IO) {
         try {
             val raw = title.trim()
@@ -1419,14 +1420,80 @@ object TMDBHelper {
             val encoded = URLEncoder.encode(clean, "UTF-8")
             val searchUrl = "https://api.themoviedb.org/3/search/$endpoint?api_key=$TMDB_API_KEY&query=$encoded&page=1"
             val req = Request.Builder().url(searchUrl).header("User-Agent", "Mozilla/5.0").build()
+
+            fun normText(s: String): String = s.lowercase()
+                .replace(Regex("[^\\p{L}0-9]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            val queryNorm = normText(clean)
+            val queryTokens = queryNorm.split(" ").filter { it.length >= 2 }.toSet()
+
             val tmdbId = client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) null
                 else {
                     val json = JSONObject(resp.body?.string() ?: "{}")
                     val results = json.optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        results.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 }?.toString()
-                    } else null
+                    if (results == null || results.length() == 0) {
+                        null
+                    } else {
+                        var bestId: Int? = null
+                        var bestScore = Float.NEGATIVE_INFINITY
+                        val checkCount = minOf(results.length(), 10)
+                        for (i in 0 until checkCount) {
+                            val obj = results.optJSONObject(i) ?: continue
+                            val id = obj.optInt("id", 0)
+                            if (id <= 0) continue
+
+                            val candidateTitles = listOf(
+                                obj.optString("title"),
+                                obj.optString("name"),
+                                obj.optString("original_title"),
+                                obj.optString("original_name")
+                            ).map { normText(it) }.filter { it.isNotBlank() }
+
+                            var titleScore = -40f
+                            for (cand in candidateTitles) {
+                                val candTokens = cand.split(" ").filter { it.length >= 2 }.toSet()
+                                val overlapCount = queryTokens.intersect(candTokens).size
+                                val unionCount = queryTokens.union(candTokens).size.coerceAtLeast(1)
+                                val jaccard = overlapCount.toFloat() / unionCount.toFloat()
+                                val s = when {
+                                    cand == queryNorm -> 100f
+                                    cand.startsWith(queryNorm) || queryNorm.startsWith(cand) -> 60f + (jaccard * 20f)
+                                    overlapCount > 0 -> (jaccard * 75f)
+                                    else -> -80f
+                                }
+                                if (s > titleScore) titleScore = s
+                            }
+
+                            var yearScore = 0f
+                            if (expectedYear != null) {
+                                val dateStr = obj.optString("release_date").ifBlank { obj.optString("first_air_date") }
+                                val resYear = Regex("""^(\d{4})""").find(dateStr)?.groupValues?.get(1)?.toIntOrNull()
+                                yearScore = when {
+                                    resYear == null -> -10f
+                                    resYear == expectedYear -> 85f
+                                    kotlin.math.abs(resYear - expectedYear) == 1 -> 45f
+                                    else -> -75f
+                                }
+                            }
+
+                            val popularityTieBreak = minOf(obj.optInt("vote_count", 0) / 300f, 12f)
+                            val totalScore = titleScore + yearScore + popularityTieBreak
+                            if (totalScore > bestScore) {
+                                bestScore = totalScore
+                                bestId = id
+                            }
+                        }
+
+                        val minAcceptScore = if (expectedYear != null) 35f else 25f
+                        if (bestId != null && bestScore >= minAcceptScore) {
+                            bestId.toString()
+                        } else {
+                            null
+                        }
+                    }
                 }
             } ?: return@withContext Pair(null, null)
 

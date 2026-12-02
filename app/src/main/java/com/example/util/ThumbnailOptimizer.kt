@@ -236,12 +236,6 @@ object ThumbnailOptimizer {
             if (!base.isNullOrBlank()) addCandidate(base)
         }
 
-        // RuTube fallback: strip ?size= query parameter
-        if (pid == "rutube" || (primaryUrl?.contains("rutubelist.ru") == true)) {
-            val base = primaryUrl?.substringBefore("?")
-            if (!base.isNullOrBlank()) addCandidate(base)
-        }
-
         // Archive.org thumbnail service fallback
         if (pid == "archive_org" || id.contains("archive.org")) {
             val archiveId = id.removePrefix("archive_org:").substringAfter("/details/").substringBefore("/").substringBefore("?")
@@ -300,14 +294,14 @@ object ThumbnailOptimizer {
 
         // Domain-specific anti-hotlinking headers
         when {
+            lowerUrl.contains("falling-wildflower-9a91.samdem612.workers.dev") -> {
+                builder.setHeader("x-proxy-key", AppConfig.DEFAULT_OLAMOVIES_WORKER_KEY)
+            }
             lowerUrl.contains("hdslb.com") || lowerUrl.contains("biliimg.com") || lowerUrl.contains("bilibili.com") -> {
                 builder.setHeader("Referer", "https://www.bilibili.com/")
             }
             lowerUrl.contains("qpic.cn") || lowerUrl.contains("gtimg.cn") || lowerUrl.contains("gtimg.com") || lowerUrl.contains("v.qq.com") || lowerUrl.contains("wetv.vip") || lowerUrl.contains("myqcloud.com") -> {
                 builder.setHeader("Referer", "https://v.qq.com/")
-            }
-            lowerUrl.contains("rutubelist.ru") || lowerUrl.contains("rutube.ru") || lowerUrl.contains("rtbcdn.ru") -> {
-                builder.setHeader("Referer", "https://rutube.ru/")
             }
             lowerUrl.contains("vimeocdn.com") || lowerUrl.contains("vumbnail.com") || lowerUrl.contains("vimeo.com") -> {
                 builder.setHeader("Referer", "https://vimeo.com/")
@@ -354,9 +348,6 @@ object ThumbnailOptimizer {
             lowerUrl.contains("beeg.com") || lowerUrl.contains("externulls.com") -> {
                 builder.setHeader("Referer", "https://beeg.com/")
             }
-            lowerUrl.contains("rutube.ru") || lowerUrl.contains("rtbcdn.ru") || lowerUrl.contains("pic.rutube") -> {
-                builder.setHeader("Referer", "https://rutube.ru/")
-            }
             lowerUrl.contains("123av") || lowerUrl.contains("javplayer") -> {
                 builder.setHeader("Referer", "https://123av.com/")
             }
@@ -374,10 +365,6 @@ object ThumbnailOptimizer {
             }
             lowerUrl.contains("txxx.com") || lowerUrl.contains("txxx.tube") || lowerUrl.contains("tubecdn.com") -> {
                 builder.setHeader("Referer", "https://www.txxx.com/")
-                builder.setHeader("Cookie", "age_verified=1; platform=pc; country=US")
-            }
-            lowerUrl.contains("4tube.com") || lowerUrl.contains("4tube") || lowerUrl.contains("fivetube.com") -> {
-                builder.setHeader("Referer", "https://www.4tube.com/")
                 builder.setHeader("Cookie", "age_verified=1; platform=pc; country=US")
             }
             lowerUrl.contains("spankbang.com") || lowerUrl.contains("spankbang") || lowerUrl.contains("sb-cd.com") || lowerUrl.contains("spankcdn") -> {

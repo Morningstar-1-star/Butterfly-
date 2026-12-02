@@ -210,6 +210,9 @@ fun SubtitleSettingsSheet(
                         selected = isSelected,
                         onClick = {
                             GlobalPlayerManager.setTargetCaptionLanguage(code)
+                            if (code == "en" || code == "hi") {
+                                com.example.subtitle.LiveSubtitleEngine.setTargetLanguage(code)
+                            }
                             if (customSearchInput.isNotBlank() && discoveredSubtitles.isEmpty()) {
                                 SubtitleManager.searchCustomQuery(context, customSearchInput)
                             }
@@ -219,7 +222,19 @@ fun SubtitleSettingsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Real-Time On-Device AI Subtitles (SenseVoiceSmall + Silero VAD + ML Kit Translate)
+            LiveAiSubtitlesControlSection(
+                isSelectedMode = currentSubMode == GlobalPlayerManager.SubtitleMode.AI_LIVE_CAPTIONS,
+                onActivateLiveMode = {
+                    SubtitleManager.selectSubtitle(context, null)
+                    GlobalPlayerManager.selectCaptionOption(null)
+                    GlobalPlayerManager.setSubtitleMode(GlobalPlayerManager.SubtitleMode.AI_LIVE_CAPTIONS)
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Manual Search Box (Search SubtitleCat / OpenSubtitles by JAV Code or Movie Title)
             Text(
@@ -373,8 +388,9 @@ fun SubtitleSettingsSheet(
                 title = "Subtitles Off",
                 subtitle = "Turn off all captions and subtitles",
                 icon = Icons.Default.ClosedCaptionDisabled,
-                isSelected = currentSubMode == GlobalPlayerManager.SubtitleMode.OFF && selectedCaption == null && activeSubItem == null,
+                isSelected = currentSubMode == GlobalPlayerManager.SubtitleMode.OFF && selectedCaption == null && activeSubItem == null && !com.example.subtitle.LiveSubtitleEngine.isEnabled.collectAsState().value,
                 onClick = {
+                    com.example.subtitle.LiveSubtitleEngine.setEnabled(context, false)
                     SubtitleManager.selectSubtitle(context, null)
                     GlobalPlayerManager.selectCaptionOption(null)
                     GlobalPlayerManager.setSubtitleMode(GlobalPlayerManager.SubtitleMode.OFF)
@@ -397,13 +413,15 @@ fun SubtitleSettingsSheet(
                 availableCaptions.forEach { caption ->
                     val isThisSelected = (selectedCaption?.languageCode == caption.languageCode || selectedCaption?.languageName == caption.languageName) &&
                         currentSubMode != GlobalPlayerManager.SubtitleMode.OFF &&
-                        currentSubMode != GlobalPlayerManager.SubtitleMode.EXTERNAL_PROVIDER
+                        currentSubMode != GlobalPlayerManager.SubtitleMode.EXTERNAL_PROVIDER &&
+                        currentSubMode != GlobalPlayerManager.SubtitleMode.AI_LIVE_CAPTIONS
                     SubtitleOptionRow(
                         title = caption.languageName.ifBlank { "English Subtitle" },
                         subtitle = if (caption.languageCode.contains("auto", ignoreCase = true)) "Auto-generated" else "Official Caption (${caption.format.uppercase()})",
                         icon = Icons.Default.Subtitles,
                         isSelected = isThisSelected,
                         onClick = {
+                            com.example.subtitle.LiveSubtitleEngine.setEnabled(context, false)
                             SubtitleManager.selectSubtitle(context, null)
                             GlobalPlayerManager.selectCaptionOption(caption)
                             onSelectCaption(caption)
@@ -455,6 +473,7 @@ fun SubtitleSettingsSheet(
                         icon = Icons.Default.Subtitles,
                         isSelected = isThisSelected,
                         onClick = {
+                            com.example.subtitle.LiveSubtitleEngine.setEnabled(context, false)
                             SubtitleManager.selectSubtitle(context, subItem)
                             GlobalPlayerManager.setSubtitleMode(GlobalPlayerManager.SubtitleMode.EXTERNAL_PROVIDER)
                             onDismiss()
@@ -471,6 +490,273 @@ fun SubtitleSettingsSheet(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun LiveAiSubtitlesControlSection(
+    isSelectedMode: Boolean,
+    onActivateLiveMode: () -> Unit
+) {
+    val context = LocalContext.current
+    val downloadState by com.example.subtitle.ModelManager.downloadState.collectAsState()
+    val storageBytes by com.example.subtitle.ModelManager.storageBytesUsed.collectAsState()
+    val isLiveEnabled by com.example.subtitle.LiveSubtitleEngine.isEnabled.collectAsState()
+    val sourceLang by com.example.subtitle.LiveSubtitleEngine.sourceLanguage.collectAsState()
+    val targetLang by com.example.subtitle.LiveSubtitleEngine.targetLanguage.collectAsState()
+    val displayMode by com.example.subtitle.LiveSubtitleEngine.displayMode.collectAsState()
+    val fontSizeSp by com.example.subtitle.LiveSubtitleEngine.fontSizeSp.collectAsState()
+
+    LaunchedEffect(Unit) {
+        com.example.subtitle.ModelManager.refreshStatus(context)
+    }
+
+    val sourceOptions = remember {
+        listOf(
+            "auto" to "Auto",
+            "ja" to "Japanese (JP)",
+            "zh" to "Chinese (CN)",
+            "ko" to "Korean (KR)"
+        )
+    }
+    val targetOptions = remember {
+        listOf(
+            "en" to "English (EN)",
+            "hi" to "Hindi (HI)"
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isLiveEnabled || isSelectedMode)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        else
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isLiveEnabled || isSelectedMode)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("player_live_ai_subtitles_section")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "Real-Time AI Subtitles",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Live On-Device AI Subtitles",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Real-time JP/CN/KR speech → EN/HI translation (Offline & Uncensored)",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                when (downloadState) {
+                    is com.example.subtitle.ModelManager.DownloadState.Installed -> {
+                        Switch(
+                            checked = isLiveEnabled,
+                            onCheckedChange = { enabled ->
+                                com.example.subtitle.LiveSubtitleEngine.setEnabled(context, enabled)
+                                if (enabled) {
+                                    onActivateLiveMode()
+                                }
+                            },
+                            modifier = Modifier.testTag("player_toggle_live_ai_subtitles")
+                        )
+                    }
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = com.example.subtitle.ModelManager.formatBytes(storageBytes),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (val state = downloadState) {
+                is com.example.subtitle.ModelManager.DownloadState.NotInstalled -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = { com.example.subtitle.ModelManager.startDownloadAllModels(context) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("sheet_install_ai_models_btn")
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Install On-Device AI Models (~260 MB)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                is com.example.subtitle.ModelManager.DownloadState.Downloading -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "${state.statusText} (${(state.progressFraction * 100).toInt()}%)",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { state.progressFraction.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                }
+
+                is com.example.subtitle.ModelManager.DownloadState.Error -> {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = state.message,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { com.example.subtitle.ModelManager.startDownloadAllModels(context) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Retry Model Download", fontSize = 12.sp)
+                    }
+                }
+
+                is com.example.subtitle.ModelManager.DownloadState.Installed -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // Source audio language chips
+                    Text(
+                        text = "Spoken Video Language:",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sourceOptions.forEach { (code, label) ->
+                            FilterChip(
+                                selected = sourceLang == code,
+                                onClick = { com.example.subtitle.LiveSubtitleEngine.setSourceLanguage(context, code) },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    // Target translation language + display mode
+                    Text(
+                        text = "Translate To & Display Style:",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        targetOptions.forEach { (code, label) ->
+                            FilterChip(
+                                selected = targetLang == code,
+                                onClick = {
+                                    com.example.subtitle.LiveSubtitleEngine.setTargetLanguage(code)
+                                    GlobalPlayerManager.setTargetCaptionLanguage(code)
+                                },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                        com.example.subtitle.LiveSubtitleEngine.DisplayMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = displayMode == mode,
+                                onClick = { com.example.subtitle.LiveSubtitleEngine.setDisplayMode(mode) },
+                                label = { Text(mode.label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Font Size: ${fontSizeSp.toInt()}sp",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { com.example.subtitle.LiveSubtitleEngine.setFontSizeSp(fontSizeSp - 2f) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("A-", fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = { com.example.subtitle.LiveSubtitleEngine.setFontSizeSp(fontSizeSp + 2f) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("A+", fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = {
+                                    com.example.subtitle.ModelManager.deleteAllModels(context)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Delete (${com.example.subtitle.ModelManager.formatBytes(state.totalBytesOnDisk)})",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

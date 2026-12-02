@@ -89,6 +89,7 @@ newpipe-extractor = { group = "com.github.teamnewpipe", name = "NewPipeExtractor
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 yt-dlp-android = { group = "dev.ffmpegkit-maintained", name = "yt-dlp-android", version = "2.0.2" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version = "17.0.3" }
 
 
 [plugins]
