@@ -61,10 +61,10 @@ object CommentExtractorHelper {
 
         // 1. Adult providers
         val isAdult = cleanProvider == "eporner" || cleanProvider == "pornhub" || cleanProvider == "xvideos" ||
-                cleanProvider == "xhamster" || cleanProvider == "redtube" || cleanProvider == "youporn" ||
+                cleanProvider == "xhamster" ||
                 cleanProvider == "4tube" || cleanProvider == "beeg" || cleanProvider == "rule34video" ||
                 videoId.contains("eporner") || videoId.contains("pornhub") || videoId.contains("xvideos") ||
-                videoId.contains("xhamster") || videoId.contains("redtube") || videoId.contains("youporn")
+                videoId.contains("xhamster")
 
         if (isAdult) {
             val adultComments = fetchAdultComments(videoId, cleanProvider, title)
@@ -560,9 +560,7 @@ object CommentExtractorHelper {
             prov == "pornhub" || videoId.contains("pornhub") -> fetchPornhubComments(videoId)
             prov == "xvideos" || videoId.contains("xvideos") -> fetchXVideosComments(videoId)
             prov == "xhamster" || videoId.contains("xhamster") -> fetchXHamsterComments(videoId)
-            prov == "redtube" || videoId.contains("redtube") -> fetchRedTubeComments(videoId)
             prov == "4tube" || videoId.contains("4tube") -> fetchFourTubeComments(videoId, title)
-            prov == "youporn" || videoId.contains("youporn") -> fetchYouPornComments(videoId)
             prov == "rule34video" || videoId.contains("rule34video") -> fetchRule34VideoComments(videoId)
             else -> fetchGenericAdultHtmlComments(videoId, title)
         }
@@ -867,81 +865,7 @@ object CommentExtractorHelper {
         return list
     }
 
-    private fun fetchRedTubeComments(rawId: String): List<VideoComment> {
-        val list = mutableListOf<VideoComment>()
-        try {
-            val cleanId = rawId.substringAfterLast("/").substringBefore("?").substringBefore("&")
-            val url = "https://www.redtube.com/$cleanId"
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                .header("Cookie", "age_verified=1; platform=pc; has_consent=1")
-                .header("Referer", "https://www.redtube.com/")
-                .build()
-
-            client.newCall(request).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string() ?: ""
-                    val cmMatch = Pattern.compile("""commentsData\s*:\s*(\{.*?\})\s*,\s*filterItems""", Pattern.DOTALL).matcher(html)
-                    if (cmMatch.find()) {
-                        val json = JSONObject(cmMatch.group(1) ?: "{}")
-                        val commentsArr = json.optJSONArray("comments")
-                        if (commentsArr != null) {
-                            for (i in 0 until commentsArr.length().coerceAtMost(30)) {
-                                val cObj = commentsArr.optJSONObject(i) ?: continue
-                                val content = cObj.optString("unfilteredContent", cObj.optString("content", "")).trim()
-                                if (content.isBlank()) continue
-
-                                val commenter = cObj.optJSONObject("commenter")
-                                val username = commenter?.optString("username", "RedTube User") ?: "RedTube User"
-                                val avatarImg = commenter?.optString("avatarImg", null)
-                                val dateObj = cObj.optJSONObject("date")
-                                val formattedDate = dateObj?.optString("formatted", "recently") ?: "recently"
-                                val voteObj = cObj.optJSONObject("vote")
-                                val likes = voteObj?.optInt("count", 0) ?: 0
-
-                                list.add(
-                                    VideoComment(
-                                        id = cObj.optString("id", "rt_cmt_$i"),
-                                        authorName = username,
-                                        authorAvatarUrl = avatarImg?.takeIf { !it.contains("avatar_default") },
-                                        commentText = content.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'"),
-                                        timeAgo = formattedDate,
-                                        likeCount = likes,
-                                        sourceBadge = "RedTube"
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchRedTubeComments error: ${e.message}")
-        }
-        return list
-    }
-
     private fun fetchFourTubeComments(rawId: String, title: String): List<VideoComment> {
-        val list = mutableListOf<VideoComment>()
-        try {
-            val cleanTitle = title.replace(Regex("""(?i)(?:4tube|video|hd|4k|1080p|720p|\d{6,})"""), "").trim()
-            if (cleanTitle.isNotBlank()) {
-                val redtubeResults = com.example.extractor.RedTubeProvider.search(cleanTitle, limit = 1)
-                if (redtubeResults.isNotEmpty()) {
-                    val rtComments = fetchRedTubeComments(redtubeResults.first().id)
-                    if (rtComments.isNotEmpty()) {
-                        return rtComments.map { it.copy(sourceBadge = "4Tube Community") }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchFourTubeComments error: ${e.message}")
-        }
-        return list
-    }
-
-    private fun fetchYouPornComments(rawId: String): List<VideoComment> {
         return emptyList()
     }
 

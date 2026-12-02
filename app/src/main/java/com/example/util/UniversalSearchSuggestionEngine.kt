@@ -1,7 +1,6 @@
 package com.example.util
 
 import android.util.Log
-import com.example.extractor.HellPornoProvider
 import com.example.extractor.SpankBangProvider
 import com.example.extractor.XnxxProvider
 import com.example.metadata.JavIdParser
@@ -36,10 +35,10 @@ object UniversalSearchSuggestionEngine {
         if (providerId.isNullOrBlank()) return false
         val lower = providerId.lowercase()
         return lower in setOf(
-            "eporner", "spankbang", "xnxx", "hellporno", "pornhub", "xvideos", "stripchat",
-            "xhamster", "redtube", "youporn", "beeg", "hanime1", "4tube",
-            "rule34video", "thisvid", "tnaflix", "noodlemagazine", "playvid", "txxx",
-            "supjav", "123av", "javtiful", "jav_all", "sextb", "cam4", "cammodels", "chaturbate"
+            "eporner", "spankbang", "xnxx", "pornhub", "xvideos",
+            "xhamster", "beeg", "hanime1", "4tube",
+            "rule34video", "tnaflix", "noodlemagazine", "txxx",
+            "supjav", "123av", "jav_all", "sextb"
         )
     }
 
@@ -153,10 +152,6 @@ object UniversalSearchSuggestionEngine {
                             "xnxx" -> {
                                 val xnList = fetchXnxxSuggestions(searchTarget)
                                 xnList.forEach { addSuggestion(it) }
-                            }
-                            "hellporno" -> {
-                                val hpList = fetchHellPornoSuggestions(searchTarget)
-                                hpList.forEach { addSuggestion(it) }
                             }
                             "pornhub" -> {
                                 val phList = fetchPornhubAutocomplete(searchTarget)
@@ -393,26 +388,6 @@ object UniversalSearchSuggestionEngine {
             }
         } catch (e: Exception) {
             Log.d(TAG, "XNXX suggestion note: ${e.message}")
-        }
-        return list
-    }
-
-    private suspend fun fetchHellPornoSuggestions(query: String): List<SearchSuggestionItem> {
-        val list = mutableListOf<SearchSuggestionItem>()
-        try {
-            val items = HellPornoProvider.search(query, 1).take(5)
-            items.forEach { video ->
-                list.add(
-                    SearchSuggestionItem(
-                        query = video.title,
-                        isHistory = false,
-                        providerBadge = "HellPorno",
-                        thumbnailUrl = video.thumbnailUrl
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.d(TAG, "HellPorno suggestion note: ${e.message}")
         }
         return list
     }

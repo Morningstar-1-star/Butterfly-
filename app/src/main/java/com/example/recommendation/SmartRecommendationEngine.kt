@@ -185,15 +185,10 @@ object SmartRecommendationEngine {
                     catScores["chinese_drama_donghua"] = (catScores["chinese_drama_donghua"] ?: 0f) + recencyWeight
                     providerScores["tencent"] = (providerScores["tencent"] ?: 0f) + recencyWeight
                 }
-                qLower.contains("stripchat") || qLower.contains("chaturbate") || qLower.contains("webcam") || qLower.contains("cam4") -> {
-                    catScores["live_cams_webcams"] = (catScores["live_cams_webcams"] ?: 0f) + recencyWeight
-                    if (qLower.contains("stripchat")) providerScores["stripchat"] = (providerScores["stripchat"] ?: 0f) + recencyWeight
-                    if (qLower.contains("chaturbate")) providerScores["chaturbate"] = (providerScores["chaturbate"] ?: 0f) + recencyWeight
-                }
-                qLower.contains("xnxx") || qLower.contains("hellporno") || qLower.contains("pornhub") || qLower.contains("xvideos") -> {
+                qLower.contains("xnxx") || qLower.contains("pornhub") || qLower.contains("xvideos") -> {
                     catScores["adult_hd_tube"] = (catScores["adult_hd_tube"] ?: 0f) + recencyWeight
                     if (qLower.contains("xnxx")) providerScores["xnxx"] = (providerScores["xnxx"] ?: 0f) + recencyWeight
-                    if (qLower.contains("hellporno")) providerScores["hellporno"] = (providerScores["hellporno"] ?: 0f) + recencyWeight
+                    if (qLower.contains("pornhub")) providerScores["pornhub"] = (providerScores["pornhub"] ?: 0f) + recencyWeight
                 }
                 qLower.contains("hindi") || qLower.contains("bollywood") || qLower.contains("t-series") || qLower.contains("tseries") -> {
                     langScores["hi"] = (langScores["hi"] ?: 0f) + recencyWeight

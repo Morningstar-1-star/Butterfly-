@@ -526,10 +526,16 @@ class PlaybackSession(private val appContext: Context) {
         progressTrackingJob = scope.launch {
             while (true) {
                 val exo = playerCore?.player
-                if (exo != null && exo.playbackState != Player.STATE_IDLE && exo.playbackState != Player.STATE_ENDED) {
+                val isActive = exo != null && exo.playbackState != Player.STATE_IDLE && exo.playbackState != Player.STATE_ENDED
+                if (isActive && (exo!!.isPlaying || exo.playbackState == Player.STATE_BUFFERING)) {
                     updatePositions(exo)
+                    delay(450L)
+                } else {
+                    if (isActive && exo != null) {
+                        updatePositions(exo)
+                    }
+                    delay(1_500L)
                 }
-                delay(300L)
             }
         }
     }

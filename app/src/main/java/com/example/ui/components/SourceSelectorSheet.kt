@@ -236,22 +236,6 @@ fun SourceSelectorSheet(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) Color.White else Color.White.copy(alpha = 0.9f)
                                     )
-                                    if (provider.id == "stripchat" || provider.id == "chaturbate" || provider.id == "cam4") {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = Color(0xFFFF3D00).copy(alpha = 0.2f)
-                                        ) {
-                                            Text(
-                                                text = "LIVE",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFFFF6E40),
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                                fontSize = 9.sp
-                                            )
-                                        }
-                                    }
                                 }
                                 Text(
                                     text = provider.description,
@@ -290,16 +274,11 @@ private fun getProviderBrandColor(id: String, isAdult: Boolean): Color {
         "torrent" -> Color(0xFF00E676)
         "supjav", "supajav" -> Color(0xFFFF4081)
         "sextb" -> Color(0xFFE91E63)
-        "123av", "javtiful", "jav_all" -> Color(0xFFD81B60)
+        "123av", "jav_all" -> Color(0xFFD81B60)
         "pornhub" -> Color(0xFFFF9900)
         "xvideos" -> Color(0xFFFF5252)
         "xnxx" -> Color(0xFF00B0FF)
-        "hellporno" -> Color(0xFFFF1744)
-        "stripchat" -> Color(0xFFFF3D00)
-        "chaturbate" -> Color(0xFFFF6D00)
-        "cam4", "cammodels" -> Color(0xFFAB47BC)
         "noodlemagazine" -> Color(0xFFFFC107)
-        "thisvid" -> Color(0xFF5C6BC0)
         "spankbang" -> Color(0xFFE91E63)
         "eporner" -> Color(0xFFFF5722)
         "hanime1" -> Color(0xFFFF80AB)

@@ -1,16 +1,29 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.firebase.FirebaseAuthManager
 import com.example.firebase.TasteProfile
+import com.example.firebase.getActiveAppCheckDebugToken
+import com.example.firebase.getAppCheckProviderMode
 import com.google.firebase.auth.FirebaseUser
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,6 +59,15 @@ fun FirebaseAccountSheet(
     val scope = rememberCoroutineScope()
     val isLoading by FirebaseAuthManager.isLoading.collectAsState()
     val authError by FirebaseAuthManager.authError.collectAsState()
+    val diagnostics = remember(context) {
+        FirebaseAuthManager.getRuntimeSigningDiagnostics(context)
+    }
+    val appCheckToken = remember(context) {
+        getActiveAppCheckDebugToken(context)
+    }
+    var showDiagnostics by remember(authError, diagnostics.isSha1Match) {
+        mutableStateOf(!authError.isNullOrBlank() || !diagnostics.isSha1Match)
+    }
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -55,6 +80,7 @@ fun FirebaseAccountSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -115,12 +141,23 @@ fun FirebaseAccountSheet(
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = authError!!,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = authError!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
 
@@ -160,6 +197,15 @@ fun FirebaseAccountSheet(
                         Text("Sign in with Google", fontWeight = FontWeight.Bold)
                     }
                 }
+
+                // Expandable Firebase & APK Signing Diagnostics Panel
+                FirebaseDiagnosticsCard(
+                    context = context,
+                    diagnostics = diagnostics,
+                    appCheckToken = appCheckToken,
+                    expanded = showDiagnostics,
+                    onToggleExpand = { showDiagnostics = !showDiagnostics }
+                )
 
                 TextButton(
                     onClick = onDismiss,
@@ -303,6 +349,15 @@ fun FirebaseAccountSheet(
                     }
                 }
 
+                // Expandable Firebase & App Check Diagnostics Panel
+                FirebaseDiagnosticsCard(
+                    context = context,
+                    diagnostics = diagnostics,
+                    appCheckToken = appCheckToken,
+                    expanded = showDiagnostics,
+                    onToggleExpand = { showDiagnostics = !showDiagnostics }
+                )
+
                 OutlinedButton(
                     onClick = {
                         onSignOutRequested {
@@ -326,6 +381,159 @@ fun FirebaseAccountSheet(
             }
         }
     }
+}
+
+@Composable
+private fun FirebaseDiagnosticsCard(
+    context: Context,
+    diagnostics: com.example.firebase.SigningDiagnosticInfo,
+    appCheckToken: String?,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleExpand() }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.BugReport,
+                        contentDescription = null,
+                        tint = if (diagnostics.isSha1Match) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (diagnostics.isSha1Match) {
+                            "Firebase & APK Signing Diagnostics"
+                        } else {
+                            "Action Needed: Register APK SHA-1 in Firebase"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (diagnostics.isSha1Match) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = "Toggle Diagnostics"
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Package: ${diagnostics.packageName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "APK SHA-1: ${diagnostics.sha1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (diagnostics.isSha1Match) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = "APK SHA-256: ${diagnostics.sha256}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "App Check: ${getAppCheckProviderMode()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!appCheckToken.isNullOrBlank()) {
+                        Text(
+                            text = "App Check Debug Token: $appCheckToken",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                copyToClipboard(
+                                    context = context,
+                                    label = "Butterfly APK SHA",
+                                    text = "Package: ${diagnostics.packageName}\nSHA-1: ${diagnostics.sha1}\nSHA-256: ${diagnostics.sha256}"
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy SHA-1/256", fontSize = 11.sp)
+                        }
+
+                        if (!appCheckToken.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    copyToClipboard(
+                                        context = context,
+                                        label = "App Check Debug Token",
+                                        text = appCheckToken
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy AI Token", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Tip: If Google Sign-In closes immediately after tapping your account on a GitHub Release APK, paste the SHA-1 & SHA-256 above into Firebase Console -> Project Settings -> ${diagnostics.packageName} -> Add fingerprint. If Gemini AI returns 403 when App Check is Enforced, paste the AI Token into Firebase Console -> App Check -> Apps -> Manage debug tokens.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    try {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, "$label copied to clipboard", Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {}
 }
 
 @Composable

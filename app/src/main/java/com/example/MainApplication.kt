@@ -8,7 +8,6 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
-import com.example.extractor.YtDlpResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,10 +47,8 @@ class MainApplication : Application() {
                 Log.w("MainApplication", "SourceAccountManager init note: ${e.message}")
             }
             try {
-                // Pre-warm ExoPlayer media disk cache off main thread, then pre-initialize yt-dlp shortly after first frame
+                // Pre-warm ExoPlayer media disk cache off main thread (keep yt-dlp strictly lazy on-demand for battery & cold-start speed)
                 com.example.ui.player.cache.MediaCacheManager.getCache(this@MainApplication)
-                kotlinx.coroutines.delay(1_500L)
-                YtDlpResolver.prewarm(this@MainApplication)
             } catch (_: Throwable) {}
         }
 
@@ -106,12 +103,12 @@ class MainApplication : Application() {
             okhttp3.OkHttpClient.Builder()
                 .dns(com.example.util.SecureDnsManager.appDns)
                 .dispatcher(okhttp3.Dispatcher().apply {
-                    maxRequests = 64
-                    maxRequestsPerHost = 16
+                    maxRequests = 32
+                    maxRequestsPerHost = 8
                 })
-                .connectionPool(okhttp3.ConnectionPool(24, 3, java.util.concurrent.TimeUnit.MINUTES))
-                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(10, 2, java.util.concurrent.TimeUnit.MINUTES))
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
@@ -132,16 +129,12 @@ class MainApplication : Application() {
                 when {
                     urlStr.contains("externulls.com") || urlStr.contains("beeg.com") -> {
                         requestBuilder.header("Referer", "https://beeg.com/")
-                        requestBuilder.header("Origin", "https://beeg.com")
+                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("phncdn.com") || urlStr.contains("pornhub.com") -> {
                         requestBuilder.header("Referer", "https://www.pornhub.com/")
-                        requestBuilder.header("Origin", "https://www.pornhub.com")
-                        requestBuilder.header("Cookie", "age_verified=1; platform=pc; accessAgeDisclaimerPH=1; ip_country=US; has_consent=1")
-                    }
-                    urlStr.contains("rdtcdn.com") || urlStr.contains("redtube.com") -> {
-                        requestBuilder.header("Referer", "https://www.redtube.com/")
-                        requestBuilder.header("Origin", "https://www.redtube.com")
+                        requestBuilder.removeHeader("Origin")
+                        requestBuilder.header("Cookie", "age_verified=1; platform=pc; accessAgeDisclaimerPH=1; has_consent=1")
                     }
                     urlStr.contains("xvideos.com") || urlStr.contains("xv-cdn.com") || urlStr.contains("xvideos-cdn.com") -> {
                         requestBuilder.header("Referer", "https://www.xvideos.com/")
@@ -178,10 +171,6 @@ class MainApplication : Application() {
                         requestBuilder.header("Origin", "https://txxx.com")
                         requestBuilder.header("Cookie", "age_confirmed=1; age_verified=1; platform=pc; country=US; ft_mature=1; consent=1")
                     }
-                    urlStr.contains("youporn.com") || urlStr.contains("ypncdn.com") -> {
-                        requestBuilder.header("Referer", "https://www.youporn.com/")
-                        requestBuilder.header("Cookie", "age_verified=1; platform=pc; premium_redirect_cookie=1")
-                    }
                     urlStr.contains("rule34video.com") -> {
                         requestBuilder.header("Referer", "https://rule34video.com/")
                     }
@@ -207,29 +196,18 @@ class MainApplication : Application() {
                         requestBuilder.header("Origin", "https://spankbang.com")
                         requestBuilder.header("Cookie", "age_confirmed=1; country=US; platform=pc; ft_mature=1; consent=1; sb_consent=1")
                     }
-                    urlStr.contains("hellporno") || urlStr.contains("hellporno.com") || urlStr.contains("hellporno.net") || urlStr.contains("hellporno.tv") -> {
-                        requestBuilder.header("Referer", "https://hellporno.com/")
-                        requestBuilder.header("Origin", "https://hellporno.com")
-                        requestBuilder.header("Cookie", "age_verified=1; has_consent=1; country=US")
-                    }
-                    urlStr.contains("thisvid") || urlStr.contains("thisvid.com") || urlStr.contains("tvid") -> {
-                        requestBuilder.header("Referer", "https://thisvid.com/")
-                        requestBuilder.header("Origin", "https://thisvid.com")
-                        requestBuilder.header("Cookie", "age_verified=1; platform=pc; has_consent=1; kt_ips=1; kt_is_visited=1")
-                    }
-                    urlStr.contains("playvid") || urlStr.contains("playvids") -> {
-                        requestBuilder.header("Referer", "https://www.playvids.com/")
-                        requestBuilder.header("Origin", "https://www.playvids.com")
-                        requestBuilder.header("Cookie", "age_confirmed=1; country=US; consent=1")
-                    }
                     urlStr.contains("tnaflix") || urlStr.contains("tnaflix.com") -> {
                         requestBuilder.header("Referer", "https://www.tnaflix.com/")
                         requestBuilder.header("Origin", "https://www.tnaflix.com")
                         requestBuilder.header("Cookie", "age_verified=1; consent=1")
                     }
                     urlStr.contains("supjav") || urlStr.contains("supjav.mom") || urlStr.contains("supjav.com") || urlStr.contains("supjav.biz") || urlStr.contains("supjav.net") -> {
-                        requestBuilder.header("Referer", "https://supjav.mom/")
-                        requestBuilder.header("Origin", "https://supjav.mom")
+                        requestBuilder.header("Referer", "https://supjav.com/")
+                        requestBuilder.removeHeader("Origin")
+                    }
+                    urlStr.contains("123av") || urlStr.contains("javplayer") || urlStr.contains("fourhoi") || urlStr.contains("surrit") -> {
+                        requestBuilder.header("Referer", "https://123av.com/")
+                        requestBuilder.removeHeader("Origin")
                     }
                     urlStr.contains("dmm.co.jp") || urlStr.contains("pics.dmm") || urlStr.contains("dmm.com") || urlStr.contains("fanza") -> {
                         requestBuilder.header("Referer", "https://www.dmm.co.jp/")
@@ -255,15 +233,6 @@ class MainApplication : Application() {
                     urlStr.contains("hanime1") || urlStr.contains("hanime.tv") || urlStr.contains("hembed.com") || urlStr.contains("vdownload") -> {
                         requestBuilder.header("Referer", if (urlStr.contains("hanime.tv")) "https://hanime.tv/" else "https://hanime1.me/")
                         requestBuilder.header("Cookie", "age_verified=1; country=US; language=en; ft_mature=1; consent=1")
-                    }
-                    urlStr.contains("cam4.com") || urlStr.contains("snapshots.cam4.com") -> {
-                        requestBuilder.header("Referer", "https://www.cam4.com/")
-                    }
-                    urlStr.contains("cammodels.com") || urlStr.contains("strpst.com") || urlStr.contains("stripchat.com") || urlStr.contains("doppiocdn") -> {
-                        requestBuilder.header("Referer", "https://stripchat.com/")
-                    }
-                    urlStr.contains("highwebmedia.com") || urlStr.contains("chaturbate.com") || urlStr.contains("mmcdn.com") -> {
-                        requestBuilder.header("Referer", "https://chaturbate.com/")
                     }
                     urlStr.contains("tnacdn") -> {
                         requestBuilder.header("Referer", "https://www.tnaflix.com/")
@@ -291,14 +260,14 @@ class MainApplication : Application() {
             .okHttpClient(imageOkHttpClient)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25) // 25% RAM cache for ultra-smooth scrolling without memory pressure
+                    .maxSizePercent(0.18) // Lean 18% RAM cache for smooth scrolling with lower memory/battery overhead
                     .strongReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache_hd_v5"))
-                    .maxSizeBytes(250L * 1024L * 1024L) // 250 MB dedicated disk cache for instant offline & startup loading
+                    .maxSizeBytes(120L * 1024L * 1024L) // 120 MB disk cache for fast repeat loads with smaller footprint
                     .build()
             }
             .respectCacheHeaders(false)

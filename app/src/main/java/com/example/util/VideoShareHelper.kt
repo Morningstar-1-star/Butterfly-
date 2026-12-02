@@ -212,15 +212,7 @@ object VideoShareHelper {
             return SourceOriginInfo("Tencent Video", "v.qq.com", cleanUrl)
         }
 
-        // 8. Check Adult Live Cams & Tubes
-        if (rawId.startsWith("stripchat:", ignoreCase = true) || rawProv == "stripchat") {
-            val model = rawId.removePrefix("stripchat:").substringBefore("::").trim()
-            return SourceOriginInfo("Stripchat", "stripchat.com", "https://stripchat.com/$model")
-        }
-        if (rawId.startsWith("chaturbate:", ignoreCase = true) || rawProv == "chaturbate") {
-            val model = rawId.removePrefix("chaturbate:").substringBefore("::").trim()
-            return SourceOriginInfo("Chaturbate", "chaturbate.com", "https://chaturbate.com/$model")
-        }
+        // 8. Check Adult Tubes
         if (rawId.startsWith("pornhub:", ignoreCase = true) || rawProv == "pornhub") {
             val vkey = rawId.removePrefix("pornhub:").substringBefore("::").trim()
             return SourceOriginInfo("Pornhub", "pornhub.com", "https://www.pornhub.com/view_video.php?viewkey=$vkey")
@@ -233,11 +225,6 @@ object VideoShareHelper {
             val xnId = rawId.removePrefix("xnxx:").substringBefore("::").trim()
             val url = if (xnId.startsWith("http")) xnId else "https://www.xnxx.com/video-$xnId/"
             return SourceOriginInfo("XNXX", "xnxx.com", url)
-        }
-        if (rawId.startsWith("hellporno:", ignoreCase = true) || rawProv == "hellporno") {
-            val hpId = rawId.removePrefix("hellporno:").substringBefore("::").trim()
-            val url = if (hpId.startsWith("http")) hpId else "https://hellporno.com/videos/$hpId"
-            return SourceOriginInfo("HellPorno", "hellporno.com", url)
         }
         if (rawId.startsWith("supjav:", ignoreCase = true) || rawProv == "supjav") {
             val sjId = rawId.removePrefix("supjav:").substringBefore("::").trim()

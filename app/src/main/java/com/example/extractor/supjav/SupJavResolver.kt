@@ -22,12 +22,15 @@ object SupJavResolver {
 
     val BASE_MIRRORS = listOf(
         "https://supjav.com",
+        "https://supjav.mom",
         "https://supjav.tv"
     )
 
     private val httpClient get() = SupJavNetwork.httpClient
     private val pageUrlCache = ConcurrentHashMap<String, String>()
     private val metadataCache = ConcurrentHashMap<String, Pair<String, String?>>()
+    private val resolvedStreamsCache = ConcurrentHashMap<String, Pair<Long, List<SupJavSource>>>()
+    private const val STREAM_CACHE_TTL_MS = 5 * 60 * 1000L
 
     fun registerPageUrl(idOrCode: String, url: String) {
         if (url.isBlank()) return
@@ -61,26 +64,34 @@ object SupJavResolver {
         urlOrId: String,
         context: Context? = null
     ): List<SupJavSource> = withContext(Dispatchers.IO) {
+        val cacheKey = urlOrId.trim().lowercase()
+        val cached = resolvedStreamsCache[cacheKey]
+        if (cached != null && System.currentTimeMillis() - cached.first < STREAM_CACHE_TTL_MS && cached.second.isNotEmpty()) {
+            return@withContext cached.second
+        }
+
         val registeredUrl = getRegisteredPageUrl(urlOrId)
         val effectiveInput = registeredUrl ?: urlOrId
         val lowerInput = effectiveInput.lowercase()
 
-        // 0. If this SupJav item was backed by a genuine JAV direct provider (123AV, Javtiful), resolve directly!
-        if (lowerInput.startsWith("123av_") || lowerInput.contains("123av.com") || lowerInput.startsWith("javtiful_") || lowerInput.contains("javtiful.com")) {
+        // 0. If this SupJav item was backed by a genuine JAV direct provider (123AV / Sextb), resolve directly!
+        if (lowerInput.startsWith("123av_") || lowerInput.contains("123av.") || lowerInput.startsWith("sextb_") || lowerInput.contains("sextb.")) {
             val javStream = com.example.extractor.JavVideoExtractor.extractStream(effectiveInput, context)
             val validOpts = javStream?.availableStreamOptions?.filter { !it.videoUrl.isNullOrBlank() && it.providerType != com.example.model.ProviderType.EMBED }.orEmpty()
             if (validOpts.isNotEmpty()) {
-                return@withContext validOpts.map { opt ->
+                val mapped = validOpts.map { opt ->
                     val vUrl = opt.videoUrl!!
                     SupJavSource(
                         url = vUrl,
                         mimeType = if (opt.format == "m3u8") "application/x-mpegURL" else "video/mp4",
-                        quality = opt.qualityLabel ?: "1080p FHD • SupJav Stream",
+                        quality = opt.qualityLabel.ifBlank { "1080p FHD • SupJav Stream" },
                         isHls = opt.format == "m3u8" || vUrl.contains(".m3u8"),
                         headers = opt.headers,
                         sourceName = opt.sourceName ?: "SupJav CDN"
                     )
                 }
+                resolvedStreamsCache[cacheKey] = System.currentTimeMillis() to mapped
+                return@withContext mapped
             }
         }
 
@@ -91,7 +102,9 @@ object SupJavResolver {
         if (targetPageUrl != null && (targetPageUrl.contains("supjav") || targetPageUrl.contains("tvlogy"))) {
             val sources = resolveFromPageUrl(targetPageUrl, context)
             if (sources.isNotEmpty()) {
-                return@withContext deduplicateSources(sources)
+                val deduped = deduplicateSources(sources)
+                resolvedStreamsCache[cacheKey] = System.currentTimeMillis() to deduped
+                return@withContext deduped
             }
         }
 
@@ -161,68 +174,6 @@ object SupJavResolver {
                 return@withContext sources
             }
 
-            // 1. Direct check for SupJav / WordPress MobilePlayer API
-            val dataId = Regex("""data-id="([0-9]+)"""").find(html)?.groupValues?.get(1)
-                ?: Regex(""""postId"\s*:\s*"([0-9]+)"""").find(html)?.groupValues?.get(1)
-                ?: Regex("""id="video-([0-9]+)"""").find(html)?.groupValues?.get(1)
-                ?: Regex("""post-([0-9]+)""").find(html)?.groupValues?.get(1)
-
-            if (!dataId.isNullOrBlank()) {
-                val host = try {
-                    val uri = URI(pageUrl)
-                    "${uri.scheme}://${uri.host}"
-                } catch (_: Exception) {
-                    BASE_MIRRORS.first()
-                }
-                val apiEndpoints = listOf(
-                    "$host/wp-json/fb/v1/player/?id=$dataId&server=",
-                    "$host/wp-json/dooplay/v1/player/?id=$dataId&server=",
-                    "$host/api/source/"
-                )
-                for (endpoint in apiEndpoints) {
-                    for (srv in 1..3) {
-                        try {
-                            val playerApiUrl = if (endpoint.endsWith("=")) "$endpoint$srv" else endpoint
-                            val apiReq = Request.Builder()
-                                .url(playerApiUrl)
-                                .header("User-Agent", SupJavNetwork.DEFAULT_USER_AGENT)
-                                .header("Referer", pageUrl)
-                                .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                                .build()
-                            val respBody = httpClient.newCall(apiReq).execute().use { apiResp ->
-                                if (apiResp.isSuccessful) apiResp.body?.string() else null
-                            }
-                            if (!respBody.isNullOrBlank()) {
-                                val unescaped = respBody.replace("\\/", "/").replace("\\\"", "\"").replace("&amp;", "&")
-                                val m3u8Match = Regex(""""(?:url|file|src|embed_url)"\s*:\s*"([^"]+\.m3u8[^"]*)"""").find(unescaped)
-                                    ?: Regex("""url:\s*['"]([^'"]+\.m3u8[^'"]*)['"]""").find(unescaped)
-                                    ?: Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""").find(unescaped)
-
-                                if (m3u8Match != null) {
-                                    val streamUrl = (if (m3u8Match.groupValues.size > 1) m3u8Match.groupValues[1] else m3u8Match.groupValues[0]).trim()
-                                    sources.add(
-                                        SupJavSource(
-                                            url = streamUrl,
-                                            mimeType = "application/x-mpegURL",
-                                            quality = if (srv == 1) "1080p FHD • SupJav HLS" else "720p HD • SupJav Server $srv",
-                                            isHls = true,
-                                            headers = mapOf(
-                                                "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
-                                                "Referer" to "$host/",
-                                                "Origin" to host
-                                            ),
-                                            sourceName = "SupJav HLS (Server $srv)"
-                                        )
-                                    )
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed player API server $srv for ID $dataId: ${e.message}")
-                        }
-                    }
-                }
-            }
-
             val details = SupJavParser.parseVideoDetails(html, pageUrl)
             registerMetadata(pageUrl, details.title, details.thumbnailUrl)
             registerMetadata(details.id, details.title, details.thumbnailUrl)
@@ -231,14 +182,18 @@ object SupJavResolver {
             }
             Log.d(TAG, "Parsed SupJav details for ${details.title}: found ${details.embedSources.size} embed servers")
 
+            // Resolve all embed servers in parallel with a fast 6s bound (no slow 9x sequential WP-JSON probes!)
             coroutineScope {
-                val deferreds = details.embedSources.map { embed ->
+                val deferreds = details.embedSources.take(6).map { embed ->
                     async {
-                        try {
-                            SupJavEmbedResolvers.resolveEmbed(embed.embedUrl, pageUrl)
-                        } catch (e: Exception) {
-                            emptyList<SupJavSource>()
-                        }
+                        kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                            try {
+                                val resolvedTargetUrl = resolveSupJavRedirectLink(embed.embedUrl, pageUrl)
+                                SupJavEmbedResolvers.resolveEmbed(resolvedTargetUrl, pageUrl)
+                            } catch (_: Exception) {
+                                emptyList<SupJavSource>()
+                            }
+                        } ?: emptyList()
                     }
                 }
                 val results = deferreds.awaitAll()
@@ -252,6 +207,36 @@ object SupJavResolver {
         }
 
         deduplicateSources(sources)
+    }
+
+    /**
+     * Resolves SupJav server redirect URLs (e.g. lkc21.com/v/<id>, supjav.com/go?...) to the real embed host URL.
+     */
+    private fun resolveSupJavRedirectLink(rawUrl: String, pageUrl: String): String {
+        val lower = rawUrl.lowercase()
+        val isRedirector = lower.contains("lkc21") || lower.contains("/go?") || lower.contains("/out/") ||
+            (lower.contains("supjav.") && !lower.endsWith(".m3u8") && !lower.endsWith(".mp4"))
+        if (!isRedirector) return rawUrl
+        return try {
+            val req = Request.Builder()
+                .url(rawUrl)
+                .header("User-Agent", SupJavNetwork.DEFAULT_USER_AGENT)
+                .header("Referer", pageUrl)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                if (finalUrl != rawUrl && finalUrl.startsWith("http")) {
+                    finalUrl
+                } else {
+                    val body = resp.body?.string().orEmpty()
+                    val iframeMatch = Regex("""<iframe[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE).find(body)
+                        ?: Regex("""window\.location(?:\.href)?\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE).find(body)
+                    iframeMatch?.groupValues?.get(1) ?: rawUrl
+                }
+            }
+        } catch (_: Exception) {
+            rawUrl
+        }
     }
 
     private fun stampAsSupJav(items: List<VideoItem>): List<VideoItem> {
@@ -310,10 +295,10 @@ object SupJavResolver {
             }
         }
 
-        // Parallel genuine JAV catalog fallback (123AV, Javtiful)
+        // Parallel genuine JAV catalog fallback (123AV, Sextb)
         val fallbackItems = coroutineScope {
             val d1 = async { try { com.example.extractor.JavVideoExtractor.get123AvHome(limit, page) } catch (_: Exception) { emptyList() } }
-            val d2 = async { try { com.example.extractor.JavVideoExtractor.getJavtifulHome(limit, page) } catch (_: Exception) { emptyList() } }
+            val d2 = async { try { com.example.extractor.SextbProvider.getHome(limit, page, context) } catch (_: Exception) { emptyList() } }
 
             (d1.await() + d2.await())
         }
@@ -359,7 +344,7 @@ object SupJavResolver {
 
         val searchBackup = coroutineScope {
             val d1 = async { try { com.example.extractor.JavVideoExtractor.search123Av(cleanQuery, limit, page) } catch (_: Exception) { emptyList() } }
-            val d2 = async { try { com.example.extractor.JavVideoExtractor.searchJavtiful(cleanQuery, limit, page) } catch (_: Exception) { emptyList() } }
+            val d2 = async { try { com.example.extractor.SextbProvider.search(cleanQuery, limit, page, context) } catch (_: Exception) { emptyList() } }
             (d1.await() + d2.await())
         }
 

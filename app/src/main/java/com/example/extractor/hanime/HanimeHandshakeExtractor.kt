@@ -40,10 +40,11 @@ object HanimeHandshakeExtractor {
 
     private val client: okhttp3.OkHttpClient by lazy {
         com.example.util.NetworkManager.defaultClient.newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .retryOnConnectionFailure(false)
             .build()
     }
 

@@ -42,7 +42,7 @@ object PreviewFrameResolver {
             return false
         }
         val isAdultTube = com.example.util.SourceTagHelper.isAdultSource(provider) ||
-                provider in setOf("spankbang", "eporner", "xvideos", "xnxx", "hellporno", "pornhub", "thumbzilla", "xhamster", "redtube", "youporn", "4tube", "rule34", "rule34video", "thisvid", "playvid", "txxx")
+                provider in setOf("spankbang", "eporner", "xvideos", "xnxx", "pornhub", "thumbzilla", "xhamster", "4tube", "rule34", "rule34video", "txxx")
         val result = if (isAdultTube) {
             if (video.previewThumbnails.size > 1) true
             else resolvePreviewFrames(video).size > 1
@@ -197,21 +197,7 @@ object PreviewFrameResolver {
             }
         }
 
-        // 4. HELLPORNO (16 scene screenshots)
-        if (provider.contains("hellporno") || thumbLower.contains("hellporno") || thumbLower.contains("videos_screenshots")) {
-            val hpMatcher = Regex("""/(\d+)\.(jpg|webp|jpeg)""", RegexOption.IGNORE_CASE).find(rawThumb)
-            if (hpMatcher != null) {
-                val ext = hpMatcher.groupValues[2]
-                val base = rawThumb.substring(0, hpMatcher.range.first)
-                return (1..16).map { idx -> "$base/$idx.$ext" }
-            }
-            if (rawThumb.contains("/preview.jpg")) {
-                val base = rawThumb.substringBeforeLast("/preview.jpg")
-                return (1..16).map { idx -> "$base/$idx.jpg" }
-            }
-        }
-
-        // 5. PORNHUB (16 teaser scene frames: 1.jpg .. 16.jpg, handles (m=eaAaGwObaaaa)1.jpg & CDN paths)
+        // 4. PORNHUB (16 teaser scene frames: 1.jpg .. 16.jpg, handles (m=eaAaGwObaaaa)1.jpg & CDN paths)
         if (provider.contains("pornhub") || thumbLower.contains("phncdn.com") || thumbLower.contains("pornhub")) {
             val phPrefixMatcher = Regex("""/((?:\([^\)]+\))*?)(\d+)\.(jpg|webp|jpeg|png)""", RegexOption.IGNORE_CASE).find(rawThumb)
             if (phPrefixMatcher != null) {
@@ -242,24 +228,7 @@ object PreviewFrameResolver {
             }
         }
 
-        // 7. REDTUBE & YOUPORN
-        if (provider.contains("redtube") || provider.contains("youporn") || thumbLower.contains("redtube") || thumbLower.contains("youporn") || thumbLower.contains("rdtcdn.com") || thumbLower.contains("ypncdn.com")) {
-            val rtPrefixMatcher = Regex("""/((?:\([^\)]+\))*?)(\d+)\.(jpg|webp|jpeg|png)""", RegexOption.IGNORE_CASE).find(rawThumb)
-            if (rtPrefixMatcher != null) {
-                val prefix = rtPrefixMatcher.groupValues[1]
-                val ext = rtPrefixMatcher.groupValues[3]
-                val base = rawThumb.substring(0, rtPrefixMatcher.range.first)
-                return (1..16).map { idx -> "$base/${prefix}$idx.$ext" }
-            }
-            val rtMatcher = Regex("""/(\d+)\.(jpg|webp|jpeg)""", RegexOption.IGNORE_CASE).find(rawThumb)
-            if (rtMatcher != null) {
-                val ext = rtMatcher.groupValues[2]
-                val base = rawThumb.substring(0, rtMatcher.range.first)
-                return (1..16).map { idx -> "$base/$idx.$ext" }
-            }
-        }
-
-        // 8. 4TUBE (16 storyboard teaser frames: 1.jpg .. 16.jpg)
+        // 6. 4TUBE (16 storyboard teaser frames: 1.jpg .. 16.jpg)
         if (provider.contains("4tube") || thumbLower.contains("ttcache.com") || thumbLower.contains("4tube")) {
             val ttHostMatch = Regex("""(https://c\d+\.ttcache\.com/thumbnail/[^/]+/288x162/)[^/]+""").find(rawThumb)
             if (ttHostMatch != null) {
@@ -282,9 +251,8 @@ object PreviewFrameResolver {
             }
         }
 
-        // 10. THISVID & PLAYVIDS & TXXX (10-16 storyboard cuts)
-        if (provider.contains("thisvid") || provider.contains("playvid") || provider.contains("txxx") ||
-            thumbLower.contains("thisvid") || thumbLower.contains("playvid") || thumbLower.contains("txxx") || thumbLower.contains("ahcdn.com")) {
+        // 8. TXXX (10-16 storyboard cuts)
+        if (provider.contains("txxx") || thumbLower.contains("txxx") || thumbLower.contains("ahcdn.com")) {
             val kvsMatcher = Regex("""/(\d+)\.(jpg|webp|jpeg)""", RegexOption.IGNORE_CASE).find(rawThumb)
             if (kvsMatcher != null) {
                 val ext = kvsMatcher.groupValues[2]

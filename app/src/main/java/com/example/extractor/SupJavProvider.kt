@@ -99,12 +99,17 @@ object SupJavProvider {
                 )
             }
 
-            val primaryOpt = streamOptions.firstOrNull { it.qualityLabel?.contains("1080") == true } ?: streamOptions.first()
-            val primarySource = sources.first()
+            val primaryOpt = streamOptions.firstOrNull { it.qualityLabel.contains("1080") } ?: streamOptions.first()
+            val primaryStreamUrl = primaryOpt.videoUrl ?: sources.first().url
+            val hlsStreamUrl = if (primaryOpt.format == "m3u8" || primaryStreamUrl.contains(".m3u8", ignoreCase = true)) {
+                primaryStreamUrl
+            } else {
+                streamOptions.firstOrNull { it.format == "m3u8" || it.videoUrl?.contains(".m3u8", ignoreCase = true) == true }?.videoUrl
+            }
 
             StreamData(
                 videoId = "supjav_$cleanId",
-                videoUrl = if (urlOrId.startsWith("http")) urlOrId else "$DEFAULT_BASE_URL/$cleanId.html",
+                videoUrl = primaryStreamUrl,
                 title = displayTitle,
                 channelName = "SupJav",
                 channelAvatarUrl = null,
@@ -112,11 +117,11 @@ object SupJavProvider {
                 description = "SupJav Direct Video Stream • Code: $javCode",
                 availableStreamOptions = streamOptions,
                 selectedStreamOption = primaryOpt,
-                hlsUrl = if (primarySource.isHls) primarySource.url else sources.firstOrNull { it.isHls }?.url,
+                hlsUrl = hlsStreamUrl,
                 providerId = PROVIDER_ID,
                 thumbnailUrl = displayThumb,
                 providerType = ProviderType.DIRECT,
-                headers = primarySource.headers,
+                headers = primaryOpt.headers,
                 tags = listOf("JAV", "SupJav", javCode)
             )
         } catch (e: Exception) {

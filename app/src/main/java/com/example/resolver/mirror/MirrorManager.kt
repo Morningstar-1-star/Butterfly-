@@ -105,23 +105,9 @@ object MirrorManager {
         )
         registerMirror(
             MirrorConfig(
-                providerId = "redtube",
-                primaryDomain = "https://www.redtube.com",
-                mirrors = listOf("https://www.redtube.com", "https://api.redtube.com", "https://m.redtube.com")
-            )
-        )
-        registerMirror(
-            MirrorConfig(
                 providerId = "4tube",
                 primaryDomain = "https://www.4tube.com",
                 mirrors = listOf("https://www.4tube.com", "https://m.4tube.com")
-            )
-        )
-        registerMirror(
-            MirrorConfig(
-                providerId = "youporn",
-                primaryDomain = "https://www.youporn.com",
-                mirrors = listOf("https://www.youporn.com", "https://m.youporn.com")
             )
         )
         registerMirror(

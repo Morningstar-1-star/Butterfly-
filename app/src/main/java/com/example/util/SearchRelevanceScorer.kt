@@ -76,7 +76,7 @@ object SearchRelevanceScorer {
                 val isPureModelQuery = detectedModel.aliases.any { alias ->
                     qClean == alias || SmartSearchSanitizer.levenshteinDistance(qClean, alias) <= 1
                 }
-                if (isPureModelQuery && item.providerId !in setOf("sextb", "supjav", "123av", "javtiful")) {
+                if (isPureModelQuery && item.providerId !in setOf("sextb", "supjav", "123av")) {
                     return -8000.0
                 }
             }
@@ -232,7 +232,7 @@ object SearchRelevanceScorer {
 
         val distinctProviders = items.mapNotNull { it.providerId?.lowercase(Locale.ROOT) }.toSet()
         val isSingleDedicatedCatalog = preserveProviderResults ||
-            (distinctProviders.size == 1 && distinctProviders.first() in setOf("sextb", "supjav", "123av", "javtiful", "hanime"))
+            (distinctProviders.size == 1 && distinctProviders.first() in setOf("sextb", "supjav", "123av", "hanime"))
 
         val scored = items.map { item ->
             item to computeRelevanceScore(item, query, correctedQuery, userTasteVector)

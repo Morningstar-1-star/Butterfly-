@@ -401,88 +401,6 @@ fun SourceBrandLogo(
                 }
             }
 
-            // HELLPORNO (Jet black badge with crimson outline & fiery HP crest)
-            cleanId == "hellporno" -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF101014))
-                        .border(1.dp, Color(0xFFFF1744), RoundedCornerShape(size * 0.22f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "HP",
-                        color = Color(0xFFFF1744),
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = (size.value * 0.48f).sp,
-                        letterSpacing = (-0.5).sp,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                }
-            }
-
-            // STRIPCHAT (Dark circle with white webcam & vibrant glowing red live recording dot)
-            cleanId == "stripchat" -> {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(color = Color(0xFF181922))
-                    val w = this.size.width
-                    val h = this.size.height
-
-                    // White camera body
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(w * 0.24f, h * 0.34f),
-                        size = Size(w * 0.36f, h * 0.36f),
-                        cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
-                    )
-                    // Camera lens triangle
-                    val lens = Path().apply {
-                        moveTo(w * 0.60f, h * 0.42f)
-                        lineTo(w * 0.74f, h * 0.34f)
-                        lineTo(w * 0.74f, h * 0.68f)
-                        lineTo(w * 0.60f, h * 0.60f)
-                        close()
-                    }
-                    drawPath(lens, color = Color.White, style = Fill)
-
-                    // Radiant LIVE red beacon dot at top right
-                    drawCircle(
-                        color = Color(0xFFFF1744),
-                        radius = w * 0.12f,
-                        center = Offset(w * 0.76f, h * 0.26f)
-                    )
-                }
-            }
-
-            // CHATURBATE (Signature bright orange pill with white camera mark)
-            cleanId == "chaturbate" -> {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRoundRect(
-                        color = Color(0xFFFF6B00),
-                        cornerRadius = CornerRadius(this.size.width * 0.22f, this.size.height * 0.22f)
-                    )
-                    val w = this.size.width
-                    val h = this.size.height
-
-                    // White camera body
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(w * 0.22f, h * 0.32f),
-                        size = Size(w * 0.36f, h * 0.38f),
-                        cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
-                    )
-                    // Camera cone
-                    val cone = Path().apply {
-                        moveTo(w * 0.58f, h * 0.40f)
-                        lineTo(w * 0.76f, h * 0.30f)
-                        lineTo(w * 0.76f, h * 0.70f)
-                        lineTo(w * 0.58f, h * 0.62f)
-                        close()
-                    }
-                    drawPath(cone, color = Color.White, style = Fill)
-                }
-            }
-
             // PORNHUB (Black badge with white "Porn" and amber pill "hub")
             cleanId == "pornhub" -> {
                 Row(
@@ -1029,24 +947,6 @@ fun SourceBrandLogo(
                         color = Color(0xFFFF5252),
                         fontWeight = FontWeight.Bold,
                         fontSize = (size.value * 0.28f).sp,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                }
-            }
-
-            // CAM4 / CAMMODELS
-            cleanId == "cam4" || cleanId == "cammodels" -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFFC62828)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "LIVE",
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = (size.value * 0.30f).sp,
                         fontFamily = FontFamily.SansSerif
                     )
                 }

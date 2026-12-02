@@ -28,32 +28,70 @@ object NoodleMagazineProvider {
     private const val TAG = "NoodleMagazineProvider"
     const val PROVIDER_ID = "noodlemagazine"
 
-    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, StreamData>>()
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+
+    private val httpClient by lazy {
+        com.example.util.NetworkManager.scraperClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
 
     private const val DEFAULT_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     private const val BASE_URL = "https://noodlemagazine.com"
 
     private val defaultHeaders = mapOf(
         "User-Agent" to DEFAULT_UA,
         "Referer" to "$BASE_URL/",
-        "Origin" to BASE_URL,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
         "Accept-Language" to "en-US,en;q=0.9",
-        "Sec-Ch-Ua" to "\"Chromium\";v=\"124\", \"Google Chrome\";v=\"124\", \"Not-A.Brand\";v=\"99\"",
-        "Sec-Ch-Ua-Mobile" to "?0",
-        "Sec-Ch-Ua-Platform" to "\"Windows\"",
-        "Sec-Fetch-Dest" to "document",
-        "Sec-Fetch-Mode" to "navigate",
-        "Sec-Fetch-Site" to "none",
-        "Sec-Fetch-User" to "?1",
         "Cookie" to "lang=en; hl=en; language=en; remixlang=3; age_verified=1; platform=pc; ft_mature=1; consent=1; has_consent=1"
     )
+
+    private fun extractBalancedJsonObject(text: String, startBraceIdx: Int): String? {
+        if (startBraceIdx < 0 || startBraceIdx >= text.length || text[startBraceIdx] != '{') return null
+        var depth = 0
+        var inString = false
+        var escape = false
+        for (i in startBraceIdx until text.length) {
+            val c = text[i]
+            if (escape) { escape = false; continue }
+            if (inString) {
+                if (c == '\\') escape = true
+                else if (c == '"') inString = false
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return text.substring(startBraceIdx, i + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun normalizeThumbUrl(raw: String?): String {
+        val t = raw?.trim() ?: return ""
+        if (t.isBlank()) return ""
+        val lower = t.lowercase()
+        if (lower.startsWith("data:") || lower.contains("blank.gif") || lower.contains("placeholder") || lower.contains("spacer")) {
+            return ""
+        }
+        return when {
+            t.startsWith("//") -> "https:$t"
+            t.startsWith("/") -> "$BASE_URL$t"
+            t.startsWith("http://", ignoreCase = true) -> "https://" + t.substring(7)
+            else -> t
+        }
+    }
 
     fun cleanAndTranslateNoodleTitle(rawTitle: String, fallbackSlug: String = ""): String {
         if (rawTitle.isBlank() && fallbackSlug.isBlank()) return "NoodleMagazine Exclusive HD"
@@ -205,8 +243,6 @@ object NoodleMagazineProvider {
         val urls = listOf(
             "$BASE_URL/video?p=$safePage",
             "$BASE_URL/popular?p=$safePage",
-            "$BASE_URL/trending?p=$safePage",
-            "$BASE_URL/latest?p=$safePage",
             "$BASE_URL/?p=$safePage"
         )
         for (u in urls) {
@@ -287,14 +323,13 @@ object NoodleMagazineProvider {
                 }
                 val title = cleanAndTranslateNoodleTitle(rawTitle, href)
 
-                var thumb = card.select("img").attr("data-src").ifBlank {
-                    card.select("img").attr("data-original")
-                }.ifBlank {
-                    card.select("img").attr("data-lazy")
-                }.ifBlank {
-                    card.select("img").attr("src")
-                }
-                if (thumb.startsWith("//")) thumb = "https:$thumb"
+                val imgEl = card.select("img").firstOrNull()
+                val thumb = listOf(
+                    imgEl?.attr("data-src"),
+                    imgEl?.attr("data-original"),
+                    imgEl?.attr("data-lazy"),
+                    imgEl?.attr("src")
+                ).firstNotNullOfOrNull { normalizeThumbUrl(it).takeIf { u -> u.isNotBlank() } }.orEmpty()
 
                 val durText = card.select(".duration, .item_time, .time, .v_duration, .item_duration, .label, span.time, .badge").text().trim()
                 var durSec = parseDuration(durText)
@@ -364,6 +399,11 @@ object NoodleMagazineProvider {
             else -> "$BASE_URL/watch/$videoId"
         }
 
+        val cached = streamCache[targetUrl]
+        if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
+            return@withContext cached.second
+        }
+
         Log.i(TAG, "Resolving NoodleMagazine stream for canonical URL: $targetUrl")
 
         // 1. FAST DIRECT EXTRACTION FIRST (window.playlist + embedded script/iframe)
@@ -378,89 +418,59 @@ object NoodleMagazineProvider {
             }
 
             if (!html.isNullOrBlank()) {
-                val doc = Jsoup.parse(html)
+                val doc = Jsoup.parse(html, targetUrl)
                 val ogTitle = doc.select("meta[property=og:title]").attr("content").trim()
                 val pageTitle = doc.select("title, h1, .video_title, .title").firstOrNull()?.text()?.trim() ?: ""
                 val resolvedTitle = cleanAndTranslateNoodleTitle(ogTitle.ifBlank { pageTitle })
 
                 val playerImg = doc.select(".player img, .poster img").firstOrNull()
-                var thumb = doc.select("meta[property=og:image]").attr("content").trim().ifBlank {
+                val rawThumb = doc.select("meta[property=og:image]").attr("content").trim().ifBlank {
                     listOf("data-src", "data-original", "src").firstNotNullOfOrNull { a ->
                         playerImg?.attr(a)?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
                     }.orEmpty()
                 }
-                val resolvedThumbnail = when {
-                    thumb.startsWith("//") -> "https:$thumb"
-                    thumb.startsWith("/") -> "$BASE_URL$thumb"
-                    else -> thumb
-                }
+                val resolvedThumbnail = normalizeThumbUrl(rawThumb)
 
                 val author = doc.select(".channel, .author, .user, .uploader, .channel_name, a[href*='/channel/']").firstOrNull()?.text()?.trim()
                 val resolvedChannel = author?.ifBlank { "NoodleMagazine" } ?: "NoodleMagazine"
 
                 val directSources = mutableListOf<PlayableStreamOption>()
-                val playlistPattern = Pattern.compile("""window\.playlist\s*=\s*(\{.+?\});""", Pattern.DOTALL)
-                val plMatcher = playlistPattern.matcher(html)
-                if (plMatcher.find()) {
-                    val plJsonStr = plMatcher.group(1)
-                    try {
-                        val plJson = JSONObject(plJsonStr)
-                        val sourcesArr = plJson.optJSONArray("sources")
-                        if (sourcesArr != null) {
-                            for (sIdx in 0 until sourcesArr.length()) {
-                                val sObj = sourcesArr.getJSONObject(sIdx)
-                                val fUrl = sObj.optString("file", "").trim()
-                                val label = sObj.optString("label", "HD")
-                                val type = sObj.optString("type", "mp4")
-                                if (fUrl.isNotBlank()) {
-                                    val fullUrl = when {
-                                        fUrl.startsWith("//") -> "https:$fUrl"
-                                        fUrl.startsWith("http") -> fUrl
-                                        else -> "https://adult.noodlemagazine.com$fUrl"
-                                    }
-                                    val isHls = type.equals("hls", true) || fullUrl.contains(".m3u8")
-                                    directSources.add(
-                                        PlayableStreamOption(
-                                            qualityLabel = if (label.endsWith("p", true) || label.equals("HD", true)) "$label Direct" else "${label}p Direct",
-                                            format = if (isHls) "hls" else type,
-                                            isMuxed = true,
-                                            videoUrl = fullUrl,
-                                            providerType = ProviderType.DIRECT,
-                                            headers = defaultHeaders
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.d(TAG, "Parsing fallback window.playlist error: ${e.message}")
-                    }
-                }
-
+                extractWindowPlaylistStreams(html, directSources)
                 extractDirectScriptStreams(html, directSources)
                 for (iframe in doc.select("iframe[src], iframe[data-src]")) {
                     var src = iframe.attr("src").ifBlank { iframe.attr("data-src") }.trim()
-                    if (src.startsWith("//")) src = "https:$src"
-                    if (src.isNotBlank()) {
+                    src = when {
+                        src.startsWith("//") -> "https:$src"
+                        src.startsWith("/") -> "$BASE_URL$src"
+                        else -> src
+                    }
+                    if (src.startsWith("http")) {
                         extractIframeStreams(src, directSources)
                     }
                 }
 
                 if (directSources.isNotEmpty()) {
-                    val best = directSources.first()
-                    return@withContext StreamData(
+                    val sortedSources = directSources.distinctBy { it.videoUrl ?: "" }.sortedByDescending { opt ->
+                        val q = Regex("""(\d{3,4})""").find(opt.qualityLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val hlsBonus = if (opt.format == "m3u8" || opt.format == "hls") 50 else 0
+                        q + hlsBonus
+                    }
+                    val best = sortedSources.first()
+                    val result = StreamData(
                         videoId = videoId,
                         videoUrl = best.videoUrl ?: "",
                         hlsUrl = if (best.videoUrl?.contains(".m3u8", true) == true) best.videoUrl else null,
                         title = resolvedTitle,
                         channelName = resolvedChannel,
                         thumbnailUrl = resolvedThumbnail.ifBlank { null },
-                        availableStreamOptions = directSources,
+                        availableStreamOptions = sortedSources,
                         selectedStreamOption = best,
                         providerId = PROVIDER_ID,
                         providerType = ProviderType.DIRECT,
                         headers = best.headers
                     )
+                    streamCache[targetUrl] = System.currentTimeMillis() to result
+                    return@withContext result
                 }
             }
         } catch (e: Exception) {
@@ -579,6 +589,44 @@ object NoodleMagazineProvider {
         }
     }
 
+    private fun extractWindowPlaylistStreams(html: String, sources: MutableList<PlayableStreamOption>) {
+        try {
+            val headerMatcher = Pattern.compile("""window\.playlist\s*=\s*\{""").matcher(html)
+            if (!headerMatcher.find()) return
+            val braceIdx = html.indexOf('{', headerMatcher.start())
+            val plJsonStr = extractBalancedJsonObject(html, braceIdx) ?: return
+            val plJson = JSONObject(plJsonStr)
+            val sourcesArr = plJson.optJSONArray("sources") ?: return
+            for (sIdx in 0 until sourcesArr.length()) {
+                val sObj = sourcesArr.optJSONObject(sIdx) ?: continue
+                val fUrl = unescapeUrl(sObj.optString("file", ""))
+                val label = sObj.optString("label", "HD").trim()
+                val type = sObj.optString("type", "mp4").trim()
+                if (fUrl.isBlank()) continue
+                val fullUrl = when {
+                    fUrl.startsWith("//") -> "https:$fUrl"
+                    fUrl.startsWith("http") -> fUrl
+                    fUrl.startsWith("/") -> "$BASE_URL$fUrl"
+                    else -> "$BASE_URL/$fUrl"
+                }
+                val isHls = type.equals("hls", true) || fullUrl.contains(".m3u8", true)
+                sources.add(
+                    PlayableStreamOption(
+                        qualityLabel = if (label.endsWith("p", true) || label.equals("HD", true)) "$label Direct" else "${label}p Direct",
+                        format = if (isHls) "m3u8" else "mp4",
+                        isMuxed = true,
+                        videoUrl = fullUrl,
+                        providerType = ProviderType.DIRECT,
+                        headers = getHeadersForStreamUrl(fullUrl),
+                        sourceName = "NoodleMagazine"
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "extractWindowPlaylistStreams note: ${e.message}")
+        }
+    }
+
     private fun extractNoodleEmbedStreams(embedUrl: String, sources: MutableList<PlayableStreamOption>) {
         try {
             val req = Request.Builder()
@@ -590,13 +638,18 @@ object NoodleMagazineProvider {
                 if (resp.isSuccessful) resp.body?.string() else null
             } ?: return
 
+            extractWindowPlaylistStreams(html, sources)
             extractDirectScriptStreams(html, sources)
 
-            val doc = Jsoup.parse(html)
+            val doc = Jsoup.parse(html, embedUrl)
             for (iframe in doc.select("iframe[src], iframe[data-src]")) {
                 var src = iframe.attr("src").ifBlank { iframe.attr("data-src") }.trim()
-                if (src.startsWith("//")) src = "https:$src"
-                if (src.isNotBlank() && !src.equals(embedUrl, ignoreCase = true)) {
+                src = when {
+                    src.startsWith("//") -> "https:$src"
+                    src.startsWith("/") -> "$BASE_URL$src"
+                    else -> src
+                }
+                if (src.startsWith("http") && !src.equals(embedUrl, ignoreCase = true)) {
                     val lower = src.lowercase()
                     if (lower.contains("vk.com") || lower.contains("vkvideo") || lower.contains("vkuser") || lower.contains("mycdn") || lower.contains("userapi")) {
                         extractVkEmbedStreams(src, sources)

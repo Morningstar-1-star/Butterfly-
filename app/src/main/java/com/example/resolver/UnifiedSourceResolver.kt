@@ -9,7 +9,6 @@ import com.example.resolver.providers.Av123SourceProvider
 import com.example.resolver.providers.Hanime1SourceProvider
 import com.example.resolver.providers.JableMissAvSourceProvider
 import com.example.resolver.providers.JavPySourceProvider
-import com.example.resolver.providers.JavtifulSourceProvider
 import com.example.resolver.providers.NuvioDirectSourceProvider
 import com.example.resolver.embed.TwoEmbedProvider
 import com.example.resolver.embed.VidlinkEmbedProvider
@@ -54,7 +53,6 @@ class UnifiedSourceResolver(private val context: Context) {
     private val supjavProvider = com.example.resolver.providers.SupJavSourceProvider()
     private val sextbProvider = com.example.resolver.providers.SextbSourceProvider()
     private val av123Provider = Av123SourceProvider()
-    private val javtifulProvider = JavtifulSourceProvider()
     private val hanime1Provider = Hanime1SourceProvider()
     private val javPyProvider = JavPySourceProvider()
 
@@ -82,7 +80,6 @@ class UnifiedSourceResolver(private val context: Context) {
             supjavProvider,
             sextbProvider,
             av123Provider,
-            javtifulProvider,
             hanime1Provider,
             javPyProvider,
             vegaAdapter

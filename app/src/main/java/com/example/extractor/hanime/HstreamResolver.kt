@@ -46,10 +46,11 @@ object HstreamResolver {
                 return cookieStore[url.host] ?: emptyList()
             }
         })
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(false)
         .build()
 
     /**

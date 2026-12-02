@@ -77,8 +77,6 @@ object SourceTagHelper {
             vid.startsWith("xh_", ignoreCase = true) ||
             vid.startsWith("spankbang:", ignoreCase = true) ||
             vid.startsWith("tnaflix:", ignoreCase = true) ||
-            vid.startsWith("playvid:", ignoreCase = true) ||
-            vid.startsWith("thisvid:", ignoreCase = true) ||
             vid.startsWith("4tube:", ignoreCase = true) ||
             vid.startsWith("archive_", ignoreCase = true) ||
             vid.startsWith("tmdb_", ignoreCase = true) ||
@@ -346,27 +344,17 @@ object SourceTagHelper {
             pid == "pornhub" -> "Pornhub"
             pid == "xvideos" -> "XVideos"
             pid == "xnxx" -> "XNXX"
-            pid == "hellporno" -> "HellPorno"
-            pid == "stripchat" -> "Stripchat Live"
             pid == "xhamster" -> "xHamster"
-            pid == "redtube" -> "RedTube"
-            pid == "youporn" -> "YouPorn"
             pid == "eporner" -> "Eporner"
             pid == "spankbang" -> "SpankBang"
-            pid == "playvid" -> "Playvid"
             pid == "tnaflix" -> "TNAFlix"
             pid == "txxx" -> "Txxx"
-            pid == "thisvid" -> "ThisVid"
             pid == "noodlemagazine" || pid == "noodlemag" -> "NoodleMag"
-            pid == "cam4" -> "CAM4 Live"
-            pid == "cammodels" -> "CamModels Live"
-            pid == "chaturbate" -> "Chaturbate Live"
             pid == "hanime1" || pid == "hanime" -> "Hanime"
             pid == "beeg" -> "Beeg"
             pid == "4tube" -> "4Tube"
             pid == "rule34video" -> "Rule34"
             pid == "123av" || pid == "javplayer" -> "123AV"
-            pid == "javtiful" -> "Javtiful"
             pid == "jav_all" || pid == "all_jav" || pid == "javbus" || pid == "javapi" || pid == "javdex" -> "JAV"
             pid == "sextb" -> "SEXТB"
 
@@ -409,8 +397,6 @@ object SourceTagHelper {
             vid.startsWith("eporner:") || vid.contains("eporner.com") -> "Eporner"
             vid.startsWith("spankbang:") || vid.contains("spankbang.com") -> "SpankBang"
             vid.startsWith("tnaflix:") || vid.contains("tnaflix.com") -> "TNAFlix"
-            vid.startsWith("playvid:") || vid.contains("playvid.com") -> "Playvid"
-            vid.startsWith("thisvid:") || vid.contains("thisvid.com") -> "ThisVid"
             vid.startsWith("4tube:") || vid.contains("4tube.com") -> "4Tube"
             vid.startsWith("ph_") || vid.contains("pornhub.com") -> "Pornhub"
             vid.startsWith("xv_") || vid.contains("xvideos.com") -> "XVideos"
@@ -522,11 +508,6 @@ object SourceTagHelper {
             s.contains("eporner") -> "eporner"
             s.contains("spankbang") -> "spankbang"
             s.contains("xhamster") -> "xhamster"
-            s.contains("redtube") -> "redtube"
-            s.contains("youporn") -> "youporn"
-            s.contains("stripchat") -> "stripchat"
-            s.contains("chaturbate") -> "chaturbate"
-            s.contains("cam4") -> "cam4"
             s.contains("hanime") -> "hanime1"
             s.contains("rule34") -> "rule34video"
             originalProviderId.isNotBlank() -> originalProviderId.lowercase()
@@ -591,27 +572,17 @@ object SourceTagHelper {
             s.contains("pornhub") -> Pair(Color(0xFFFF9900), Color.Black)
             s.contains("xvideos") -> Pair(Color(0xFFD32F2F), Color.White)
             s.contains("xnxx") -> Pair(Color(0xFF0288D1), Color.White)
-            s.contains("hellporno") -> Pair(Color(0xFFD50000), Color.White)
-            s.contains("stripchat") -> Pair(Color(0xFFE91E63), Color.White)
             s.contains("xhamster") -> Pair(Color(0xFFF7941D), Color.White)
-            s.contains("redtube") -> Pair(Color(0xFFE50914), Color.White)
-            s.contains("youporn") -> Pair(Color(0xFFF22B69), Color.White)
             s.contains("eporner") -> Pair(Color(0xFFC2185B), Color.White)
             s.contains("spankbang") -> Pair(Color(0xFFE53935), Color.White)
-            s.contains("playvid") -> Pair(Color(0xFF00897B), Color.White)
             s.contains("tnaflix") -> Pair(Color(0xFFD84315), Color.White)
             s.contains("txxx") -> Pair(Color(0xFFE53935), Color.White)
-            s.contains("thisvid") -> Pair(Color(0xFFAD1457), Color.White)
             s.contains("noodlemag") -> Pair(Color(0xFF880E4F), Color.White)
-            s.contains("cam4") -> Pair(Color(0xFFFF5722), Color.White)
-            s.contains("cammodels") -> Pair(Color(0xFFD81B60), Color.White)
-            s.contains("chaturbate") -> Pair(Color(0xFFE65100), Color.White)
             s.contains("hanime") -> Pair(Color(0xFFFF4081), Color.White)
             s.contains("beeg") -> Pair(Color(0xFFFB8C00), Color.White)
             s.contains("4tube") -> Pair(Color(0xFF00B0FF), Color.White)
             s.contains("rule34") -> Pair(Color(0xFF43A047), Color.White)
             s.contains("123av") -> Pair(Color(0xFF9C27B0), Color.White)
-            s.contains("javtiful") -> Pair(Color(0xFF673AB7), Color.White)
             s.contains("jav") -> Pair(Color(0xFF7B1FA2), Color.White)
             s.contains("sextb") -> Pair(Color(0xFFE91E63), Color.White)
 
@@ -696,7 +667,7 @@ object SourceTagHelper {
             return true
         }
         if ((target == "jav_all" || target == "all_jav") &&
-            (pId == "jav_all" || pId == "all_jav" || pId == "supjav" || pId == "123av" || pId == "javtiful" || pId == "sextb" || pId == "javplayer" || pId.contains("jav"))) {
+            (pId == "jav_all" || pId == "all_jav" || pId == "supjav" || pId == "123av" || pId == "sextb" || pId == "javplayer" || pId.contains("jav"))) {
             return true
         }
         if ((target == "jikan_anime" || target == "anime" || target == "torrent") &&
@@ -727,11 +698,11 @@ object SourceTagHelper {
     }
 
     private val ADULT_SOURCE_IDS = hashSetOf(
-        "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "xhamster",
-        "redtube", "youporn", "eporner", "spankbang", "playvid",
-        "tnaflix", "txxx", "thisvid", "noodlemagazine", "noodlemag", "cam4",
-        "cammodels", "chaturbate", "hanime1", "hanime",
-        "beeg", "4tube", "rule34video", "123av", "javplayer", "javtiful",
+        "pornhub", "xvideos", "xnxx", "xhamster",
+        "eporner", "spankbang",
+        "tnaflix", "txxx", "noodlemagazine", "noodlemag",
+        "hanime1", "hanime",
+        "beeg", "4tube", "rule34video", "123av", "javplayer",
         "jav_all", "all_jav", "javbus", "javapi", "javdex", "sextb", "supjav"
     )
 

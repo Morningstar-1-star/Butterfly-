@@ -111,21 +111,17 @@ object SecureDnsManager {
             lowerHost.contains("xvideos") || lowerHost.contains("xnxx") ||
             lowerHost.contains("pornhub") || lowerHost.contains("phncdn") ||
             lowerHost.contains("spankbang") || lowerHost.contains("xhamster") ||
-            lowerHost.contains("xhcdn") || lowerHost.contains("redtube") ||
-            lowerHost.contains("rdtcdn") || lowerHost.contains("youporn") ||
-            lowerHost.contains("ypncdn") || lowerHost.contains("4tube") ||
+            lowerHost.contains("xhcdn") || lowerHost.contains("4tube") ||
             lowerHost.contains("beeg") || lowerHost.contains("externulls") ||
-            lowerHost.contains("bigo") || lowerHost.contains("chaturbate") ||
-            lowerHost.contains("stripchat") || lowerHost.contains("v.qq.com") ||
-            lowerHost.contains("hanime") || lowerHost.contains("thisvid") ||
-            lowerHost.contains("tnaflix") || lowerHost.contains("txxx") ||
-            lowerHost.contains("playvid") || lowerHost.contains("noodlemag") ||
+            lowerHost.contains("bigo") || lowerHost.contains("v.qq.com") ||
+            lowerHost.contains("hanime") || lowerHost.contains("tnaflix") ||
+            lowerHost.contains("txxx") || lowerHost.contains("noodlemag") ||
             lowerHost.contains("rule34") || lowerHost.contains("supjav") ||
-            lowerHost.contains("123av") || lowerHost.contains("javtiful") ||
-            lowerHost.contains("olamovies") || lowerHost.contains("vidsrc") ||
-            lowerHost.contains("vsembed") || lowerHost.contains("autoembed") ||
-            lowerHost.contains("2embed") || lowerHost.contains("allmovieland") ||
-            lowerHost.contains("animepahe") || lowerHost.contains("stbturbo")
+            lowerHost.contains("123av") || lowerHost.contains("olamovies") ||
+            lowerHost.contains("vidsrc") || lowerHost.contains("vsembed") ||
+            lowerHost.contains("autoembed") || lowerHost.contains("2embed") ||
+            lowerHost.contains("allmovieland") || lowerHost.contains("animepahe") ||
+            lowerHost.contains("stbturbo")
     }
 
     private fun isFastUnblockedMediaHost(lowerHost: String): Boolean {

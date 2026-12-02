@@ -112,6 +112,8 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          # Registered Firebase SHA-1 (1D:BD:CB:57:18:23:94:27:75:8E:D5:A9:45:DD:D4:98:2E:53:14:42) fallback keystore
+          REGISTERED_DEBUG_KEYSTORE_B64: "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"
         run: |
           mkdir -p release-apk
           mkdir -p "$HOME/.android"
@@ -119,21 +121,28 @@ jobs:
           if [ -f "debug.keystore" ]; then
             cp debug.keystore "$HOME/.android/debug.keystore"
           elif [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > "$HOME/.android/debug.keystore"
+            base64 -d debug.keystore.base64 > debug.keystore
+            cp debug.keystore "$HOME/.android/debug.keystore"
+          else
+            echo "Restoring Firebase-registered debug.keystore so Google Sign-In SHA-1 matches Firebase..."
+            echo "$REGISTERED_DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+            cp debug.keystore "$HOME/.android/debug.keystore"
           fi
           if [ -f "$HOME/.android/debug.keystore" ]; then
-            echo "Debug keystore SHA-1 fingerprint:"
+            echo "Debug keystore SHA-1 / SHA-256 fingerprint:"
             keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:' || true
           fi
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Found Release Keystore secrets. Building signed ABI-split Release APKs..."
+            echo "Found custom Release Keystore secrets. Building signed ABI-split Release APKs..."
             echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/my-upload-key.jks"
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
             export STORE_PASSWORD="$STORE_PASSWORD"
             export KEY_PASSWORD="$KEY_PASSWORD"
+            echo "Custom Release Keystore SHA-1 / SHA-256 (ensure this is registered in Firebase Console -> com.aistudio.butterfly.youtubeclient):"
+            keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" | grep -E 'SHA1:|SHA256:' || true
           else
-            echo "Building signed Release APKs with repository keystore fallback and full R8 shrinking..."
+            echo "Building signed Release APKs with Firebase-registered keystore and full R8 shrinking..."
           fi
 
           ./gradlew :app:assembleRelease -PenableAbiSplits=true --stacktrace || ./gradlew :app:assembleDebug -PenableAbiSplits=true --stacktrace
@@ -151,7 +160,7 @@ jobs:
 
       - name: Generate update.json Metadata
         run: |
-          APK_FILE="release-apk/Butterfly-${VERSION_NAME}.apk"
+          APK_FILE="release-apk/Butterfly-${VERSION_NAME}-arm64-v8a.apk"
           if [ ! -f "$APK_FILE" ]; then
             APK_FILE=$(ls release-apk/*.apk | head -n 1)
           fi
@@ -159,7 +168,7 @@ jobs:
           APK_SIZE=$(stat -c%s "$APK_FILE" 2>/dev/null || stat -f%z "$APK_FILE" 2>/dev/null || echo 48000000)
           CURRENT_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-          echo "{\"versionName\": \"$VERSION_NAME\", \"versionCode\": $VERSION_CODE, \"tagName\": \"$RELEASE_TAG\", \"downloadUrl\": \"https://github.com/Morningstar-1-star/Butterfly-/releases/download/$RELEASE_TAG/$APK_NAME\", \"apkName\": \"$APK_NAME\", \"apkSize\": $APK_SIZE, \"publishedAt\": \"$CURRENT_DATE\", \"changelog\": [\"Reduced mobile arm64-v8a APK size by ~55 MB via ABI splits and removing ML Kit OCR bloat\", \"Fixed in-app yt-dlp OTA updates from github.com/yt-dlp/yt-dlp via PYTHONPATH injection\", \"Routed movie and series scrapers to Butterfly-MediaServer\", \"Optimized 120fps scrolling and instant HD YouTube/media thumbnails\"]}" > release-apk/update.json
+          echo "{\"versionName\": \"$VERSION_NAME\", \"versionCode\": $VERSION_CODE, \"tagName\": \"$RELEASE_TAG\", \"downloadUrl\": \"https://github.com/Morningstar-1-star/Butterfly-/releases/download/$RELEASE_TAG/$APK_NAME\", \"apkName\": \"$APK_NAME\", \"apkSize\": $APK_SIZE, \"publishedAt\": \"$CURRENT_DATE\", \"changelog\": [\"Fixed Google Sign-In & Firebase AI Logic SHA-1/App Check diagnostics and CI keystore signing\", \"Redesigned minimal YouTube Premium video cards with top-right Watch Later, Queue, and long-press playlist picker\", \"Added SubtitleCat JAV code lookup and manual subtitle file/URL/search loading\", \"Optimized RuTube playback speed, filtered invalid SpankBang entries, and fixed mini-player close behavior\"]}" > release-apk/update.json
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
@@ -182,9 +191,9 @@ jobs:
             versionCode: ${{ env.VERSION_CODE }}
 
             ### What's New in v${{ env.VERSION_NAME }}:
-            - **~55 MB Smaller Mobile APK**: Dedicated `arm64-v8a` mobile APK (`Butterfly-${{ env.VERSION_NAME }}.apk`) without unused `x86_64` binaries or ML Kit OCR bloat
-            - **Live In-App `yt-dlp` OTA Updates**: Connected `YtDlpUpdateManager` directly to `PYTHONPATH` so upstream GitHub releases take effect immediately
-            - **Butterfly-MediaServer Integration**: Offloaded movie, series, and anime scrapers to Butterfly-MediaServer while removing broken Widevine DRM scrapers
-            - **120fps Scrolling & Instant HD Thumbnails**: Eliminated per-frame layout callbacks, isolated player progress state, and added instant YouTube thumbnail fallback
+            - **Google Sign-In & Firebase AI Logic Fixes**: Built-in Firebase & APK Signing Diagnostics in Account Sheet + deterministic Firebase-registered keystore signing in CI (`Butterfly-${{ env.VERSION_NAME }}-arm64-v8a.apk`)
+            - **Minimal YouTube Premium Layout**: Top-right Watch Later (tap to save, long-press for playlists) & Queue overlay badges on every video card
+            - **Subtitles & Fast Extraction**: Automatic SubtitleCat JAV code subtitles for SEXTB + manual `.srt`/`.vtt` import, faster RuTube extraction, and cleaner SpankBang feeds
+            - **~55 MB Smaller Mobile APK**: Dedicated `arm64-v8a` mobile APK (`Butterfly-${{ env.VERSION_NAME }}-arm64-v8a.apk`)
 
             **Commit:** ${{ github.sha }}

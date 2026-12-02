@@ -238,15 +238,15 @@ fun SearchScreen(
                 ProviderSourceItemData("supjav", "SupJav", Icons.Default.Explicit, Color(0xFFFF4081)),
                 ProviderSourceItemData("sextb", "SEXTB", Icons.Default.Explicit, Color(0xFFE91E63)),
                 ProviderSourceItemData("123av", "123AV", Icons.Default.Explicit, Color(0xFF9C27B0)),
-                ProviderSourceItemData("javtiful", "Javtiful", Icons.Default.Explicit, Color(0xFFD81B60)),
                 ProviderSourceItemData("xnxx", "XNXX", Icons.Default.Explicit, Color(0xFF00B0FF)),
                 ProviderSourceItemData("eporner", "Eporner", Icons.Default.Explicit, Color(0xFFFF5722)),
                 ProviderSourceItemData("spankbang", "SpankBang", Icons.Default.Explicit, Color(0xFFFF4081)),
                 ProviderSourceItemData("pornhub", "Pornhub", Icons.Default.Explicit, Color(0xFFFF9900)),
                 ProviderSourceItemData("xvideos", "XVideos", Icons.Default.Explicit, Color(0xFFD32F2F)),
-                ProviderSourceItemData("hellporno", "HellPorno", Icons.Default.Explicit, Color(0xFFFF1744)),
-                ProviderSourceItemData("stripchat", "Stripchat", Icons.Default.VideoLibrary, Color(0xFFFF3D00)),
-                ProviderSourceItemData("chaturbate", "Chaturbate", Icons.Default.VideoLibrary, Color(0xFFFF6D00))
+                ProviderSourceItemData("hanime1", "Hanime1", Icons.Default.Explicit, Color(0xFFE91E63)),
+                ProviderSourceItemData("beeg", "Beeg", Icons.Default.Explicit, Color(0xFFFF5252)),
+                ProviderSourceItemData("rule34video", "Rule34Video", Icons.Default.Explicit, Color(0xFF66BB6A)),
+                ProviderSourceItemData("noodlemagazine", "NoodleMagazine", Icons.Default.Explicit, Color(0xFFFF9800))
             )
             adultDefaults.forEach { item ->
                 if (!processedIds.contains(item.id.lowercase())) {
@@ -1429,9 +1429,6 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
         "direct_mp4", "direct_hls" -> Triple("Direct Video", Icons.Default.VideoLibrary, Color(0xFF00796B))
         "rss_video", "json" -> Triple("Feeds", Icons.Default.RssFeed, Color(0xFFF57C00))
         "xnxx" -> Triple("XNXX", Icons.Default.Explicit, Color(0xFF00B0FF))
-        "hellporno" -> Triple("HellPorno", Icons.Default.Explicit, Color(0xFFFF1744))
-        "stripchat" -> Triple("Stripchat", Icons.Default.VideoLibrary, Color(0xFFFF3D00))
-        "chaturbate" -> Triple("Chaturbate", Icons.Default.VideoLibrary, Color(0xFFFF6D00))
         "pornhub" -> Triple("Pornhub", Icons.Default.Explicit, Color(0xFFFF9900))
         "xvideos" -> Triple("XVideos", Icons.Default.Explicit, Color(0xFFD32F2F))
         "txxx" -> Triple("TXXX", Icons.Default.Explicit, Color(0xFFFF8F00))
@@ -1439,7 +1436,6 @@ private fun getProviderChipInfo(id: String, defaultName: String): Triple<String,
         "sextb" -> Triple("SEXТB", Icons.Default.Explicit, Color(0xFFE91E63))
         "supjav" -> Triple("SupJav", Icons.Default.Explicit, Color(0xFFFF4081))
         "123av" -> Triple("123AV", Icons.Default.Explicit, Color(0xFF9C27B0))
-        "javtiful" -> Triple("Javtiful", Icons.Default.Explicit, Color(0xFF673AB7))
         "jav_all" -> Triple("All JAV", Icons.Default.Explicit, Color(0xFFE91E63))
         "apijav_server", "apijav" -> Triple("ApiJav", Icons.Default.Explicit, Color(0xFF8E24AA))
         "javinfo" -> Triple("JavInfo", Icons.Default.Explicit, Color(0xFF5E35B1))

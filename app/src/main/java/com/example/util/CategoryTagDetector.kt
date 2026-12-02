@@ -15,14 +15,14 @@ object CategoryTagDetector {
     )
 
     private val URL_REGEX = Regex(
-        "(?i)^(https?://|www\\.|youtu\\.be/|youtube\\.com/|dailymotion\\.com/|dai\\.ly/|pornhub\\.com/|xvideos\\.com/|xhamster\\.com/|spankbang\\.com/|eporner\\.com/|redtube\\.com/|youporn\\.com/|xnxx\\.com/|sextb\\.net/|sextb\\.date/|sextb\\.cc/|streamtb\\.me/|supjav\\.com/|123av\\.com/|javtiful\\.com/|hanime\\.tv/|hanime1\\.me/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
+        "(?i)^(https?://|www\\.|youtu\\.be/|youtube\\.com/|dailymotion\\.com/|dai\\.ly/|rutube\\.ru/|pornhub\\.com/|xvideos\\.com/|xhamster\\.com/|spankbang\\.com/|eporner\\.com/|xnxx\\.com/|sextb\\.net/|sextb\\.date/|sextb\\.cc/|streamtb\\.me/|supjav\\.com/|supjav\\.mom/|123av\\.com/|123av\\.ws/|123av\\.me/|hanime\\.tv/|hanime1\\.me/|hanime1\\.co/|rule34video\\.com/|beeg\\.com/|noodlemagazine\\.com/|bunkr\\.|vimeo\\.com/|twitch\\.tv/|bilibili\\.com/|b23\\.tv/)[^\\s]+"
     )
 
     private val ADULT_KEYWORDS = listOf(
         "milf", "hentai", "jav", "porn", "xxx", "nsfw", "18+", "erotic", "spankbang",
-        "xvideos", "redtube", "xhamster", "youporn", "ecchi", "cam4", "sextb", "supjav",
-        "123av", "javtiful", "chaturbate", "eporner", "tnaflix", "noodlemagazine", "thisvid", "playvid",
-        "txxx", "3d hentai", "doujinshi", "uncensored"
+        "xvideos", "xhamster", "ecchi", "sextb", "supjav",
+        "123av", "eporner", "tnaflix", "noodlemagazine",
+        "txxx", "3d hentai", "doujinshi", "uncensored", "rule34", "beeg", "hanime"
     )
 
     private val ANIME_KEYWORDS = listOf(
@@ -94,7 +94,7 @@ object CategoryTagDetector {
             val providerId = detectProviderFromUrl(normalizedUrl)
             val domainName = providerId?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() } ?: "Direct Link"
             val tags = mutableListOf("Direct Link", domainName)
-            if (providerId in listOf("eporner", "pornhub", "xvideos", "spankbang", "123av", "javtiful", "sextb", "supjav", "hanime", "xhamster", "redtube", "youporn", "xnxx", "beeg", "thisvid", "tnaflix", "txxx", "noodlemagazine")) {
+            if (providerId in listOf("eporner", "pornhub", "xvideos", "spankbang", "123av", "sextb", "supjav", "hanime", "xhamster", "xnxx", "beeg", "rule34video", "tnaflix", "txxx", "noodlemagazine")) {
                 tags.add("18+ Adult")
             }
             return TagAnalysisResult(
@@ -189,18 +189,16 @@ object CategoryTagDetector {
             lower.contains("archive.org") -> "archive_org"
             lower.contains("spankbang.com") -> "spankbang"
             lower.contains("xhamster.com") -> "xhamster"
-            lower.contains("redtube.com") -> "redtube"
-            lower.contains("youporn.com") -> "youporn"
+            lower.contains("rutube.ru") -> "rutube"
             lower.contains("mega.nz") || lower.contains("mega.io") -> "mega"
             lower.contains("t.me") || lower.contains("telegram") -> "telegram"
             lower.contains("sextb.net") || lower.contains("sextb") || lower.contains("streamtb.me") || lower.contains("stbturbo") -> "sextb"
-            lower.contains("supjav.com") -> "supjav"
-            lower.contains("123av.com") -> "123av"
-            lower.contains("javtiful.com") -> "javtiful"
-            lower.contains("hanime.tv") || lower.contains("hanime1.me") -> "hanime"
+            lower.contains("supjav.com") || lower.contains("supjav.mom") -> "supjav"
+            lower.contains("123av.com") || lower.contains("123av.ws") || lower.contains("123av.me") -> "123av"
+            lower.contains("hanime.tv") || lower.contains("hanime1.me") || lower.contains("hanime1.co") -> "hanime"
+            lower.contains("rule34video.com") -> "rule34video"
             lower.contains("xnxx.com") -> "xnxx"
             lower.contains("beeg.com") -> "beeg"
-            lower.contains("thisvid.com") -> "thisvid"
             lower.contains("tnaflix.com") -> "tnaflix"
             lower.contains("txxx.com") -> "txxx"
             lower.contains("noodlemagazine.com") -> "noodlemagazine"

@@ -94,16 +94,16 @@ object VideoKnowledgeExtractor {
     )
 
     private val LIVE_CAM_PROVIDERS = setOf(
-        "stripchat", "chaturbate", "cam4", "cammodels", "camsoda", "bongacams"
+        "bigo"
     )
 
     private val ADULT_TUBE_PROVIDERS = setOf(
-        "xnxx", "hellporno", "pornhub", "xvideos", "youporn", "xhamster", "rule34video",
-        "hanime1", "redtube", "tube8", "coomer", "pmvhaven", "txxx"
+        "xnxx", "pornhub", "xvideos", "xhamster", "rule34video",
+        "hanime1", "beeg", "eporner", "spankbang", "noodlemagazine", "txxx", "tnaflix"
     )
 
     private val JAV_PROVIDERS = setOf(
-        "supjav", "sextb", "123av", "javtiful", "javguru", "missav"
+        "supjav", "sextb", "123av"
     )
 
     /**

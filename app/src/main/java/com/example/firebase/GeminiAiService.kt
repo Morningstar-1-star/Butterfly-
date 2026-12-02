@@ -100,6 +100,18 @@ class GeminiAiService {
             .trim()
     }
 
+    private fun formatGeminiError(e: Exception, defaultAction: String): Exception {
+        val msg = e.message ?: e.localizedMessage ?: defaultAction
+        return if (msg.contains("403") || msg.contains("AppCheck", ignoreCase = true) || msg.contains("App Check", ignoreCase = true) || msg.contains("attestation", ignoreCase = true)) {
+            Exception(
+                "Gemini blocked by Firebase App Check (HTTP 403). Open the Account Sheet -> Firebase Diagnostics to copy your App Check Debug Token into Firebase Console -> App Check -> Apps -> Manage debug tokens (or set Firebase AI Logic App Check to Unenforced for GitHub Release APKs).",
+                e
+            )
+        } else {
+            e
+        }
+    }
+
     suspend fun extractVideoTags(video: VideoItem): Result<AiVideoTags> {
         return try {
             val estMinutes = if (video.durationSeconds > 0) ((video.durationSeconds + 30) / 60).toInt() else 10
@@ -141,7 +153,7 @@ class GeminiAiService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Auto-tagging failed for ${video.id}", e)
-            Result.failure(e)
+            Result.failure(formatGeminiError(e, "AI tagging failed"))
         }
     }
 
@@ -201,7 +213,7 @@ class GeminiAiService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Smart search failed for query='$query'", e)
-            Result.failure(e)
+            Result.failure(formatGeminiError(e, "Smart Search failed"))
         }
     }
 
@@ -266,7 +278,7 @@ class GeminiAiService {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "For You re-ranking failed", e)
-            Result.failure(e)
+            Result.failure(formatGeminiError(e, "For You recommendation failed"))
         }
     }
 }

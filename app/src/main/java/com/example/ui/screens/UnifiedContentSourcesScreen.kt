@@ -107,10 +107,9 @@ fun UnifiedContentSourcesScreen(
     // 1. Normal Mainstream Providers
     val normalProviders = remember(availableProviders, enabledProviderIds) {
         val adultIds = setOf(
-            "xnxx", "hellporno", "stripchat", "chaturbate", "sextb", "supjav",
-            "123av", "javtiful", "jav_all", "pornhub", "xvideos", "cam4", "cammodels",
-            "noodlemagazine", "thisvid", "tnaflix", "spankbang", "playvid", "txxx",
-            "eporner", "hanime1", "redtube", "xhamster", "beeg", "4tube", "rule34video", "youporn"
+            "xnxx", "sextb", "supjav", "123av", "jav_all", "pornhub", "xvideos",
+            "noodlemagazine", "tnaflix", "spankbang", "txxx",
+            "eporner", "hanime1", "xhamster", "beeg", "4tube", "rule34video"
         )
         val defaultNormal = listOf(
             UnifiedSourceItem("youtube", "YouTube", SourcePillCategory.NORMAL, "Official YouTube Streams & Shorts via InnerTube API", enabledProviderIds.contains("youtube"), qualityTag = "4K / 1080p", icon = Icons.Outlined.PlayArrow),
@@ -129,31 +128,21 @@ fun UnifiedContentSourcesScreen(
         listOf(
             UnifiedSourceItem("supjav", "SupJav (FHD Direct & Mirrors)", SourcePillCategory.ADULT, "SupJav Asian & Japanese adult video catalog with TVLogy & StreamWish 1080p HLS", enabledProviderIds.contains("supjav"), qualityTag = "1080p FHD HLS", icon = Icons.Default.Explicit),
             UnifiedSourceItem("xnxx", "XNXX", SourcePillCategory.ADULT, "High definition adult videos & trending streams", enabledProviderIds.contains("xnxx"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("hellporno", "HellPorno", SourcePillCategory.ADULT, "Fast CDN streaming adult video releases", enabledProviderIds.contains("hellporno"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("stripchat", "Stripchat", SourcePillCategory.ADULT, "Live interactive webcam streams & model rooms", enabledProviderIds.contains("stripchat"), qualityTag = "Live HLS", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("chaturbate", "Chaturbate", SourcePillCategory.ADULT, "Live adult cam community broadcasts", enabledProviderIds.contains("chaturbate"), qualityTag = "Live HLS", icon = Icons.Default.Explicit),
             UnifiedSourceItem("sextb", "SEXТB (StreamTB)", SourcePillCategory.ADULT, "Asian JAV & Western adult video master streams", enabledProviderIds.contains("sextb"), qualityTag = "1080p FHD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("123av", "123AV (JAVPlayer)", SourcePillCategory.ADULT, "Japanese adult video catalog & direct CDN embeds", enabledProviderIds.contains("123av"), qualityTag = "1080p HLS", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("javtiful", "Javtiful", SourcePillCategory.ADULT, "Fast-stream JAV catalog and mobile optimized embeds", enabledProviderIds.contains("javtiful"), qualityTag = "1080p Fast", icon = Icons.Default.Explicit),
             UnifiedSourceItem("jav_all", "All JAV Sources", SourcePillCategory.ADULT, "Unified multi-extractor JAV catalog aggregator", enabledProviderIds.contains("jav_all"), qualityTag = "Multi-Source", icon = Icons.Default.Explicit),
             UnifiedSourceItem("pornhub", "Pornhub", SourcePillCategory.ADULT, "Official Pornhub HLS master video streams", enabledProviderIds.contains("pornhub"), qualityTag = "1080p HLS", icon = Icons.Default.Explicit),
             UnifiedSourceItem("xvideos", "XVideos", SourcePillCategory.ADULT, "XVideos tube streams with multi-quality resolution", enabledProviderIds.contains("xvideos"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("cam4", "CAM4 Live", SourcePillCategory.ADULT, "Live model video feeds & public cams", enabledProviderIds.contains("cam4"), qualityTag = "Live HLS", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("cammodels", "CamModels Live", SourcePillCategory.ADULT, "BongaCams & CamModels live webcams", enabledProviderIds.contains("cammodels"), qualityTag = "Live HLS", icon = Icons.Default.Explicit),
             UnifiedSourceItem("noodlemagazine", "NoodleMagazine", SourcePillCategory.ADULT, "Fast video search engine and MP4/HLS streams", enabledProviderIds.contains("noodlemagazine"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("thisvid", "ThisVid", SourcePillCategory.ADULT, "Amateur and independent video uploads", enabledProviderIds.contains("thisvid"), qualityTag = "720p/1080p", icon = Icons.Default.Explicit),
             UnifiedSourceItem("tnaflix", "TNAFlix", SourcePillCategory.ADULT, "TNAFlix video network and CDN streams", enabledProviderIds.contains("tnaflix"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("spankbang", "SpankBang", SourcePillCategory.ADULT, "SpankBang high-bitrate video streams", enabledProviderIds.contains("spankbang"), qualityTag = "1080p/4K", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("playvid", "Playvid", SourcePillCategory.ADULT, "Playvids direct MP4 video streaming", enabledProviderIds.contains("playvid"), qualityTag = "720p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("txxx", "TXXX", SourcePillCategory.ADULT, "TXXX video tube and multi-resolution CDN", enabledProviderIds.contains("txxx"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("eporner", "Eporner", SourcePillCategory.ADULT, "4K Ultra HD & 1080p video player streams", enabledProviderIds.contains("eporner"), qualityTag = "4K / 1080p", icon = Icons.Default.Explicit),
             UnifiedSourceItem("hanime1", "Hanime1", SourcePillCategory.ADULT, "Anime adult animation catalog & series", enabledProviderIds.contains("hanime1"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("redtube", "RedTube", SourcePillCategory.ADULT, "RedTube official streaming player", enabledProviderIds.contains("redtube"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("xhamster", "XHamster", SourcePillCategory.ADULT, "XHamster high-speed video network", enabledProviderIds.contains("xhamster"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("beeg", "Beeg", SourcePillCategory.ADULT, "Clean modern design & direct MP4 streams", enabledProviderIds.contains("beeg"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
             UnifiedSourceItem("4tube", "4tube", SourcePillCategory.ADULT, "4tube & Fivetube video network", enabledProviderIds.contains("4tube"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("rule34video", "Rule34Video", SourcePillCategory.ADULT, "Animated 3D & 2D pop-culture adult animations", enabledProviderIds.contains("rule34video"), qualityTag = "1080p HD", icon = Icons.Default.Explicit),
-            UnifiedSourceItem("youporn", "YouPorn", SourcePillCategory.ADULT, "YouPorn video streaming archive", enabledProviderIds.contains("youporn"), qualityTag = "1080p HD", icon = Icons.Default.Explicit)
+            UnifiedSourceItem("rule34video", "Rule34Video", SourcePillCategory.ADULT, "Animated 3D & 2D pop-culture adult animations", enabledProviderIds.contains("rule34video"), qualityTag = "1080p HD", icon = Icons.Default.Explicit)
         )
     }
 
@@ -523,7 +512,7 @@ fun UnifiedContentSourcesScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (adultContentEnabled) "Active • 18+ adult sources (SupJav, XNXX, SexTB, HellPorno, Stripchat...) are visible" else "Disabled • Adult sources are hidden from Home & Search",
+                                    text = if (adultContentEnabled) "Active • 18+ adult sources (SupJav, XNXX, SexTB, Pornhub, SpankBang...) are visible" else "Disabled • Adult sources are hidden from Home & Search",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

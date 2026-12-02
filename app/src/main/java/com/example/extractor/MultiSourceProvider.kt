@@ -55,18 +55,11 @@ object MultiSourceProvider {
 
         // 1. Try custom scrapers / APIs first
         val customItems = when (pid) {
-            "thisvid" -> ThisVidProvider.getHome(limit, page)
             "tnaflix" -> TnaFlixProvider.getHome(limit, page)
             "spankbang" -> SpankBangProvider.getHome(limit, page)
-            "hellporno" -> HellPornoProvider.getHome(limit, page)
             "xnxx" -> XnxxProvider.getHome(limit, page)
-            "stripchat" -> StripchatProvider.getHome(limit, page)
-            "playvid" -> PlayvidProvider.getHome(limit, page, context)
             "txxx" -> TxxxProvider.getHome(limit, page, context)
             "noodlemagazine", "noodlemag" -> NoodleMagazineProvider.getHome(limit, page)
-            "cam4" -> CAM4Provider.getHome(limit, page)
-            "cammodels" -> CamModelsProvider.getHome(limit, page)
-            "chaturbate" -> ChaturbateProvider.getHome(limit, page)
             "dailymotion" -> DailymotionProvider.getHome(limit, page)
             "rutube" -> RutubeProvider.getHome(limit, page)
             "vimeo" -> getVimeoHome(limit, page)
@@ -74,8 +67,6 @@ object MultiSourceProvider {
             "pornhub" -> PornhubProvider.getHome(limit, page)
             "xvideos" -> getXVideosHome(limit, page)
             "xhamster" -> getXHamsterHome(limit, page)
-            "redtube" -> RedTubeProvider.getHome(page, limit)
-            "youporn" -> getYouPornHome(page, limit)
             "tencent", "vqq", "qq", "wetv" -> TencentProvider.getHome(page, limit)
             "curiositystream", "curiosity" -> CuriosityStreamProvider.getHome(page, limit)
             "googledrive", "gdrive", "google_drive" -> GoogleDriveProvider.getHome(limit, page)
@@ -94,11 +85,12 @@ object MultiSourceProvider {
             "twitch" -> TwitchProvider.getHome(limit, page)
             "bigo", "bigolive" -> BigoProvider.getHome(limit, page)
             "123av", "javplayer" -> JavVideoExtractor.getHome("123av", limit, page, context)
-            "javtiful" -> JavVideoExtractor.getHome("javtiful", limit, page, context)
             "supjav" -> SupJavProvider.getHome(limit, page, context)
             "jav_all", "all_jav" -> JavVideoExtractor.getHome("jav_all", limit, page, context)
             "sextb" -> SextbProvider.getHome(limit, page, context)
-            "rule34video" -> parseRule34Html(if (page > 1) "https://rule34video.com/?page=$page" else "https://rule34video.com/", limit)
+            "rule34video" -> Rule34VideoProvider.getHome(limit, page).ifEmpty {
+                parseRule34Html(if (page > 1) "https://rule34video.com/?page=$page" else "https://rule34video.com/", limit)
+            }
             else -> emptyList()
         }
 
@@ -129,18 +121,11 @@ object MultiSourceProvider {
         }
 
         when (pid) {
-            "thisvid" -> ThisVidProvider.search(query, limit, page)
             "tnaflix" -> TnaFlixProvider.search(query, limit, page)
             "spankbang" -> SpankBangProvider.search(query, limit, page)
-            "hellporno" -> HellPornoProvider.search(query, limit, page)
             "xnxx" -> XnxxProvider.search(query, limit, page)
-            "stripchat" -> StripchatProvider.search(query, limit, page)
-            "playvid" -> PlayvidProvider.search(query, limit, page, context)
             "txxx" -> TxxxProvider.search(query, limit, page, context)
             "noodlemagazine", "noodlemag" -> NoodleMagazineProvider.search(query, limit, page)
-            "cam4" -> CAM4Provider.search(query, limit, page)
-            "cammodels" -> CamModelsProvider.search(query, limit, page)
-            "chaturbate" -> ChaturbateProvider.search(query, limit, page)
             "dailymotion" -> DailymotionProvider.search(query, limit, page)
             "rutube" -> RutubeProvider.search(query, limit, page)
             "vimeo" -> searchVimeo(query, limit)
@@ -148,8 +133,6 @@ object MultiSourceProvider {
             "pornhub" -> PornhubProvider.search(query, limit, page)
             "xvideos" -> searchXVideos(query, limit, page)
             "xhamster" -> searchXHamster(query, limit, page)
-            "redtube" -> RedTubeProvider.search(query, page, limit)
-            "youporn" -> searchYouPorn(query, page, limit)
             "tencent", "vqq", "qq", "wetv" -> TencentProvider.search(query, limit, page)
             "curiositystream", "curiosity" -> CuriosityStreamProvider.search(query, limit, page)
             "googledrive", "gdrive", "google_drive" -> GoogleDriveProvider.search(query, limit, page)
@@ -168,11 +151,12 @@ object MultiSourceProvider {
             "twitch" -> TwitchProvider.search(query, limit, page)
             "bigo", "bigolive" -> BigoProvider.search(query, limit, page)
             "123av", "javplayer" -> JavVideoExtractor.search("123av", query, limit, page, context)
-            "javtiful" -> JavVideoExtractor.search("javtiful", query, limit, page, context)
             "supjav" -> SupJavProvider.search(query, limit, page, context)
             "jav_all", "all_jav" -> JavVideoExtractor.search("jav_all", query, limit, page, context)
             "sextb" -> SextbProvider.search(query, limit, page, context)
-            "rule34video" -> parseRule34Html("https://rule34video.com/search/${URLEncoder.encode(query, "UTF-8")}/${if (page > 1) "?page=$page" else ""}", limit)
+            "rule34video" -> Rule34VideoProvider.search(query, limit, page).ifEmpty {
+                parseRule34Html("https://rule34video.com/search/${URLEncoder.encode(query, "UTF-8")}/${if (page > 1) "?page=$page" else ""}", limit)
+            }
             else -> emptyList()
         }
     }
@@ -343,60 +327,6 @@ object MultiSourceProvider {
 
     private fun searchXHamster(query: String, limit: Int, page: Int = 1): List<VideoItem> {
         return XHamsterProvider.search(query, limit, page)
-    }
-
-    // ------------------- REDTUBE -------------------
-    private fun getRedTubeHome(limit: Int): List<VideoItem> {
-        return RedTubeProvider.getHome(limit = limit)
-    }
-
-    private fun searchRedTube(query: String, limit: Int): List<VideoItem> {
-        return RedTubeProvider.search(query, limit = limit)
-    }
-
-    private fun parseRedTubeHtml(targetUrl: String, limit: Int): List<VideoItem> {
-        val list = mutableListOf<VideoItem>()
-        try {
-            val req = Request.Builder().url(targetUrl).build()
-            val html = httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            } ?: return list
-
-            val pattern = Pattern.compile("<a\\s+href=\"(/(\\d+))\"[^>]*title=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE)
-            val matcher = pattern.matcher(html)
-            val seen = mutableSetOf<String>()
-
-            while (matcher.find() && list.size < limit) {
-                val path = matcher.group(1) ?: continue
-                val id = matcher.group(2) ?: continue
-                val title = matcher.group(3) ?: "RedTube Video"
-
-                if (seen.contains(id)) continue
-                seen.add(id)
-
-                list.add(
-                    VideoItem(
-                        id = "https://www.redtube.com$path",
-                        title = title,
-                        uploaderName = "RedTube",
-                        thumbnailUrl = "",
-                        providerId = "redtube"
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "RedTube parse error: ${e.message}")
-        }
-        return list
-    }
-
-    // ------------------- YOUPORN -------------------
-    private fun getYouPornHome(page: Int = 1, limit: Int = 30): List<VideoItem> {
-        return YouPornProvider.getHome(page, limit)
-    }
-
-    private fun searchYouPorn(query: String, page: Int = 1, limit: Int = 30): List<VideoItem> {
-        return YouPornProvider.search(query, page, limit)
     }
 
     // ------------------- RULE34VIDEO -------------------

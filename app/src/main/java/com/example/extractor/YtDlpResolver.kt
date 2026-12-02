@@ -90,11 +90,9 @@ object YtDlpResolver {
             u.startsWith("tubi:") ||
             u.startsWith("amazonminitv:") ||
             u.startsWith("minitv:") ||
-            u.startsWith("cam4:") ||
             u.startsWith("4tube:") ||
             u.startsWith("tnaflix:") ||
             u.startsWith("spankbang:") ||
-            u.startsWith("playvid:") ||
             u.startsWith("txxx:") ||
             u.startsWith("crunchyroll:") ||
             u.startsWith("sonyliv:") ||
@@ -108,11 +106,7 @@ object YtDlpResolver {
             u.startsWith("vqq:video") ||
             u.startsWith("vqq:series") ||
             u.startsWith("bigo:") ||
-            u.startsWith("cammodels:") ||
-            u.startsWith("chaturbate:") ||
-            u.startsWith("hellporno:") ||
             u.startsWith("xnxx:") ||
-            u.startsWith("stripchat:") ||
             u.startsWith("hotstar:") ||
             u.startsWith("jiohotstar:") ||
             u.startsWith("hotstarseries:") ||
@@ -147,18 +141,13 @@ object YtDlpResolver {
             "pornhub.com", "phncdn.com",
             "xvideos.com",
             "xnxx.com",
-            "hellporno.com", "hellporno.tv",
-            "stripchat.com",
             "4tube.com",
             "beeg.com",
             "rule34video.com",
-            "redtube.com",
             "xhamster.com",
-            "youporn.com",
             "eporner.com",
             "tnaflix.com",
             "spankbang.com",
-            "playvid.com", "playvids.com",
             "txxx.com",
             "crunchyroll.com",
             "sonyliv.com",
@@ -167,10 +156,7 @@ object YtDlpResolver {
             "archive.org",
             "hotstar.com", "jiohotstar.com",
             "amazon.in/minitv", "minitv",
-            "cam4.com",
             "bigo.tv", "bigolive.tv",
-            "cammodels.com",
-            "chaturbate.com",
             "discoveryplus.in", "discoveryplus.com",
             "disneyplus.com",
             "hbo.com", "hbomax.com", "max.com", "play.max.com", "play.hbomax.com",
@@ -334,10 +320,6 @@ object YtDlpResolver {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else if (id.contains("/video/")) "https://spankbang.com/$id" else "https://spankbang.com/$id/video/"
                 }
-                targetUrl.startsWith("playvid:", ignoreCase = true) -> {
-                    val id = targetUrl.substringAfter(":").trim('/')
-                    if (id.startsWith("http")) id else if (id.startsWith("v/") || id.startsWith("watch/") || id.startsWith("video/")) "https://www.playvids.com/$id" else "https://www.playvids.com/v/$id"
-                }
                 targetUrl.startsWith("txxx:", ignoreCase = true) -> {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else if (id.startsWith("videos/")) "https://www.txxx.com/$id" else "https://www.txxx.com/videos/$id"
@@ -346,23 +328,11 @@ object YtDlpResolver {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else if (id.startsWith("video") || id.startsWith("porn-video/")) "https://www.tnaflix.com/$id" else "https://www.tnaflix.com/video$id"
                 }
-                targetUrl.startsWith("thisvid:", ignoreCase = true) -> {
-                    val id = targetUrl.substringAfter(":").trim('/')
-                    if (id.startsWith("http")) id else if (id.startsWith("videos/")) "https://thisvid.com/$id" else "https://thisvid.com/videos/$id"
-                }
                 targetUrl.startsWith("bigo:", ignoreCase = true) -> "https://www.bigo.tv/${targetUrl.substringAfter(":")}"
-                targetUrl.startsWith("cam4:", ignoreCase = true) -> "https://www.cam4.com/${targetUrl.substringAfter(":")}"
-                targetUrl.startsWith("chaturbate:", ignoreCase = true) -> "https://chaturbate.com/${targetUrl.substringAfter(":")}"
-                targetUrl.startsWith("stripchat:", ignoreCase = true) -> "https://stripchat.com/${targetUrl.substringAfter(":")}"
-                targetUrl.startsWith("hellporno:", ignoreCase = true) -> {
-                    val id = targetUrl.substringAfter(":").trim('/')
-                    if (id.startsWith("http")) id else "https://hellporno.com/videos/$id/"
-                }
                 targetUrl.startsWith("xnxx:", ignoreCase = true) -> {
                     val id = targetUrl.substringAfter(":").trim('/')
                     if (id.startsWith("http")) id else "https://www.xnxx.com/video-$id/"
                 }
-                targetUrl.startsWith("cammodels:", ignoreCase = true) -> "https://www.cammodels.com/${targetUrl.substringAfter(":")}"
                 targetUrl.startsWith("crunchyroll:", ignoreCase = true) -> "https://www.crunchyroll.com/${targetUrl.substringAfter(":")}"
                 targetUrl.startsWith("sonyliv:", ignoreCase = true) || targetUrl.startsWith("sonylivseries:", ignoreCase = true) -> "https://www.sonyliv.com/${targetUrl.substringAfter(":")}"
                 targetUrl.startsWith("hotstar:", ignoreCase = true) || targetUrl.startsWith("jiohotstar:", ignoreCase = true) || targetUrl.startsWith("hotstarseries:", ignoreCase = true) -> "https://www.hotstar.com/in/${targetUrl.substringAfter(":")}"

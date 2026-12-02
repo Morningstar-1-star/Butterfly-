@@ -49,10 +49,11 @@ object Hanime1Provider {
     private const val BASE_URL = "https://hanime1.me"
 
     private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(false)
         .build()
 
     private val defaultHeaders = mapOf(
@@ -471,160 +472,200 @@ object Hanime1Provider {
             return@withContext directStream
         }
 
-        // 1. Hstream REST API & Media CDN (High-definition MP4 & DASH)
-        val resolvedSlug = HanimeHandshakeExtractor.resolveSlug(clean)
-        val hstreamData = HstreamResolver.resolveStream(resolvedSlug.ifBlank { videoId })
-        if (hstreamData != null && hstreamData.availableStreamOptions.isNotEmpty()) {
-            streamCache[cacheKey] = Pair(System.currentTimeMillis(), hstreamData)
-            return@withContext hstreamData
-        }
+        val isHanimeTvSlug = clean.startsWith("hanimetv:", ignoreCase = true) ||
+            clean.contains("hanime.tv", ignoreCase = true) ||
+            (!videoId.matches(Regex("^\\d+$")) && videoId.contains("-"))
 
-        // 2. Handshake extraction via modern Hanime v11 protocol (AES-GCM manifest)
-        if (resolvedSlug.isNotBlank()) {
-            val tvStream = HanimeHandshakeExtractor.extractStream(resolvedSlug)
-            if (tvStream != null && tvStream.availableStreamOptions.any { !it.videoUrl.isNullOrBlank() }) {
-                streamCache[cacheKey] = Pair(System.currentTimeMillis(), tvStream)
-                return@withContext tvStream
+        // Helper: resolve via Hanime.tv v11 handshake + Hstream in parallel (fast 6s bound)
+        suspend fun resolveSlugViaTvAndHstream(slug: String): StreamData? {
+            if (slug.isBlank()) return null
+            return kotlinx.coroutines.coroutineScope {
+                val handshakeDef = async(Dispatchers.IO) {
+                    withTimeoutOrNull(6000L) { HanimeHandshakeExtractor.extractStream(slug) }
+                }
+                val hstreamDef = async(Dispatchers.IO) {
+                    withTimeoutOrNull(6000L) { HstreamResolver.resolveStream(slug) }
+                }
+                val hs = handshakeDef.await()
+                if (hs != null && hs.availableStreamOptions.any { !it.videoUrl.isNullOrBlank() }) {
+                    hstreamDef.cancel()
+                    return@coroutineScope hs
+                }
+                val st = hstreamDef.await()
+                if (st != null && st.availableStreamOptions.isNotEmpty()) {
+                    return@coroutineScope st
+                }
+                null
             }
         }
 
-        val mirrors = listOf("https://hanime1.me", "https://hanime1.co", "https://hanime1.org")
-        var resolvedTitle = "Hanime Anime OVA #$videoId"
-        var resolvedChannel = "Hanime Animation"
-        var resolvedThumbnail = HanimeHandshakeExtractor.getCoverForSlug(resolvedSlug.ifBlank { videoId })
+        val resolvedSlug = HanimeHandshakeExtractor.resolveSlug(clean)
 
-        // 1. Direct Mirror scraping (hanime1.me)
-        for (mirror in mirrors) {
-            val targetUrl = if (clean.startsWith("http")) clean else "$mirror/watch?v=$videoId"
-            try {
-                val req = Request.Builder()
-                    .url(targetUrl)
-                    .header("User-Agent", DEFAULT_UA)
-                    .header("Referer", "$mirror/")
-                    .header("Cookie", "age_verified=1; country=US; language=en; ft_mature=1; consent=1")
-                    .build()
+        // For hanimetv: slugs, try handshake + hstream in parallel FIRST
+        if (isHanimeTvSlug) {
+            val slugStream = resolveSlugViaTvAndHstream(resolvedSlug.ifBlank { videoId })
+            if (slugStream != null) {
+                streamCache[cacheKey] = Pair(System.currentTimeMillis(), slugStream)
+                return@withContext slugStream
+            }
+        }
 
-                val streamResult = withTimeoutOrNull(6000L) {
-                    httpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        val html = resp.body?.string() ?: ""
-                        val validation = MirrorManager.validateResponse(resp, html)
-                        if (!validation.isValid) return@use null
+        // For numeric hanime1.me IDs (or fallback for slugs), scrape hanime1 mirrors in parallel FIRST!
+        val mirrors = listOf("https://hanime1.me", "https://hanime1.co")
+        val mirrorStreamResult = if (videoId.isNotBlank()) {
+            kotlinx.coroutines.coroutineScope {
+                val tasks = mirrors.map { mirror ->
+                    async(Dispatchers.IO) {
+                        val targetUrl = if (clean.startsWith("http") && clean.contains("hanime1.")) clean else "$mirror/watch?v=$videoId"
+                        try {
+                            val req = Request.Builder()
+                                .url(targetUrl)
+                                .header("User-Agent", DEFAULT_UA)
+                                .header("Referer", "$mirror/")
+                                .header("Cookie", "age_verified=1; country=US; language=en; ft_mature=1; consent=1")
+                                .build()
 
-                        val doc = Jsoup.parse(html)
-                        val rawTitle = doc.select("meta[property=og:title]").attr("content").ifBlank {
-                            doc.select("h3, h1, .video-title, h5").firstOrNull()?.text()?.trim() ?: "Hanime #$videoId"
-                        }
-                        resolvedTitle = cleanHanimeTitle(rawTitle, videoId)
+                            withTimeoutOrNull(5500L) {
+                                httpClient.newCall(req).execute().use { resp ->
+                                    if (!resp.isSuccessful) return@use null
+                                    val html = resp.body?.string() ?: ""
+                                    val validation = MirrorManager.validateResponse(resp, html)
+                                    if (!validation.isValid) return@use null
 
-                        val thumb = doc.select("meta[property=og:image]").attr("content").ifBlank {
-                            doc.select("video").attr("poster")
-                        }
-                        if (thumb.isNotBlank()) resolvedThumbnail = if (thumb.startsWith("//")) "https:$thumb" else thumb
+                                    val doc = Jsoup.parse(html)
+                                    val rawTitle = doc.select("meta[property=og:title]").attr("content").ifBlank {
+                                        doc.select("h3, h1, .video-title, h5").firstOrNull()?.text()?.trim() ?: "Hanime #$videoId"
+                                    }
+                                    val resolvedTitle = cleanHanimeTitle(rawTitle, videoId)
 
-                        val artist = doc.select("#video-artist-name, .artist a, .video-details-wrapper h5, .user-name").firstOrNull()?.text()?.trim() ?: "Hanime Animation"
-                        if (artist.isNotBlank()) resolvedChannel = artist
+                                    val thumb = doc.select("meta[property=og:image]").attr("content").ifBlank {
+                                        doc.select("video").attr("poster")
+                                    }
+                                    val resolvedThumbnail = when {
+                                        thumb.startsWith("//") -> "https:$thumb"
+                                        thumb.startsWith("/") -> "$mirror$thumb"
+                                        thumb.isNotBlank() -> thumb
+                                        else -> HanimeHandshakeExtractor.getCoverForSlug(resolvedSlug.ifBlank { videoId })
+                                    }
 
-                        val options = mutableListOf<PlayableStreamOption>()
-                        val streamHeaders = mapOf(
-                            "Referer" to "$mirror/",
-                            "Origin" to mirror,
-                            "User-Agent" to DEFAULT_UA,
-                            "Cookie" to "age_verified=1; country=US; language=en; ft_mature=1; consent=1"
-                        )
+                                    val artist = doc.select("#video-artist-name, .artist a, .video-details-wrapper h5, .user-name").firstOrNull()?.text()?.trim()
+                                        ?.ifBlank { "Hanime Animation" } ?: "Hanime Animation"
 
-                        // Parse video source tags
-                        val videoSourceRegex = Regex("""<source[^>]+(?:src=["']([^"']+)["'][^>]*size=["'](\d+)["']|size=["'](\d+)["'][^>]*src=["']([^"']+)["'])""")
-                        val matches = videoSourceRegex.findAll(html)
-                        for (match in matches) {
-                            val srcUrl = if (match.groupValues[1].isNotBlank()) match.groupValues[1] else match.groupValues[4]
-                            val size = if (match.groupValues[2].isNotBlank()) match.groupValues[2] else match.groupValues[3]
-                            if (srcUrl.isBlank()) continue
-                            val qualityLabel = "${size}p HD"
-                            val isHls = srcUrl.contains(".m3u8")
-
-                            options.add(
-                                PlayableStreamOption(
-                                    qualityLabel = qualityLabel,
-                                    format = if (isHls) "m3u8" else "mp4",
-                                    isMuxed = true,
-                                    videoUrl = srcUrl,
-                                    providerType = ProviderType.OTHER,
-                                    headers = streamHeaders
-                                )
-                            )
-                        }
-
-                        // Direct M3U8 / MP4 pattern matching
-                        if (options.isEmpty()) {
-                            val directRegex = Pattern.compile("""['"](https?:\\?/\\?/[^'"]*(?:vdownload|hembed)[^'"]*\.mp4\?[^'"]*)['"]""", Pattern.CASE_INSENSITIVE)
-                            val matcher = directRegex.matcher(html)
-                            while (matcher.find()) {
-                                val url = matcher.group(1)?.replace("\\/", "/") ?: continue
-                                val sizeMatch = Regex("""-(\d+)p\.mp4""").find(url)
-                                val qualityLabel = if (sizeMatch != null) "${sizeMatch.groupValues[1]}p HD" else "1080p FHD MP4"
-                                options.add(
-                                    PlayableStreamOption(
-                                        qualityLabel = qualityLabel,
-                                        format = "mp4",
-                                        isMuxed = true,
-                                        videoUrl = url,
-                                        providerType = ProviderType.OTHER,
-                                        headers = streamHeaders
+                                    val options = mutableListOf<PlayableStreamOption>()
+                                    val seenUrls = mutableSetOf<String>()
+                                    val streamHeaders = mapOf(
+                                        "Referer" to "$mirror/",
+                                        "User-Agent" to DEFAULT_UA
                                     )
-                                )
-                            }
-                        }
 
-                        if (options.isEmpty()) {
-                            val generalMediaRegex = Pattern.compile("""['"](https?:\\?/\\?/[^'"]+/(?:playlist\.m3u8|video\.mp4|master\.m3u8|index\.m3u8)[^'"]*)['"]""", Pattern.CASE_INSENSITIVE)
-                            val matcher = generalMediaRegex.matcher(html)
-                            while (matcher.find()) {
-                                val url = matcher.group(1)?.replace("\\/", "/") ?: continue
-                                val isHls = url.contains(".m3u8")
-                                options.add(
-                                    PlayableStreamOption(
-                                        qualityLabel = if (isHls) "1080p FHD HLS" else "1080p FHD MP4",
-                                        format = if (isHls) "m3u8" else "mp4",
-                                        isMuxed = true,
-                                        videoUrl = url,
-                                        providerType = ProviderType.DIRECT,
-                                        headers = streamHeaders
-                                    )
-                                )
-                            }
-                        }
+                                    fun addOpt(rawUrl: String, label: String) {
+                                        val cleanUrl = rawUrl.replace("\\/", "/").replace("&amp;", "&").trim()
+                                        if (!cleanUrl.startsWith("http") || !seenUrls.add(cleanUrl)) return
+                                        val isHls = cleanUrl.contains(".m3u8", ignoreCase = true)
+                                        options.add(
+                                            PlayableStreamOption(
+                                                qualityLabel = label,
+                                                format = if (isHls) "m3u8" else "mp4",
+                                                isMuxed = true,
+                                                videoUrl = cleanUrl,
+                                                providerType = ProviderType.DIRECT,
+                                                headers = streamHeaders,
+                                                sourceName = "Hanime1"
+                                            )
+                                        )
+                                    }
 
-                        if (options.isNotEmpty()) {
-                            val selected = options.maxByOrNull { parseQualityScore(it.qualityLabel) } ?: options.first()
-                            StreamData(
-                                videoId = videoId,
-                                videoUrl = selected.videoUrl ?: "",
-                                hlsUrl = if (selected.format == "m3u8") selected.videoUrl else null,
-                                title = resolvedTitle,
-                                channelName = resolvedChannel,
-                                channelAvatarUrl = null,
-                                thumbnailUrl = resolvedThumbnail,
-                                subscriberCountText = "Verified Anime Studio",
-                                viewCount = 380_000L,
-                                uploadDate = "Full Episode",
-                                description = "Official Hanime anime stream for $resolvedTitle.",
-                                availableStreamOptions = options,
-                                selectedStreamOption = selected,
-                                providerId = PROVIDER_ID,
-                                providerType = ProviderType.DIRECT,
-                                headers = streamHeaders
-                            )
-                        } else null
+                                    // 1. Parse all <source> elements inside <video>
+                                    for (srcEl in doc.select("video source[src], source[src]")) {
+                                        val srcUrl = srcEl.attr("src").trim()
+                                        val sizeAttr = srcEl.attr("size").trim()
+                                        val label = if (sizeAttr.isNotBlank()) "${sizeAttr}p HD" else {
+                                            Regex("""-(\d{3,4})p""").find(srcUrl)?.groupValues?.get(1)?.let { "${it}p HD" } ?: "1080p HD"
+                                        }
+                                        addOpt(srcUrl, label)
+                                    }
+
+                                    // 2. Hidden inputs (#video-hd, #video-sd, input[id^=video-])
+                                    for (inp in doc.select("input[type=hidden][value*=.mp4], input[type=hidden][value*=.m3u8]")) {
+                                        val v = inp.attr("value").trim()
+                                        val idAttr = inp.attr("id").lowercase()
+                                        val label = when {
+                                            idAttr.contains("1080") || v.contains("1080") -> "1080p FHD"
+                                            idAttr.contains("720") || idAttr.contains("hd") || v.contains("720") -> "720p HD"
+                                            idAttr.contains("480") || idAttr.contains("sd") -> "480p SD"
+                                            else -> "HD Stream"
+                                        }
+                                        addOpt(v, label)
+                                    }
+
+                                    // 3. Direct M3U8 / MP4 regex scan
+                                    if (options.isEmpty()) {
+                                        val directRegex = Pattern.compile("""['"](https?:\\?/\\?/[^'"]*(?:vdownload|hembed|hanime)[^'"]*\.(?:mp4|m3u8)[^'"]*)['"]""", Pattern.CASE_INSENSITIVE)
+                                        val matcher = directRegex.matcher(html)
+                                        while (matcher.find()) {
+                                            val url = matcher.group(1)?.replace("\\/", "/") ?: continue
+                                            val sizeMatch = Regex("""-(\d{3,4})p""").find(url)
+                                            val qualityLabel = if (sizeMatch != null) "${sizeMatch.groupValues[1]}p HD" else "1080p FHD"
+                                            addOpt(url, qualityLabel)
+                                        }
+                                    }
+
+                                    if (options.isEmpty()) {
+                                        val generalMediaRegex = Pattern.compile("""['"](https?:\\?/\\?/[^'"]+\.(?:m3u8|mp4)(?:\?[^'"]*)?)['"]""", Pattern.CASE_INSENSITIVE)
+                                        val matcher = generalMediaRegex.matcher(html)
+                                        while (matcher.find()) {
+                                            val url = matcher.group(1)?.replace("\\/", "/") ?: continue
+                                            if (url.contains("preview") || url.contains("thumb") || url.contains("poster")) continue
+                                            val isHls = url.contains(".m3u8")
+                                            addOpt(url, if (isHls) "1080p FHD HLS" else "1080p FHD MP4")
+                                        }
+                                    }
+
+                                    if (options.isNotEmpty()) {
+                                        val sorted = options.sortedByDescending { parseQualityScore(it.qualityLabel) }
+                                        val selected = sorted.first()
+                                        StreamData(
+                                            videoId = videoId,
+                                            videoUrl = selected.videoUrl ?: "",
+                                            hlsUrl = if (selected.format == "m3u8") selected.videoUrl else null,
+                                            title = resolvedTitle,
+                                            channelName = artist,
+                                            channelAvatarUrl = null,
+                                            thumbnailUrl = resolvedThumbnail,
+                                            subscriberCountText = "Verified Anime Studio",
+                                            viewCount = 380_000L,
+                                            uploadDate = "Full Episode",
+                                            description = "Official Hanime anime stream for $resolvedTitle.",
+                                            availableStreamOptions = sorted,
+                                            selectedStreamOption = selected,
+                                            providerId = PROVIDER_ID,
+                                            providerType = ProviderType.DIRECT,
+                                            headers = streamHeaders
+                                        )
+                                    } else null
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Hanime1 mirror $mirror stream note: ${e.message}")
+                            null
+                        }
                     }
                 }
+                tasks.awaitAll().firstOrNull { it != null }
+            }
+        } else null
 
-                if (streamResult != null) {
-                    streamCache[cacheKey] = Pair(System.currentTimeMillis(), streamResult)
-                    return@withContext streamResult
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Hanime1 mirror $mirror stream note: ${e.message}")
+        if (mirrorStreamResult != null) {
+            streamCache[cacheKey] = Pair(System.currentTimeMillis(), mirrorStreamResult)
+            return@withContext mirrorStreamResult
+        }
+
+        // If numeric ID failed direct hanime1 scraping, try mapped slug on Hanime.tv / Hstream in parallel
+        if (!isHanimeTvSlug && HanimeHandshakeExtractor.ID_TO_SLUG_MAP.containsKey(videoId)) {
+            val mappedStream = resolveSlugViaTvAndHstream(resolvedSlug)
+            if (mappedStream != null) {
+                streamCache[cacheKey] = Pair(System.currentTimeMillis(), mappedStream)
+                return@withContext mappedStream
             }
         }
 
@@ -709,7 +750,7 @@ object Hanime1Provider {
                 } ?: ""
                 if (thumb.startsWith("//")) thumb = "https:$thumb"
                 else if (thumb.startsWith("/") && !thumb.startsWith("http")) thumb = "$baseUrl$thumb"
-                if (thumb.isBlank() || thumb.contains("hembed.com") || thumb.contains("vdownload")) {
+                if (thumb.isBlank()) {
                     thumb = HanimeHandshakeExtractor.getCoverForSlug(HanimeHandshakeExtractor.resolveSlug(videoId))
                 }
 
@@ -748,7 +789,7 @@ object Hanime1Provider {
                     var thumb = if (thumbMatcher.find()) thumbMatcher.group(1) ?: "" else ""
                     if (thumb.startsWith("//")) thumb = "https:$thumb"
                     else if (thumb.startsWith("/") && !thumb.startsWith("http")) thumb = "$baseUrl$thumb"
-                    if (thumb.isBlank() || thumb.contains("hembed.com") || thumb.contains("vdownload")) {
+                    if (thumb.isBlank()) {
                         thumb = HanimeHandshakeExtractor.getCoverForSlug(HanimeHandshakeExtractor.resolveSlug(vidId))
                     }
 

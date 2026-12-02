@@ -348,14 +348,20 @@ object ThumbnailOptimizer {
             lowerUrl.contains("xhamster.com") || lowerUrl.contains("xhcdn.com") -> {
                 builder.setHeader("Referer", "https://xhamster.com/")
             }
-            lowerUrl.contains("redtube.com") || lowerUrl.contains("rdtcdn.com") -> {
-                builder.setHeader("Referer", "https://www.redtube.com/")
-            }
-            lowerUrl.contains("youporn.com") || lowerUrl.contains("ypncdn.com") -> {
-                builder.setHeader("Referer", "https://www.youporn.com/")
-            }
             lowerUrl.contains("rule34video.com") || lowerUrl.contains("r34v.com") -> {
                 builder.setHeader("Referer", "https://rule34video.com/")
+            }
+            lowerUrl.contains("beeg.com") || lowerUrl.contains("externulls.com") -> {
+                builder.setHeader("Referer", "https://beeg.com/")
+            }
+            lowerUrl.contains("rutube.ru") || lowerUrl.contains("rtbcdn.ru") || lowerUrl.contains("pic.rutube") -> {
+                builder.setHeader("Referer", "https://rutube.ru/")
+            }
+            lowerUrl.contains("123av") || lowerUrl.contains("javplayer") -> {
+                builder.setHeader("Referer", "https://123av.com/")
+            }
+            lowerUrl.contains("supjav") || lowerUrl.contains("cdn.supjav") -> {
+                builder.setHeader("Referer", "https://supjav.com/")
             }
             lowerUrl.contains("archive.org") -> {
                 builder.setHeader("Referer", "https://archive.org/")
@@ -365,18 +371,6 @@ object ThumbnailOptimizer {
             }
             lowerUrl.contains("hotstar.com") || lowerUrl.contains("hotstar-cdn") || lowerUrl.contains("jiohotstar") -> {
                 builder.setHeader("Referer", "https://www.hotstar.com/")
-            }
-            lowerUrl.contains("cam4.com") || lowerUrl.contains("snapshots.cam4.com") -> {
-                builder.setHeader("Referer", "https://www.cam4.com/")
-                builder.setHeader("Origin", "https://www.cam4.com")
-            }
-            lowerUrl.contains("cammodels.com") || lowerUrl.contains("img.cammodels.com") || lowerUrl.contains("strpst.com") || lowerUrl.contains("stripchat.com") || lowerUrl.contains("doppiocdn") -> {
-                builder.setHeader("Referer", "https://stripchat.com/")
-                builder.setHeader("Origin", "https://stripchat.com")
-            }
-            lowerUrl.contains("highwebmedia.com") || lowerUrl.contains("chaturbate.com") -> {
-                builder.setHeader("Referer", "https://chaturbate.com/")
-                builder.setHeader("Origin", "https://chaturbate.com")
             }
             lowerUrl.contains("txxx.com") || lowerUrl.contains("txxx.tube") || lowerUrl.contains("tubecdn.com") -> {
                 builder.setHeader("Referer", "https://www.txxx.com/")
@@ -396,26 +390,13 @@ object ThumbnailOptimizer {
                 builder.setHeader("Cookie", "age_verified=1; platform=pc; has_consent=1")
                 builder.setHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             }
-            lowerUrl.contains("hellporno") -> {
-                builder.setHeader("Referer", "https://hellporno.com/")
-                builder.setHeader("Cookie", "age_verified=1; platform=pc; has_consent=1")
-                builder.setHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-            }
-            lowerUrl.contains("playvid.com") || lowerUrl.contains("playvids.com") -> {
-                builder.setHeader("Referer", "https://www.playvids.com/")
-                builder.setHeader("Cookie", "age_confirmed=1")
-            }
-            lowerUrl.contains("thisvid.com") -> {
-                builder.setHeader("Referer", "https://thisvid.com/")
-                builder.setHeader("Cookie", "age_verified=1; platform=pc")
-            }
             lowerUrl.contains("tnaflix.com") || lowerUrl.contains("tnaflix") || lowerUrl.contains("tnacdn") -> {
                 builder.setHeader("Referer", "https://www.tnaflix.com/")
                 builder.setHeader("Origin", "https://www.tnaflix.com")
                 builder.setHeader("Cookie", "age_verified=1; platform=pc; ft_mature=1; consent=1; has_consent=1")
                 builder.setHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             }
-            lowerUrl.contains("noodlemagazine.com") -> {
+            lowerUrl.contains("noodlemagazine.com") || lowerUrl.contains("noodlemag") || lowerUrl.contains("mycdn.me") || lowerUrl.contains("userapi.com") -> {
                 builder.setHeader("Referer", "https://noodlemagazine.com/")
             }
             lowerUrl.contains("hanime1") || lowerUrl.contains("hanime.tv") || lowerUrl.contains("hembed.com") || lowerUrl.contains("vdownload") -> {

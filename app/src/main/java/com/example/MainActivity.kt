@@ -94,6 +94,8 @@ class MainActivity : ComponentActivity() {
             com.example.ui.player.GlobalPlayerManager.isBuffering.collect { isBuffering ->
                 if (isBuffering || com.example.ui.player.GlobalPlayerManager.isPlaying.value) {
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
         }
@@ -320,16 +322,16 @@ class MainActivity : ComponentActivity() {
                     @Suppress("DEPRECATION")
                     currentWindow.windowManager.defaultDisplay?.supportedModes
                 }
-                val chosenMode = if (modes != null && modes.isNotEmpty()) {
-                    if (preferredHz <= 0) {
-                        modes.maxByOrNull { it.refreshRate }
-                    } else {
-                        modes.minByOrNull { kotlin.math.abs(it.refreshRate - preferredHz.toFloat()) }
-                    }
-                } else null
-                if (chosenMode != null) {
-                    params.preferredDisplayModeId = chosenMode.modeId
+                if (preferredHz <= 0) {
+                    // Auto mode: let Android native VRR/LTPO scale dynamically (saves major battery on 24/30fps video & idle)
+                    params.preferredDisplayModeId = 0
                     currentWindow.attributes = params
+                } else if (modes != null && modes.isNotEmpty()) {
+                    val chosenMode = modes.minByOrNull { kotlin.math.abs(it.refreshRate - preferredHz.toFloat()) }
+                    if (chosenMode != null) {
+                        params.preferredDisplayModeId = chosenMode.modeId
+                        currentWindow.attributes = params
+                    }
                 }
             } catch (_: Exception) {
                 // High refresh rate optional

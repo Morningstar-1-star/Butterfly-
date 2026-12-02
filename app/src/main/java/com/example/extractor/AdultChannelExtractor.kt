@@ -33,8 +33,8 @@ object AdultChannelExtractor {
         val nameLower = channelName.lowercase()
         val urlLower = (channelUrlOrId ?: "").lowercase()
         val adultKeywords = listOf(
-            "eporner", "pornhub", "xvideos", "xhamster", "redtube",
-            "youporn", "4tube", "beeg", "rule34video", "brazzers",
+            "eporner", "pornhub", "xvideos", "xhamster",
+            "4tube", "beeg", "rule34video", "brazzers",
             "naughtyamerica", "vixen", "realitykings", "mofos", "bangbros",
             "evilangel", "wicked", "blacked", "tushy", "slr", "vrporn"
         )
@@ -86,12 +86,6 @@ object AdultChannelExtractor {
         // 6. 4Tube Channel
         if (urlLower.contains("4tube") || nameLower.contains("4tube")) {
             val details = fetchFourTubeChannel(cleanName, fallbackAvatar, channelUrlOrId)
-            if (details != null && details.videos.isNotEmpty()) return@withContext details
-        }
-
-        // 7. RedTube Channel
-        if (urlLower.contains("redtube") || nameLower.contains("redtube")) {
-            val details = fetchRedTubeChannel(cleanName, fallbackAvatar, channelUrlOrId)
             if (details != null && details.videos.isNotEmpty()) return@withContext details
         }
 
@@ -389,51 +383,6 @@ object AdultChannelExtractor {
             )
         } catch (e: Exception) {
             Log.w(TAG, "fetchXHamsterChannel error: ${e.message}")
-        }
-        return null
-    }
-
-    private suspend fun fetchRedTubeChannel(
-        channelName: String,
-        fallbackAvatar: String?,
-        channelUrlOrId: String?
-    ): ChannelDetails? {
-        try {
-            val videoList = mutableListOf<VideoItem>()
-            var creatorName = channelName
-            var avatarUrl = fallbackAvatar
-            var subscriberText = "Verified RedTube Creator"
-            var description = "Official creator profile on RedTube."
-
-            val slug = channelUrlOrId?.substringAfterLast("/")?.substringBefore("?") ?: channelName.trim().lowercase().replace(" ", "-")
-
-            // Fetch real creator videos from RedTube
-            val redtubeVideos = RedTubeProvider.getCreatorVideos(slug, limit = 50)
-            videoList.addAll(redtubeVideos)
-
-            if (videoList.isEmpty()) {
-                val query = if (channelName.equals("RedTube", ignoreCase = true)) "top" else channelName
-                videoList.addAll(RedTubeProvider.search(query, limit = 40))
-            }
-
-            val brand = com.example.util.ChannelLogoHelper.getBrandInfo(creatorName, avatarUrl)
-            val realAvatar = avatarUrl
-                ?: videoList.firstOrNull { !it.uploaderAvatarUrl.isNullOrBlank() }?.uploaderAvatarUrl
-                ?: brand.logoUrls.firstOrNull()
-
-            return ChannelDetails(
-                channelId = "rt_${creatorName.lowercase().replace("[^a-z0-9]".toRegex(), "")}",
-                name = creatorName,
-                handle = "@${creatorName.replace(" ", "").lowercase()}",
-                avatarUrl = realAvatar,
-                subscriberCount = subscriberText,
-                videoCount = "${videoList.size}+ Videos",
-                description = description,
-                isSubscribed = false,
-                videos = videoList
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchRedTubeChannel error: ${e.message}")
         }
         return null
     }

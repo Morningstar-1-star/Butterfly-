@@ -854,12 +854,6 @@ fun HomeScreen(
                     listOf("All", "Dramas", "Anime", "Donghua", "Costume Drama", "Romance", "Movies", "Action", "Wuxia & Fantasy", "Variety Shows", "Documentary")
                 } else if (activeProviderId == "xnxx") {
                     listOf("All", "Trending", "Top Rated", "HD Video", "New Releases", "Verified", "Amateur", "Lesbian", "Blowjob", "MILF", "Asian", "Popular")
-                } else if (activeProviderId == "hellporno") {
-                    listOf("All", "Top Rated", "Popular", "Latest HD", "Hardcore", "Anal", "Creampie", "Fetish", "BDSM", "Teens 18+")
-                } else if (activeProviderId == "stripchat") {
-                    listOf("All", "Live Female", "Couples", "Male Models", "Trans Cams", "VR Cams", "Private Shows", "Top Broadcasters", "New Models")
-                } else if (activeProviderId == "chaturbate") {
-                    listOf("All", "Female Cams", "Male Cams", "Couple Shows", "Trans Cams", "Featured Live", "Teen (18+)", "Spy Cams", "VR Live")
                 } else if (activeProviderId == "txxx") {
                     listOf("All", "Top Rated", "Latest HD", "Full HD", "Most Popular", "Hardcore", "Amateur", "Verified", "Trending")
                 } else if (activeProviderId == "rutube") {
@@ -1074,14 +1068,15 @@ fun HomeScreen(
                                             Pair("supjav", "SupJav"),
                                             Pair("sextb", "SEXTB"),
                                             Pair("123av", "123AV"),
-                                            Pair("javtiful", "Javtiful"),
                                             Pair("xnxx", "XNXX"),
                                             Pair("pornhub", "Pornhub"),
                                             Pair("xvideos", "XVideos"),
                                             Pair("spankbang", "SpankBang"),
                                             Pair("eporner", "Eporner"),
-                                            Pair("stripchat", "Stripchat Live"),
-                                            Pair("chaturbate", "Chaturbate Live")
+                                            Pair("hanime1", "Hanime1"),
+                                            Pair("beeg", "Beeg"),
+                                            Pair("rule34video", "Rule34Video"),
+                                            Pair("noodlemagazine", "NoodleMagazine")
                                         )
                                     } else {
                                         buildList {
@@ -1409,7 +1404,7 @@ private fun buildSmartTags(
     val tags = mutableListOf<String>()
     tags.add("All")
 
-    val adultKeywords = setOf("sextb", "streamtb", "18+", "adult", "porn", "xxx", "jav", "hentai", "123av", "javtiful")
+    val adultKeywords = setOf("sextb", "streamtb", "18+", "adult", "porn", "xxx", "jav", "hentai", "123av")
     val eligibleSearches = if (adultContentEnabled) {
         recentSearches.filter { !it.lowercase().contains("sextb") && !it.lowercase().contains("streamtb") }
     } else {
@@ -1504,8 +1499,8 @@ private fun buildSmartTags(
         "youtube", "tencent", "tencent video", "bilibili", "dailymotion", "twitch", "hotstar", "disney+ hotstar", "sonyliv",
         "disney", "disney+", "minitv", "amazon minitv", "mx player", "mxplayer", "popcorntv", "tubitv", "tubi", "imdb", "discovery+", "drive", "google drive",
         "netflix", "crunchyroll", "v.qq.com", "v_qq_com", "qq", "vqqcom", "bunkr", "telegram", "mega", "bun-tel-meg",
-        "xnxx", "hellporno", "stripchat", "chaturbate", "txxx", "pornhub", "xvideos", "spankbang", "supjav",
-        "123av", "javtiful", "hanime1", "rule34video", "pmvhaven", "piped", "invidious", "hianime", "aniwatch", "bigo", "kick", "rumble"
+        "xnxx", "txxx", "pornhub", "xvideos", "spankbang", "supjav",
+        "123av", "hanime1", "rule34video", "pmvhaven", "piped", "invidious", "hianime", "aniwatch", "bigo", "kick", "rumble"
     )
 
     return tags.filter { tag ->

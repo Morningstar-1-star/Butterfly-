@@ -560,15 +560,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isCam4 = providerId == "cam4" || urlOrId.contains("cam4.com") || urlOrId.startsWith("cam4:", ignoreCase = true)
-        if (isCam4) {
-            val cam4Data = CAM4Provider.getStreamData(urlOrId, context)
-            if (cam4Data != null) {
-                Log.i(TAG, "Resolved via CAM4Provider for $urlOrId")
-                return@withContext ExtractionResult.Success(cam4Data)
-            }
-        }
-
         val isBigo = providerId == "bigo" || urlOrId.contains("bigo.tv") || urlOrId.contains("bigolive.tv") || urlOrId.startsWith("bigo:", ignoreCase = true)
         if (isBigo) {
             val bigoData = BigoProvider.getStreamData(urlOrId, context)
@@ -588,24 +579,6 @@ object YouTubeExtractorHelper {
                         urlOrId = urlOrId
                     )
                 ))
-            }
-        }
-
-        val isCamModels = providerId == "cammodels" || urlOrId.contains("cammodels.com") || urlOrId.startsWith("cammodels:", ignoreCase = true)
-        if (isCamModels) {
-            val cmData = CamModelsProvider.getStreamData(urlOrId, context)
-            if (cmData != null) {
-                Log.i(TAG, "Resolved via CamModelsProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(cmData)
-            }
-        }
-
-        val isChaturbate = providerId == "chaturbate" || urlOrId.contains("chaturbate.com") || urlOrId.startsWith("chaturbate:", ignoreCase = true)
-        if (isChaturbate) {
-            val cbData = ChaturbateProvider.getStreamData(urlOrId, context)
-            if (cbData != null) {
-                Log.i(TAG, "Resolved via ChaturbateProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(cbData)
             }
         }
 
@@ -642,28 +615,6 @@ object YouTubeExtractorHelper {
                     urlOrId = urlOrId
                 )
             )
-        }
-
-        val isThisVid = providerId == "thisvid" || urlOrId.contains("thisvid.com") ||
-                urlOrId.startsWith("thisvid:", ignoreCase = true)
-        if (isThisVid) {
-            val tvData = ThisVidProvider.getStreamData(urlOrId, context)
-            if (tvData != null) {
-                Log.i(TAG, "Resolved via ThisVidProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(tvData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing ThisVid to YtDlpResolver fallback for $urlOrId")
-                val fullUrl = if (urlOrId.startsWith("http")) urlOrId else {
-                    val id = urlOrId.substringAfter(":").trim('/')
-                    if (id.startsWith("videos/")) "https://thisvid.com/$id" else "https://thisvid.com/videos/$id"
-                }
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = ThisVidProvider.PROVIDER_ID)
-                    )
-                }
-            }
         }
 
         val isTnaFlix = providerId == "tnaflix" || urlOrId.contains("tnaflix.com") ||
@@ -705,28 +656,6 @@ object YouTubeExtractorHelper {
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = SpankBangProvider.PROVIDER_ID)
-                    )
-                }
-            }
-        }
-
-        val isPlayvid = providerId == "playvid" || urlOrId.contains("playvid.com") ||
-                urlOrId.startsWith("playvid:", ignoreCase = true)
-        if (isPlayvid) {
-            val pvData = PlayvidProvider.getStreamData(urlOrId, context)
-            if (pvData != null) {
-                Log.i(TAG, "Resolved via PlayvidProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(pvData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing Playvid to YtDlpResolver fallback for $urlOrId")
-                val fullUrl = if (urlOrId.startsWith("http")) urlOrId else {
-                    val id = urlOrId.substringAfter(":").trim('/')
-                    if (id.startsWith("watch/")) "https://www.playvid.com/$id" else "https://www.playvid.com/watch/$id"
-                }
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = PlayvidProvider.PROVIDER_ID)
                     )
                 }
             }
@@ -973,45 +902,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isHellPorno = providerId == "hellporno" || urlOrId.contains("hellporno.", ignoreCase = true) || urlOrId.startsWith("hellporno:", ignoreCase = true)
-        if (isHellPorno) {
-            val hpData = HellPornoProvider.getStreamData(urlOrId, context)
-            if (hpData != null) {
-                Log.i(TAG, "Resolved via HellPornoProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(hpData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing HellPorno to YtDlpResolver fallback for $urlOrId")
-                val fullUrl = if (urlOrId.startsWith("http")) urlOrId else {
-                    val id = urlOrId.substringAfter(":").trim('/')
-                    if (id.startsWith("http")) id else "https://hellporno.com/videos/$id/"
-                }
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = HellPornoProvider.PROVIDER_ID)
-                    )
-                }
-            }
-        }
-
-        val isStripchat = providerId == "stripchat" || urlOrId.contains("stripchat.com") || urlOrId.startsWith("stripchat:", ignoreCase = true)
-        if (isStripchat) {
-            val scData = StripchatProvider.getStreamData(urlOrId, context)
-            if (scData != null) {
-                Log.i(TAG, "Resolved via StripchatProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(scData)
-            }
-        }
-
-        val isYouPorn = providerId == "youporn" || urlOrId.contains("youporn.com")
-        if (isYouPorn) {
-            val ypData = YouPornProvider.getStreamData(urlOrId, context)
-            if (ypData != null) {
-                Log.i(TAG, "Resolved via YouPornProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(ypData)
-            }
-        }
-
         val isBeeg = providerId == "beeg" || urlOrId.contains("beeg.com")
         if (isBeeg) {
             val beegData = BeegProvider.getStreamData(urlOrId, context)
@@ -1026,29 +916,6 @@ object YouTubeExtractorHelper {
                 if (ytdlResult is ExtractionResult.Success) {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = BeegProvider.PROVIDER_ID)
-                    )
-                }
-            }
-        }
-
-        val isRedTube = providerId == "redtube" || urlOrId.contains("redtube.com")
-        if (isRedTube) {
-            val rtData = try {
-                RedTubeProvider.getStreamData(urlOrId, context)
-            } catch (e: Exception) {
-                Log.w(TAG, "RedTube native resolution note: ${e.message}")
-                null
-            }
-            if (rtData != null) {
-                Log.i(TAG, "Resolved via RedTubeProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(rtData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing RedTube to YtDlpResolver for $urlOrId")
-                val fullRtUrl = if (urlOrId.startsWith("http")) urlOrId else "https://www.redtube.com/$urlOrId"
-                val ytdlResult = withTimeoutOrNull(12_000L) { YtDlpResolver.extractStreamInfo(context, fullRtUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = RedTubeProvider.PROVIDER_ID)
                     )
                 }
             }
@@ -1094,10 +961,10 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isJavSource = providerId == "123av" || providerId == "javplayer" || providerId == "javtiful" || providerId == "jav_all" ||
+        val isJavSource = providerId == "123av" || providerId == "javplayer" || providerId == "jav_all" ||
                 providerId == "jable" || providerId == "missav" ||
-                urlOrId.contains("123av.com") || urlOrId.contains("javtiful.com") || urlOrId.contains("jable.tv") || urlOrId.contains("missav") ||
-                urlOrId.startsWith("123av_") || urlOrId.startsWith("javtiful_")
+                urlOrId.contains("123av.com") || urlOrId.contains("123av.ws") || urlOrId.contains("jable.tv") || urlOrId.contains("missav") ||
+                urlOrId.startsWith("123av_")
         if (isJavSource) {
             try {
                 // 1. First attempt instant direct extraction
@@ -1109,7 +976,7 @@ object YouTubeExtractorHelper {
 
                 // 2. Fallback to UnifiedSourceResolver if context available
                 if (context != null) {
-                    val cleanId = urlOrId.removePrefix("123av_").removePrefix("javtiful_")
+                    val cleanId = urlOrId.removePrefix("123av_")
                     val identity = com.example.model.MediaIdentity(
                         title = cleanId,
                         rawQueryOrUrl = urlOrId,

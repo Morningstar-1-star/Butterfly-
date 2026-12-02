@@ -245,9 +245,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val adultIdsList = listOf(
-        "supjav", "supajav", "sextb", "123av", "javtiful", "jav_all", "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "chaturbate", "cam4", "cammodels",
-        "noodlemagazine", "thisvid", "tnaflix", "spankbang", "playvid", "txxx", "eporner", "hanime1", "redtube",
-        "xhamster", "beeg", "4tube", "rule34video", "youporn"
+        "supjav", "supajav", "sextb", "123av", "jav_all", "pornhub", "xvideos", "xnxx",
+        "noodlemagazine", "tnaflix", "spankbang", "txxx", "eporner", "hanime1",
+        "xhamster", "beeg", "4tube", "rule34video"
     )
     private val normalIdsList = listOf(
         "youtube", "rutube", "olamovies", "tencent", "dailymotion", "bilibili", "archive", "archive_org", "torrent"
@@ -272,9 +272,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentSet.addAll(adultToEnable)
             currentSet.add("all")
             currentSet.add("xnxx")
-            currentSet.add("hellporno")
-            currentSet.add("stripchat")
-            currentSet.add("chaturbate")
             currentSet.add("supjav")
             if (!isAdultProviderId(_activeProviderId.value) && _activeProviderId.value != "all") {
                 _activeProviderId.value = "all"
@@ -892,11 +889,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val adultProviderIds = setOf(
-        "supjav", "sextb", "123av", "javtiful", "jav_all", "all_jav", "javplayer", "eporner",
-        "pornhub", "xvideos", "xnxx", "hellporno", "stripchat", "4tube", "beeg", "rule34video", "redtube", "xhamster",
-        "youporn", "apijav", "hanime1", "cam4", "cammodels",
-        "chaturbate", "noodlemagazine", "thisvid", "tnaflix", "spankbang",
-        "playvid", "txxx"
+        "supjav", "sextb", "123av", "jav_all", "all_jav", "javplayer", "eporner",
+        "pornhub", "xvideos", "xnxx", "4tube", "beeg", "rule34video", "xhamster",
+        "apijav", "hanime1",
+        "noodlemagazine", "tnaflix", "spankbang",
+        "txxx"
     )
 
     fun isAdultProviderId(providerId: String?): Boolean {
@@ -918,7 +915,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.util.AdultModelMatcher.isModelInText(text)) {
             return true
         }
-        val adultKeywords = listOf("supjav", "sextb", "eporner", "pornhub", "xvideos", "4tube", "beeg", "rule34video", "redtube", "xhamster", "youporn", "apijav", "hanime1", "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix", "spankbang", "playvid", "txxx", "adult", "nsfw", "porn", "xxx", "erotic", "hentai")
+        val adultKeywords = listOf("supjav", "sextb", "eporner", "pornhub", "xvideos", "4tube", "beeg", "rule34video", "xhamster", "apijav", "hanime1", "noodlemagazine", "tnaflix", "spankbang", "txxx", "adult", "nsfw", "porn", "xxx", "erotic", "hentai")
         return adultKeywords.any { text.contains(it) }
     }
 
@@ -928,7 +925,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         val q = query.lowercase()
-        val adultKeywords = listOf("supjav", "sextb", "eporner", "pornhub", "xvideos", "4tube", "beeg", "rule34video", "redtube", "xhamster", "youporn", "apijav", "hanime1", "cam4", "cammodels", "chaturbate", "noodlemagazine", "thisvid", "tnaflix", "spankbang", "playvid", "txxx", "adult", "nsfw", "porn", "xxx", "erotic", "hentai")
+        val adultKeywords = listOf("supjav", "sextb", "eporner", "pornhub", "xvideos", "4tube", "beeg", "rule34video", "xhamster", "apijav", "hanime1", "noodlemagazine", "tnaflix", "spankbang", "txxx", "adult", "nsfw", "porn", "xxx", "erotic", "hentai")
         return adultKeywords.any { q.contains(it) }
     }
     fun isAdultDownload(entity: OfflineDownloadEntity): Boolean {
@@ -2182,13 +2179,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             val xnItems = com.example.extractor.XnxxProvider.search(latest, 1).take(6)
                             discovered.addAll(xnItems)
-                        } catch (_: Exception) {}
-                    }
-
-                    if (enabledSet.contains("hellporno")) {
-                        try {
-                            val hpItems = com.example.extractor.HellPornoProvider.search(latest, 1).take(6)
-                            discovered.addAll(hpItems)
                         } catch (_: Exception) {}
                     }
                 } else {
@@ -3752,32 +3742,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val adultProviders = listOf(
                 Triple("xnxx", "XNXX", "XNXX HD adult video tube catalog & high-speed streaming"),
-                Triple("hellporno", "HellPorno", "HellPorno HD adult video streams & categories"),
-                Triple("stripchat", "Stripchat (Live Cams)", "Live interactive adult webcam broadcast rooms & models"),
-                Triple("chaturbate", "Chaturbate (Live Cams)", "Live interactive adult webcam rooms & broadcast shows"),
                 Triple("sextb", "SEXТB (StreamTB)", "SEXТB Asian & Japanese adult video catalog with native StreamTB HLS resolution"),
                 Triple("supjav", "SupJav (FHD Stream)", "SupJav Asian & Japanese adult video catalog with TVLogy & StreamWish 1080p HLS"),
                 Triple("123av", "123AV (JAV & Player)", "123AV Japanese Adult Video catalog & JAVPlayer HLS direct streams"),
-                Triple("javtiful", "Javtiful (JAV)", "Javtiful trending JAV video catalog & high-speed streaming"),
                 Triple("jav_all", "All JAV Sources", "Aggregated JAV trending feed & releases across all JAV providers"),
                 Triple("pornhub", "Pornhub", "Pornhub video catalog, playlists, users & Thumbzilla"),
                 Triple("xvideos", "XVideos", "XVideos video catalog"),
-                Triple("cam4", "CAM4 (Live Shows)", "Live adult webcam performers & shows"),
-                Triple("cammodels", "CamModels (Live)", "Live webcam models stream catalog"),
                 Triple("noodlemagazine", "NoodleMagazine", "NoodleMagazine video catalog & high-speed streaming"),
-                Triple("thisvid", "ThisVid", "ThisVid video catalog & playlists"),
                 Triple("tnaflix", "TNAFlix", "TNAFlix video streaming catalog"),
                 Triple("spankbang", "SpankBang", "SpankBang HD/4K video catalog & direct streams"),
-                Triple("playvid", "Playvid", "Playvid high quality video catalog & streams"),
                 Triple("txxx", "TXXX", "TXXX HD adult video tube catalog"),
                 Triple("eporner", "Eporner", "Eporner video catalog"),
                 Triple("hanime1", "Hanime1", "Hanime1 Anime & HLS video catalog"),
-                Triple("redtube", "RedTube", "RedTube video catalog"),
                 Triple("xhamster", "XHamster", "XHamster video catalog"),
                 Triple("beeg", "Beeg", "Beeg video catalog"),
                 Triple("4tube", "4tube", "4tube video catalog"),
-                Triple("rule34video", "Rule34Video", "Rule34Video animation catalog"),
-                Triple("youporn", "YouPorn", "YouPorn video catalog")
+                Triple("rule34video", "Rule34Video", "Rule34Video animation catalog")
             )
             for ((id, name, desc) in adultProviders) {
                 uiList.add(
@@ -4770,11 +4750,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                             com.example.extractor.XnxxProvider.search(searchTarget, 30, 1)
                                         } ?: emptyList()
                                     }
-                                    "hellporno" -> {
-                                        kotlinx.coroutines.withTimeoutOrNull(7000L) {
-                                            com.example.extractor.HellPornoProvider.search(searchTarget, 30, 1)
-                                        } ?: emptyList()
-                                    }
                                     "sextb" -> {
                                         kotlinx.coroutines.withTimeoutOrNull(12000L) {
                                             com.example.extractor.SextbProvider.search(searchTarget, 30, 1, getApplication())
@@ -4896,23 +4871,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                        // 4. HellPorno
-                        if (enabledSet.contains("hellporno")) {
-                            launch(Dispatchers.IO) {
-                                try {
-                                    val hpResults = kotlinx.coroutines.withTimeoutOrNull(5000L) {
-                                        com.example.extractor.HellPornoProvider.search(searchTarget, 20, 1)
-                                    } ?: emptyList()
-                                    if (hpResults.isNotEmpty()) {
-                                        synchronized(collectedList) { collectedList.addAll(hpResults) }
-                                        updateUiResults()
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
-
-                        // 5. Additional Adult Multi-Sources
-                        val otherAdultSources = listOf("pornhub", "xvideos", "stripchat", "chaturbate", "123av")
+                        // 4. Additional Adult Multi-Sources
+                        val otherAdultSources = listOf("pornhub", "xvideos", "123av", "beeg", "rule34video")
                             .filter { enabledSet.contains(it) }
                         val multiSourceSemaphore = Semaphore(4)
                         otherAdultSources.forEach { prov ->
@@ -5385,7 +5345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Helper to safely execute a provider task with isolation, health checks, and fast timeout
                 suspend fun fetchSafely(providerId: String, timeoutMs: Long = 3500L, block: suspend () -> List<VideoItem>): List<VideoItem> {
                     val start = System.currentTimeMillis()
-                    val effectiveTimeout = if (providerId in listOf("thisvid", "stripchat")) 10000L else timeoutMs
+                    val effectiveTimeout = timeoutMs
                     return try {
                         globalLimiter.withPermit {
                             val items = kotlinx.coroutines.withTimeoutOrNull(effectiveTimeout) { block() } ?: emptyList()
@@ -5560,17 +5520,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    // 9. HellPorno (if adult content enabled)
-                    if (adultEnabled && (activeProv == "all" || activeProv == "hellporno") && enabledSet.contains("hellporno")) {
-                        launch(Dispatchers.IO) {
-                            val hpItems = fetchSafely("hellporno", if (activeProv == "hellporno") 8000L else 3500L) {
-                                com.example.extractor.HellPornoProvider.getHome(provLimit, targetPage)
-                            }
-                            if (hpItems.isNotEmpty()) {
-                                updateFeedProgressively(hpItems)
-                            }
-                        }
-                    }
                 }
 
                 // Smoothly dismiss loading only if items are already present, otherwise allow subsequent priorities to complete
@@ -5584,13 +5533,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // === PRIORITY 2: SECONDARY FAST MULTISOURCE PROVIDERS ===
                 val fastMultiSources = if (adultEnabled) {
                     if (activeProv == "all") {
-                        listOf("hellporno", "stripchat", "chaturbate", "supjav", "123av", "pornhub", "xvideos", "spankbang")
+                        listOf("supjav", "123av", "pornhub", "xvideos", "spankbang")
                     } else {
                         listOf(
-                            "sextb", "123av", "javtiful", "jav_all",
+                            "sextb", "123av", "jav_all",
                             "hanime1", "pornhub", "beeg",
-                            "cam4", "cammodels", "chaturbate", "stripchat", "noodlemagazine", "thisvid", "tnaflix",
-                            "spankbang", "playvid", "txxx", "xnxx", "hellporno"
+                            "noodlemagazine", "tnaflix",
+                            "spankbang", "txxx", "xnxx"
                         )
                     }
                 } else {
@@ -5620,7 +5569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!isActive) return@launch
 
                 // === PRIORITY 3: HEAVY SCRAPERS, VEGA CATALOGS & BITTORRENT (BACKGROUND DISPATCH) ===
-                val heavyAdultSources = listOf("xvideos", "4tube", "rule34video", "redtube", "xhamster", "youporn")
+                val heavyAdultSources = listOf("xvideos", "4tube", "rule34video", "xhamster")
                 val targetHeavySources = when {
                     activeProv == "all" && adultEnabled -> heavyAdultSources.take(2).filter { enabledSet.contains(it) }
                     activeProv != "all" && heavyAdultSources.contains(activeProv) && enabledSet.contains(activeProv) -> listOf(activeProv)
@@ -5713,7 +5662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (activeProv == "all") {
                             val multiProvs = if (adultEnabled) listOf(
-                                "sextb", "123av", "javtiful", "pornhub", "xvideos", "xnxx", "hellporno"
+                                "sextb", "123av", "pornhub", "xvideos", "xnxx"
                             ) else listOf(
                                 "rutube", "tencent", "dailymotion", "bilibili"
                             )
@@ -5802,7 +5751,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (activeProv == "all") {
                             val multiProvs = if (adultEnabled) listOf(
-                                "sextb", "123av", "javtiful", "pornhub", "xvideos", "xnxx", "hellporno"
+                                "sextb", "123av", "pornhub", "xvideos", "xnxx"
                             ) else listOf(
                                 "rutube", "tencent", "dailymotion", "bilibili"
                             )
@@ -5978,11 +5927,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     discovered.addAll(com.example.extractor.XnxxProvider.search(targetTerm, playerRecsPage).filter { it.id != vid })
                                 } catch (_: Exception) {}
                             }
-                            primaryProv.contains("hellporno") -> {
-                                try {
-                                    discovered.addAll(com.example.extractor.HellPornoProvider.search(targetTerm, playerRecsPage).filter { it.id != vid })
-                                } catch (_: Exception) {}
-                            }
                             else -> {
                                 try {
                                     discovered.addAll(com.example.extractor.MultiSourceProvider.search(getApplication(), primaryProv, targetTerm, 15, playerRecsPage).filter { it.id != vid })
@@ -5993,7 +5937,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Proactively fill with top enabled adult providers if discovered is still small
                     if (discovered.size < 12) {
-                        val adultFallbacks = listOf("eporner", "spankbang", "xnxx", "hellporno", "pornhub", "xvideos").filter { enabledSet.contains(it) }
+                        val adultFallbacks = listOf("eporner", "spankbang", "xnxx", "pornhub", "xvideos").filter { enabledSet.contains(it) }
                         for (fallbackProv in adultFallbacks) {
                             if (fallbackProv != primaryProv && discovered.size < 25) {
                                 try {
@@ -6238,15 +6182,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cleanIdOrUrl.contains("rule34video.com", ignoreCase = true) -> "rule34video"
                 cleanIdOrUrl.contains("xvideos.com", ignoreCase = true) -> "xvideos"
                 cleanIdOrUrl.contains("xhamster.com", ignoreCase = true) -> "xhamster"
-                cleanIdOrUrl.contains("redtube.com", ignoreCase = true) -> "redtube"
-                cleanIdOrUrl.contains("youporn.com", ignoreCase = true) -> "youporn"
                 cleanIdOrUrl.contains("4tube.com", ignoreCase = true) -> "4tube"
                 cleanIdOrUrl.contains("beeg.com", ignoreCase = true) -> "beeg"
                 cleanIdOrUrl.contains("bilibili", ignoreCase = true) || cleanIdOrUrl.contains("b23.tv", ignoreCase = true) || cleanIdOrUrl.contains("biliintl", ignoreCase = true) || cleanIdOrUrl.startsWith("bili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilibili:", ignoreCase = true) || cleanIdOrUrl.startsWith("bilisearch", ignoreCase = true) || Regex("^(?:BV1[0-9A-Za-z]{9}|(?:av|ep|ss|md)\\d+)$", RegexOption.IGNORE_CASE).matches(cleanIdOrUrl) -> "bilibili"
                 cleanIdOrUrl.contains("v.qq.com", ignoreCase = true) || cleanIdOrUrl.contains("video.qq.com", ignoreCase = true) || cleanIdOrUrl.startsWith("tencent:", ignoreCase = true) || cleanIdOrUrl.startsWith("vqq:", ignoreCase = true) -> "tencent"
                 cleanIdOrUrl.contains("xnxx.com", ignoreCase = true) || cleanIdOrUrl.startsWith("xnxx:", ignoreCase = true) -> "xnxx"
-                cleanIdOrUrl.contains("hellporno.com", ignoreCase = true) || cleanIdOrUrl.contains("hellporno.tv", ignoreCase = true) || cleanIdOrUrl.startsWith("hellporno:", ignoreCase = true) -> "hellporno"
-                cleanIdOrUrl.contains("stripchat.com", ignoreCase = true) || cleanIdOrUrl.startsWith("stripchat:", ignoreCase = true) -> "stripchat"
                 cleanIdOrUrl.contains("vimeo.com", ignoreCase = true) -> "vimeo"
                 cleanIdOrUrl.contains("hotstar.com", ignoreCase = true) || cleanIdOrUrl.contains("jiohotstar.com", ignoreCase = true) -> "hotstar"
                 cleanIdOrUrl.contains("amazon.in/minitv", ignoreCase = true) || cleanIdOrUrl.contains("amazonminitv", ignoreCase = true) || cleanIdOrUrl.startsWith("minitv:", ignoreCase = true) -> "amazonminitv"
@@ -6277,20 +6217,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cleanIdOrUrl.contains("hanime1.me", ignoreCase = true) || cleanIdOrUrl.contains("hanime1.com", ignoreCase = true) || cleanIdOrUrl.startsWith("hanime1:", ignoreCase = true) || cleanIdOrUrl.startsWith("hanime:", ignoreCase = true) -> "hanime1"
                 cleanIdOrUrl.contains("soundcloud.com", ignoreCase = true) -> "soundcloud"
                 cleanIdOrUrl.contains("bandcamp.com", ignoreCase = true) -> "bandcamp"
-                cleanIdOrUrl.contains("cam4.com", ignoreCase = true) || cleanIdOrUrl.startsWith("cam4:", ignoreCase = true) -> "cam4"
-                cleanIdOrUrl.contains("cammodels.com", ignoreCase = true) || cleanIdOrUrl.startsWith("cammodels:", ignoreCase = true) -> "cammodels"
-                cleanIdOrUrl.contains("chaturbate.com", ignoreCase = true) || cleanIdOrUrl.startsWith("chaturbate:", ignoreCase = true) -> "chaturbate"
                 cleanIdOrUrl.contains("noodlemagazine.com", ignoreCase = true) || cleanIdOrUrl.startsWith("noodlemagazine:", ignoreCase = true) || cleanIdOrUrl.startsWith("noodlemag:", ignoreCase = true) -> "noodlemagazine"
-                cleanIdOrUrl.contains("thisvid.com", ignoreCase = true) || cleanIdOrUrl.startsWith("thisvid:", ignoreCase = true) -> "thisvid"
                 cleanIdOrUrl.contains("tnaflix.com", ignoreCase = true) || cleanIdOrUrl.startsWith("tnaflix:", ignoreCase = true) -> "tnaflix"
                 cleanIdOrUrl.contains("crunchyroll.com", ignoreCase = true) || cleanIdOrUrl.startsWith("crunchyroll:", ignoreCase = true) -> "crunchyroll"
                 cleanIdOrUrl.contains("sonyliv.com", ignoreCase = true) || cleanIdOrUrl.startsWith("sonyliv:", ignoreCase = true) -> "sonyliv"
                 cleanIdOrUrl.contains("spankbang.com", ignoreCase = true) || cleanIdOrUrl.startsWith("spankbang:", ignoreCase = true) -> "spankbang"
-                cleanIdOrUrl.contains("playvid.com", ignoreCase = true) || cleanIdOrUrl.contains("playvids.com", ignoreCase = true) || cleanIdOrUrl.startsWith("playvid:", ignoreCase = true) -> "playvid"
                 cleanIdOrUrl.contains("txxx.com", ignoreCase = true) || cleanIdOrUrl.startsWith("txxx:", ignoreCase = true) -> "txxx"
                 cleanIdOrUrl.contains("sextb", ignoreCase = true) || cleanIdOrUrl.contains("stbturbo", ignoreCase = true) || cleanIdOrUrl.contains("streamtb", ignoreCase = true) || cleanIdOrUrl.startsWith("sextb:", ignoreCase = true) -> "sextb"
                 cleanIdOrUrl.startsWith("123av_", ignoreCase = true) || cleanIdOrUrl.contains("123av", ignoreCase = true) || cleanIdOrUrl.contains("javplayer", ignoreCase = true) -> "123av"
-                cleanIdOrUrl.startsWith("javtiful_", ignoreCase = true) || cleanIdOrUrl.contains("javtiful", ignoreCase = true) -> "javtiful"
                 _activeProviderId.value != "all" && _activeProviderId.value.isNotBlank() -> _activeProviderId.value
                 else -> "all"
             }

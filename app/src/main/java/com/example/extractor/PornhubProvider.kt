@@ -20,33 +20,104 @@ object PornhubProvider {
     private const val TAG = "PornhubProvider"
     const val PROVIDER_ID = "pornhub"
 
+    private val cookieStore = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, StreamData>>()
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+
+    private val cookieJar = object : okhttp3.CookieJar {
+        override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+            val host = url.host
+            val list = cookieStore.getOrPut(host) { mutableListOf() }
+            synchronized(list) {
+                cookies.forEach { c ->
+                    list.removeAll { it.name == c.name }
+                    list.add(c)
+                }
+            }
+        }
+
+        override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+            val host = url.host
+            val result = mutableListOf<okhttp3.Cookie>()
+            cookieStore[host]?.let { synchronized(it) { result.addAll(it) } }
+            val parts = host.split(".")
+            if (parts.size >= 2) {
+                val root = parts.takeLast(2).joinToString(".")
+                if (root != host) {
+                    cookieStore[root]?.let { synchronized(it) { result.addAll(it) } }
+                }
+            }
+            return result
+        }
+    }
+
     private val httpClient by lazy {
         com.example.util.NetworkManager.scraperClient.newBuilder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .cookieJar(cookieJar)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .retryOnConnectionFailure(false)
             .build()
     }
 
-    private const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    private const val BYPASS_IP = "208.80.154.224"
-    private const val BYPASS_COOKIES = "age_verified=1; platform=pc; accessAgeDisclaimerPH=1; ip_country=US; has_consent=1; expired_cookies=1; il=en"
+    private const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+    private const val BYPASS_COOKIES = "age_verified=1; platform=pc; accessAgeDisclaimerPH=1; has_consent=1; il=en"
 
+    // Clean playback headers (no Origin or spoofed IP headers so phncdn.com accepts direct ExoPlayer requests)
     private val defaultHeaders = mapOf(
         "Referer" to "https://www.pornhub.com/",
-        "Origin" to "https://www.pornhub.com",
-        "User-Agent" to DEFAULT_UA,
-        "Cookie" to BYPASS_COOKIES
+        "User-Agent" to DEFAULT_UA
     )
+
+    private fun cleanThumbUrl(raw: String?): String {
+        val t = raw?.trim() ?: return ""
+        if (t.isBlank()) return ""
+        val lower = t.lowercase()
+        if (lower.startsWith("data:") || lower.contains("blank.gif") || lower.contains("placeholder") || lower.contains("spacer")) {
+            return ""
+        }
+        return when {
+            t.startsWith("//") -> "https:$t"
+            t.startsWith("http://", ignoreCase = true) -> "https://" + t.substring(7)
+            else -> t
+        }
+    }
+
+    private fun extractBalancedJsonObject(text: String, startBraceIdx: Int): String? {
+        if (startBraceIdx < 0 || startBraceIdx >= text.length || text[startBraceIdx] != '{') return null
+        var depth = 0
+        var inString = false
+        var escape = false
+        for (i in startBraceIdx until text.length) {
+            val c = text[i]
+            if (escape) {
+                escape = false
+                continue
+            }
+            if (inString) {
+                if (c == '\\') escape = true
+                else if (c == '"') inString = false
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return text.substring(startBraceIdx, i + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
 
     fun getHome(limit: Int = 20, page: Int = 1): List<VideoItem> {
         val safePage = if (page < 1) 1 else page
         val apiUrls = listOf(
             "https://www.pornhub.com/webmasters/search?thumbsize=large&ordering=mostviewed&page=$safePage",
-            "https://www.pornhub.com/webmasters/search?thumbsize=large&ordering=recent&page=$safePage",
-            "https://www.pornhub.com/webmasters/search?thumbsize=large&ordering=featured&page=$safePage",
-            "https://www.pornhub.com/webmasters/search?thumbsize=large&ordering=rating&page=$safePage"
+            "https://www.pornhub.com/webmasters/search?thumbsize=large&ordering=recent&page=$safePage"
         )
         for (u in apiUrls) {
             val list = parseWebmastersApi(u, limit)
@@ -57,15 +128,12 @@ object PornhubProvider {
         val htmlUrls = if (safePage > 1) {
             listOf(
                 "https://www.pornhub.com/video?o=mv&page=$safePage",
-                "https://www.pornhub.com/video?o=tr&page=$safePage",
-                "https://rt.pornhub.com/video?o=mv&page=$safePage"
+                "https://www.pornhub.com/video?o=tr&page=$safePage"
             )
         } else {
             listOf(
                 "https://www.pornhub.com/video?o=mv",
-                "https://www.pornhub.com/recommended",
-                "https://www.pornhub.com/video?o=tr",
-                "https://rt.pornhub.com/video?o=mv"
+                "https://www.pornhub.com/video?o=tr"
             )
         }
 
@@ -196,8 +264,7 @@ object PornhubProvider {
                 .header("User-Agent", DEFAULT_UA)
                 .header("Cookie", BYPASS_COOKIES)
                 .header("Referer", "https://www.pornhub.com/")
-                .header("X-Forwarded-For", BYPASS_IP)
-                .header("CF-Connecting-IP", BYPASS_IP)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .build()
 
             val html = httpClient.newCall(req).execute().use { resp ->
@@ -223,19 +290,16 @@ object PornhubProvider {
                     card.select(".title, .linkVideoThumb, h5, a").text().trim()
                 }.ifBlank { "Pornhub Video $vk" }
 
-                var thumb = card.select("img").attr("data-mediumthumb").ifBlank {
-                    card.select("img").attr("data-thumb_url")
-                }.ifBlank {
-                    card.select("img").attr("data-poster")
-                }.ifBlank {
-                    card.select("img").attr("data-image")
-                }.ifBlank {
-                    card.select("img").attr("data-src")
-                }.ifBlank {
-                    card.select("img").attr("src")
-                }
+                val imgEl = card.select("img").firstOrNull()
+                var thumb = listOf(
+                    imgEl?.attr("data-mediumthumb"),
+                    imgEl?.attr("data-thumb_url"),
+                    imgEl?.attr("data-poster"),
+                    imgEl?.attr("data-image"),
+                    imgEl?.attr("data-src"),
+                    imgEl?.attr("src")
+                ).firstNotNullOfOrNull { cleanThumbUrl(it).takeIf { u -> u.isNotBlank() } }.orEmpty()
 
-                if (thumb.startsWith("//")) thumb = "https:$thumb"
                 if (thumb.contains("(m=eaSaaOfW_baaaa)")) {
                     thumb = thumb.replace("(m=eaSaaOfW_baaaa)", "(m=eGNUXgaaW_baaaa)")
                 }
@@ -491,10 +555,7 @@ object PornhubProvider {
                 .header("User-Agent", DEFAULT_UA)
                 .header("Cookie", BYPASS_COOKIES)
                 .header("Referer", "https://www.pornhub.com/")
-                .header("X-Forwarded-For", BYPASS_IP)
-                .header("X-Real-IP", BYPASS_IP)
-                .header("CF-Connecting-IP", BYPASS_IP)
-                .header("Client-IP", BYPASS_IP)
+                .header("Accept", "application/json, text/plain, */*")
                 .build()
 
             val jsonStr = httpClient.newCall(req).execute().use { resp ->
@@ -610,15 +671,18 @@ object PornhubProvider {
 
     suspend fun getStreamData(urlOrId: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val vk = extractViewkey(urlOrId)
+        val cached = streamCache[vk]
+        if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
+            return@withContext cached.second
+        }
+
         val isExternalHttpUrl = urlOrId.startsWith("http", ignoreCase = true) && !urlOrId.contains("pornhub.", ignoreCase = true)
         val candidateUrls = if (isExternalHttpUrl) {
             listOf(urlOrId)
         } else {
             listOfNotNull(
                 if (urlOrId.startsWith("http")) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$vk",
-                if (!vk.startsWith("http")) "https://rt.pornhub.com/view_video.php?viewkey=$vk" else null,
-                if (!vk.startsWith("http")) "https://www.pornhub.org/view_video.php?viewkey=$vk" else null,
-                if (!vk.startsWith("http")) "https://cn.pornhub.com/view_video.php?viewkey=$vk" else null
+                if (!vk.startsWith("http")) "https://www.pornhub.org/view_video.php?viewkey=$vk" else null
             ).distinct()
         }
 
@@ -631,10 +695,7 @@ object PornhubProvider {
                     .header("User-Agent", DEFAULT_UA)
                     .header("Cookie", BYPASS_COOKIES)
                     .header("Referer", "https://www.pornhub.com/")
-                    .header("X-Forwarded-For", BYPASS_IP)
-                    .header("X-Real-IP", BYPASS_IP)
-                    .header("CF-Connecting-IP", BYPASS_IP)
-                    .header("Client-IP", BYPASS_IP)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .build()
 
                 val html = httpClient.newCall(req).execute().use { resp ->
@@ -665,20 +726,17 @@ object PornhubProvider {
                     thumb = metaThumb.group(1)?.trim() ?: ""
                 }
 
-                // Extract flashvars or mediaDefinitions JSON
-                val flashvarsMatcher = Pattern.compile("var\\s+flashvars(?:_\\d+)?\\s*=\\s*(\\{.*?\\});\\s*(?:var|</script>)", Pattern.DOTALL).matcher(html)
+                // Extract flashvars JSON using balanced-brace extraction so embedded '};' strings never break parsing
                 var fvJsonStr = ""
-                if (flashvarsMatcher.find()) {
-                    fvJsonStr = flashvarsMatcher.group(1) ?: ""
-                } else {
-                    val fallbackFv = Pattern.compile("var\\s+flashvars(?:_\\d+)?\\s*=\\s*(\\{.*?\\});", Pattern.DOTALL).matcher(html)
-                    if (fallbackFv.find()) {
-                        fvJsonStr = fallbackFv.group(1) ?: ""
-                    } else {
-                        val mediaDefMatcher = Pattern.compile("\"mediaDefinitions\"\\s*:\\s*(\\[.*?\\])", Pattern.DOTALL).matcher(html)
-                        if (mediaDefMatcher.find()) {
-                            fvJsonStr = "{\"mediaDefinitions\":" + (mediaDefMatcher.group(1) ?: "[]") + "}"
-                        }
+                val fvHeaderMatcher = Pattern.compile("var\\s+flashvars(?:_\\d+)?\\s*=\\s*\\{").matcher(html)
+                if (fvHeaderMatcher.find()) {
+                    val braceIdx = html.indexOf('{', fvHeaderMatcher.start())
+                    fvJsonStr = extractBalancedJsonObject(html, braceIdx).orEmpty()
+                }
+                if (fvJsonStr.isBlank()) {
+                    val mediaDefMatcher = Pattern.compile("\"mediaDefinitions\"\\s*:\\s*(\\[.*?\\])", Pattern.DOTALL).matcher(html)
+                    if (mediaDefMatcher.find()) {
+                        fvJsonStr = "{\"mediaDefinitions\":" + (mediaDefMatcher.group(1) ?: "[]") + "}"
                     }
                 }
 
@@ -724,15 +782,13 @@ object PornhubProvider {
 
                                 val isDirectMedia = rawUrl.contains(".m3u8") || rawUrl.contains(".mp4")
                                 if (!isDirectMedia && (rawUrl.contains("pornhub.") || rawUrl.contains("/video/get_media"))) {
-                                    // Resolve /video/get_media JSON endpoint and never push the JSON URL into playable options
+                                    // Resolve /video/get_media JSON endpoint using the same session cookie jar
                                     try {
                                         val subReq = Request.Builder()
                                             .url(rawUrl)
                                             .header("User-Agent", DEFAULT_UA)
-                                            .header("Cookie", BYPASS_COOKIES)
                                             .header("Referer", targetUrl)
-                                            .header("X-Forwarded-For", BYPASS_IP)
-                                            .header("X-Real-IP", BYPASS_IP)
+                                            .header("Accept", "application/json, text/plain, */*")
                                             .build()
                                         val subResp = httpClient.newCall(subReq).execute().use { r ->
                                             if (r.isSuccessful) r.body?.string()?.trim() else null
@@ -753,7 +809,8 @@ object PornhubProvider {
                                                             isMuxed = true,
                                                             videoUrl = subVideoUrl,
                                                             providerType = ProviderType.DIRECT,
-                                                            headers = defaultHeaders
+                                                            headers = defaultHeaders,
+                                                            sourceName = "Pornhub"
                                                         )
                                                     )
                                                 }
@@ -774,7 +831,8 @@ object PornhubProvider {
                                         isMuxed = true,
                                         videoUrl = rawUrl,
                                         providerType = ProviderType.DIRECT,
-                                        headers = defaultHeaders
+                                        headers = defaultHeaders,
+                                        sourceName = "Pornhub"
                                     )
                                 )
                             }
@@ -845,7 +903,7 @@ object PornhubProvider {
                     }
                     descBuilder.append("Quality: 1080p Full HD • Pornhub Release")
 
-                    return@withContext StreamData(
+                    val result = StreamData(
                         videoId = vk,
                         videoUrl = firstUrl,
                         title = title,
@@ -865,6 +923,8 @@ object PornhubProvider {
                         cast = meta.pornstars,
                         tags = meta.tags
                     )
+                    streamCache[vk] = System.currentTimeMillis() to result
+                    return@withContext result
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Pornhub stream extraction error for $targetUrl: ${e.message}")
