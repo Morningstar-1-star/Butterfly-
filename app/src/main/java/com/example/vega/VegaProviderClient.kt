@@ -191,6 +191,9 @@ object VegaProviderClient {
         providerId: String,
         serverUrl: String = getDefaultServerUrl()
     ): List<VegaSearchResult> = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.getHomeContent(1)
+        }
         val base = serverUrl.trimEnd('/')
         if (base.isBlank()) return@withContext emptyList()
 
@@ -206,6 +209,9 @@ object VegaProviderClient {
         serverUrl: String = getDefaultServerUrl(),
         page: Int = 1
     ): List<VegaSearchResult> = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.search(query, page)
+        }
         if (query.isBlank()) return@withContext emptyList()
         val base = serverUrl.trimEnd('/')
         if (base.isBlank()) return@withContext emptyList()
@@ -253,6 +259,9 @@ object VegaProviderClient {
         link: String,
         serverUrl: String = getDefaultServerUrl()
     ): VegaMetaResult? = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.getMeta(link)
+        }
         if (link.isBlank()) return@withContext null
         val base = serverUrl.trimEnd('/')
         if (base.isBlank()) return@withContext null
@@ -288,6 +297,9 @@ object VegaProviderClient {
         episodesUrl: String,
         serverUrl: String = getDefaultServerUrl()
     ): List<VegaEpisode> = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.getEpisodes(episodesUrl)
+        }
         if (episodesUrl.isBlank()) return@withContext emptyList()
         val base = serverUrl.trimEnd('/')
         if (base.isBlank()) return@withContext emptyList()
@@ -337,6 +349,9 @@ object VegaProviderClient {
         serverUrl: String = getDefaultServerUrl(),
         type: String = "movie"
     ): List<VegaStreamResult> = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.getStream(link)
+        }
         if (link.isBlank()) return@withContext emptyList()
         val base = serverUrl.trimEnd('/')
         if (base.isBlank()) return@withContext emptyList()
@@ -459,6 +474,9 @@ object VegaProviderClient {
         serverUrl: String = getDefaultServerUrl(),
         episodeIndex: Int = 0
     ): VegaPlaybackResolution = withContext(Dispatchers.IO) {
+        if (providerId.equals(ToonWorld4AllProvider.PROVIDER_ID, ignoreCase = true)) {
+            return@withContext ToonWorld4AllProvider.resolveFullPlayback(linkOrQuery, episodeIndex)
+        }
         val base = serverUrl.trimEnd('/')
         val cleanInput = linkOrQuery.trim()
         val encProv = URLEncoder.encode(providerId.trim(), StandardCharsets.UTF_8.name())
