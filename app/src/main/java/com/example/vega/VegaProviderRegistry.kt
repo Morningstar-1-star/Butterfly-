@@ -54,6 +54,7 @@ object VegaProviderRegistry {
         VegaRegisteredProvider("anikoto", "Anikoto", "1.0", "Anime"),
         VegaRegisteredProvider("tokyoInsider", "TokyoInsider", "1.0", "Anime"),
         VegaRegisteredProvider("toonstream", "ToonStream", "1.0", "Anime"),
+        VegaRegisteredProvider("toonworld4all", "ToonWorld4All", "1.0", "Anime"),
         VegaRegisteredProvider("w4u", "World4uFree", "1.0", "Movies/TV"),
         VegaRegisteredProvider("skyMovieHD", "SkyMovieHD", "1.0", "Movies/TV"),
         VegaRegisteredProvider("moviesApi", "MoviesAPI", "1.0", "Movies/TV")
