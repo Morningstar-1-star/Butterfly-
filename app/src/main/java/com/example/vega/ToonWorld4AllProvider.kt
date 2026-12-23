@@ -5,21 +5,34 @@ import com.example.extractor.nuvio.NuvioHubCloudResolver
 import com.example.util.NetworkManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * On-device ToonWorld4All provider.
- * Runs directly on the user's phone IP because toonworld4all.me blocks
- * Render and Cloudflare Worker datacenter IPs with HTTP 403.
+ *
+ * - Runs directly on the user's phone IP because toonworld4all.me blocks
+ *   Render and Cloudflare Worker datacenter IPs with HTTP 403.
+ * - Uses cancellable OkHttp requests so coroutine timeouts cancel cleanly.
+ * - Skips fake blurred `link.hidden` placeholders when `archive.toonworld4all.me`
+ *   gates the real host link behind a 24-hour ad shortener (e.g. shrinki.cc).
+ * - Hybrid playback fallback: strictly matches the same series/movie title
+ *   and season/episode on AnimeSalt / RareAnimes before returning fallback streams.
  */
 object ToonWorld4AllProvider {
     private const val TAG = "ToonWorld4AllProvider"
@@ -29,14 +42,37 @@ object ToonWorld4AllProvider {
     private const val DEFAULT_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private val FALLBACK_PROVIDERS = listOf("animesalt", "rareanimes")
+
     private val client: OkHttpClient = NetworkManager.scraperClient.newBuilder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
-    private fun fetchString(url: String, referer: String = "$BASE_URL/"): String? {
+    private suspend fun Call.executeCancellable(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            try {
+                cancel()
+            } catch (_: Throwable) {}
+        }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    private suspend fun fetchString(url: String, referer: String = "$BASE_URL/"): String? {
         return try {
             val req = Request.Builder()
                 .url(url)
@@ -45,7 +81,7 @@ object ToonWorld4AllProvider {
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .header("Referer", referer)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).executeCancellable().use { resp ->
                 if (!resp.isSuccessful) {
                     Log.w(TAG, "HTTP ${resp.code} for $url")
                     return null
@@ -113,10 +149,14 @@ object ToonWorld4AllProvider {
         val seen = HashSet<String>()
         try {
             val doc = Jsoup.parse(html, BASE_URL)
-            for ((index, el) in doc.select("article").withIndex()) {
-                val a = el.selectFirst("a[href]") ?: continue
+            val cards = doc.select("article.herald-lay-b, article.herald-fa-item, article, div.post-item, li.post")
+            for ((index, el) in cards.withIndex()) {
+                val titleAnchor = el.selectFirst("h1 a[href], h2.entry-title a[href], h2 a[href], h3 a[href], a[rel=bookmark]")
+                val a = titleAnchor ?: el.selectFirst("a[href]") ?: continue
                 val href = a.attr("abs:href").ifBlank { resolveUrl("$BASE_URL/", a.attr("href")) }
-                val title = el.selectFirst("h1, h2, h3, h4")?.text()?.trim()
+                val title = titleAnchor?.text()?.trim()
+                    ?.ifBlank { titleAnchor.attr("title").trim() }
+                    ?: el.selectFirst("h1, h2, h3, h4")?.text()?.trim()
                     ?: a.attr("title").trim()
                 if (href.isBlank() || title.isBlank() || !seen.add(href)) continue
                 if (href.contains("how-to-download") || href.contains("anime-shows-list")) continue
@@ -243,8 +283,15 @@ object ToonWorld4AllProvider {
         episodes
     }
 
-    private fun unpackArchiveLinks(archiveUrl: String): List<String> {
-        val html = fetchString(archiveUrl, "$BASE_URL/") ?: return emptyList()
+    private data class ArchiveUnpackResult(
+        val directHostUrls: List<String>,
+        val gatedByShortener: Boolean,
+        val shortenerUrl: String?
+    )
+
+    private suspend fun unpackArchiveLinks(archiveUrl: String): ArchiveUnpackResult {
+        val html = fetchString(archiveUrl, "$BASE_URL/")
+            ?: return ArchiveUnpackResult(emptyList(), false, null)
         val doc = Jsoup.parse(html, archiveUrl)
         val redirUrls = doc.select("a[href]")
             .mapNotNull { el ->
@@ -252,34 +299,49 @@ object ToonWorld4AllProvider {
                 if (raw.contains("/redirect/")) resolveUrl(archiveUrl, raw) else null
             }
             .distinct()
-            .take(6)
+            .take(4)
 
         val hostUrls = mutableListOf<String>()
+        var gated = false
+        var shortener: String? = null
         val propsRegex = Regex("""window\.__PROPS__\s*=\s*(\{.*?\});""")
+
         for (redir in redirUrls) {
             val rHtml = fetchString(redir, archiveUrl) ?: continue
             val m = propsRegex.find(rHtml) ?: continue
             try {
                 val props = JSONObject(m.groupValues[1])
+                val dest = props.optString("destination").trim()
+                val userSystem = props.optString("userSystem").trim()
+                val isShortener = userSystem.equals("24hour", ignoreCase = true) ||
+                    Regex("""(?i)(shrinki|link1s|rocklinks|droplink|shortxlinks|gplinks)""").containsMatchIn(dest) ||
+                    rHtml.contains("blur-[3px]")
+
+                if (isShortener) {
+                    gated = true
+                    if (shortener == null && dest.isNotBlank()) shortener = dest
+                    // Do NOT use link.hidden here: it is a fake randomized placeholder when gated.
+                    continue
+                }
+
                 val linkObj = props.optJSONObject("link")
                 val domain = linkObj?.optString("domain").orEmpty().trimEnd('/')
                 val hidden = linkObj?.optString("hidden").orEmpty().trimStart('/')
                 if (domain.isNotBlank() && hidden.isNotBlank()) {
                     hostUrls.add("$domain/$hidden")
-                } else {
-                    val dest = props.optString("destination").trim()
-                    if (dest.isNotBlank()) hostUrls.add(dest)
+                } else if (dest.isNotBlank()) {
+                    hostUrls.add(dest)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed parsing __PROPS__ from $redir: ${e.message}")
             }
         }
-        return hostUrls
+        return ArchiveUnpackResult(hostUrls, gated, shortener)
     }
 
     suspend fun getStream(link: String): List<VegaStreamResult> = withContext(Dispatchers.IO) {
         val hostUrls = if (link.contains("archive.toonworld4all", ignoreCase = true)) {
-            unpackArchiveLinks(link)
+            unpackArchiveLinks(link).directHostUrls
         } else {
             listOf(link)
         }
@@ -337,9 +399,74 @@ object ToonWorld4AllProvider {
         results
     }
 
+    private fun cleanTitleForMatch(rawTitle: String): Pair<String, Int?> {
+        val seasonMatch = Regex("""(?i)\b(?:season|s)\s*0*(\d{1,2})\b""").find(rawTitle)
+        val season = seasonMatch?.groupValues?.get(1)?.toIntOrNull()
+
+        var clean = rawTitle
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(Regex("""(?i)\b(?:season\s*\d+|s\d{1,2}(?:e\d{1,3})?|episodes?|complete|bluray|web-dl|webrip|hdrip|dvdrip|10bit|8bit|hevc|x264|x265|ddp?\s*\d(?:\.\d)?|aac|atmos|multi\s*audio|dual\s*audio|hindi|tamil|telugu|malayalam|bengali|english|japanese|eng|hin|jap|esub|msub|hd|480p|720p|1080p|2160p|4k)\b"""), " ")
+            .replace(Regex("""\(\s*\d{4}\s*\)"""), " ")
+            .replace(Regex("""[^a-zA-Z0-9]+"""), " ")
+            .trim()
+        // If there is a subtitle/noise tail separated by multiple spaces, keep main words
+        clean = clean.split(Regex("""\s+""")).filter { it.isNotBlank() }.take(6).joinToString(" ")
+        return clean to season
+    }
+
+    private fun isStrictTitleMatch(wantClean: String, wantSeason: Int?, candidateTitle: String): Boolean {
+        val (candClean, candSeason) = cleanTitleForMatch(candidateTitle)
+        val stopWords = setOf("the", "and", "for", "with", "from", "all", "new", "movie", "series")
+        val wantWords = wantClean.lowercase().split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+        val candWords = candClean.lowercase().split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+        if (wantWords.isEmpty() || candWords.isEmpty()) return false
+
+        val overlap = wantWords.intersect(candWords).size.toDouble() / wantWords.size.toDouble()
+        if (overlap < 0.75) return false
+
+        // Never silently play a different season when a season number is specified.
+        if (wantSeason != null && candSeason != null && wantSeason != candSeason) return false
+        return true
+    }
+
+    private suspend fun resolveViaHybridFallback(
+        rawTitle: String,
+        episodeIndex: Int,
+        serverUrl: String
+    ): List<VegaStreamResult> {
+        val (cleanTitle, wantSeason) = cleanTitleForMatch(rawTitle)
+        if (cleanTitle.length < 2) return emptyList()
+
+        for (fallbackId in FALLBACK_PROVIDERS) {
+            try {
+                val hits = VegaProviderClient.search(fallbackId, cleanTitle, serverUrl)
+                val match = hits.firstOrNull { isStrictTitleMatch(cleanTitle, wantSeason, it.title) }
+                    ?: continue
+                val res = VegaProviderClient.resolveFullVegaPlayback(
+                    providerId = fallbackId,
+                    linkOrQuery = match.link,
+                    serverUrl = serverUrl,
+                    episodeIndex = episodeIndex
+                )
+                if (res.success && res.streams.isNotEmpty()) {
+                    Log.i(TAG, "Hybrid fallback matched '$cleanTitle' (S${wantSeason ?: "?"}E${episodeIndex + 1}) on $fallbackId")
+                    return res.streams.map {
+                        it.copy(server = "${it.server} (${fallbackId.replaceFirstChar { c -> c.uppercase() }})")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Hybrid fallback $fallbackId failed for '$cleanTitle': ${e.message}")
+            }
+        }
+        return emptyList()
+    }
+
     suspend fun resolveFullPlayback(
         linkOrQuery: String,
-        episodeIndex: Int = 0
+        episodeIndex: Int = 0,
+        serverUrl: String = VegaProviderClient.getDefaultServerUrl()
     ): VegaPlaybackResolution = withContext(Dispatchers.IO) {
         val clean = linkOrQuery.trim()
         val targetLink = if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
@@ -370,28 +497,51 @@ object ToonWorld4AllProvider {
         val epUrl = meta.linkList.firstOrNull()?.episodesLink ?: targetLink
         val episodes = getEpisodes(epUrl)
         val selected = episodes.getOrNull(episodeIndex) ?: episodes.firstOrNull()
-            ?: return@withContext VegaPlaybackResolution(
-                success = false,
-                meta = meta,
-                stageReached = "EPISODES_EMPTY",
-                errorMessage = "No episodes found on ToonWorld4All"
-            )
 
-        val streams = getStream(selected.link)
-        if (streams.isNotEmpty()) {
-            VegaPlaybackResolution(
+        var gatedByShortener = false
+        var shortenerUrl: String? = null
+        if (selected != null && selected.link.contains("archive.toonworld4all", ignoreCase = true)) {
+            val unpacked = unpackArchiveLinks(selected.link)
+            gatedByShortener = unpacked.gatedByShortener
+            shortenerUrl = unpacked.shortenerUrl
+            if (unpacked.directHostUrls.isNotEmpty()) {
+                val streams = unpacked.directHostUrls.flatMap { getStream(it) }
+                if (streams.isNotEmpty()) {
+                    return@withContext VegaPlaybackResolution(
+                        success = true,
+                        streams = streams,
+                        meta = meta,
+                        stageReached = "STREAM_FOUND"
+                    )
+                }
+            }
+        }
+
+        // Hybrid playback: strictly match the same title + season + episode on AnimeSalt / RareAnimes
+        val fallbackStreams = resolveViaHybridFallback(meta.title, episodeIndex, serverUrl)
+        if (fallbackStreams.isNotEmpty()) {
+            return@withContext VegaPlaybackResolution(
                 success = true,
-                streams = streams,
+                streams = fallbackStreams,
                 meta = meta,
-                stageReached = "STREAM_FOUND"
-            )
-        } else {
-            VegaPlaybackResolution(
-                success = false,
-                meta = meta,
-                stageReached = "STREAM_EMPTY",
-                errorMessage = "Could not resolve playable stream from ${selected.title}"
+                stageReached = "HYBRID_FALLBACK"
             )
         }
+
+        val reason = if (gatedByShortener) {
+            "ToonWorld4All gates this episode behind a 24-hour ad shortener" +
+                (if (!shortenerUrl.isNullOrBlank()) " ($shortenerUrl)" else "") +
+                ", and no exact title/season match was found on AnimeSalt/RareAnimes."
+        } else {
+            "Could not resolve a playable stream for ${meta.title}"
+        }
+
+        VegaPlaybackResolution(
+            success = false,
+            meta = meta,
+            stageReached = if (gatedByShortener) "SHORTENER_GATED" else "STREAM_EMPTY",
+            errorMessage = reason,
+            requiresWebView = gatedByShortener
+        )
     }
 }
