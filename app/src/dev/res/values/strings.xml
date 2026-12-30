@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dev builds are the release code under the debug name and package; see the build type. -->
+    <string name="app_name">Oriel Dev</string>
+</resources>

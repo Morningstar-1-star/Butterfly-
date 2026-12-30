@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+  <!-- Oriel's mark: a tilted O, thick at the sides and thin at the ends. Mirrors the launcher icon in app/src/main/res/drawable. -->
+  <defs>
+    <radialGradient id="bg" cx="44" cy="30" r="84" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#232326"/><stop offset=".6" stop-color="#111113"/><stop offset="1" stop-color="#08080A"/></radialGradient>
+    <linearGradient id="o" x1="40" y1="30" x2="68" y2="80" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#C9C9D1"/></linearGradient>
+  </defs>
+  <rect x="18" y="18" width="72" height="72" rx="16.5" fill="url(#bg)"/>
+  <path transform="rotate(-14 54 54)" fill="url(#o)" fill-rule="evenodd" d="M54,30A23,24 0,1 0,54 78A23,24 0,1 0,54 30Z M54,32.2A12.5,21.8 0,1 1,54 75.8A12.5,21.8 0,1 1,54 32.2Z"/>
+</svg>

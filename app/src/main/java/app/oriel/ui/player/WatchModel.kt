@@ -1,0 +1,247 @@
+package app.oriel.ui.player
+
+import androidx.compose.runtime.Stable
+import app.oriel.AppGraph
+import app.oriel.core.CaptionTrack
+import app.oriel.core.Cue
+import app.oriel.core.Storyboard
+import app.oriel.core.extras.ReturnDislike
+import app.oriel.core.model.Item
+import app.oriel.core.model.Video
+import app.oriel.core.model.WatchPage
+import app.oriel.playback.PlayerConnection
+import app.oriel.ui.screens.friendlyError
+import app.oriel.ui.screens.notePageFailure
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class WatchState(
+    val video: Video? = null,
+    val page: WatchPage? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val related: List<Item> = emptyList(),
+    val relatedContinuation: String? = null,
+    val loadingMore: Boolean = false,
+    val votes: ReturnDislike.Votes? = null,
+)
+
+data class CaptionsState(
+    val tracks: List<CaptionTrack> = emptyList(),
+    val selected: CaptionTrack? = null,
+    val translateTo: String? = null,
+    val cues: List<Cue> = emptyList(),
+    /** Whether YouTube has said what [tracks] there are, none included. */
+    val known: Boolean = false,
+)
+
+/**
+ * Everything the watch page shows about the video that's playing: its page
+ * (title, channel, likes, description, chapters, related), comments,
+ * captions and Return YouTube Dislike's estimate. It follows the player, so
+ * when Autoplay moves on the page moves with it.
+ */
+@Stable
+class WatchModel(private val graph: AppGraph, private val connection: PlayerConnection, private val scope: CoroutineScope) {
+    private val _state = MutableStateFlow(WatchState())
+    val state: StateFlow<WatchState> = _state.asStateFlow()
+    val talk = CommentsModel(graph.yt, scope)
+    val chat = LiveChatModel(graph.yt)
+    private val _captions = MutableStateFlow(CaptionsState())
+    val captions: StateFlow<CaptionsState> = _captions.asStateFlow()
+    /** Scrub previews for the video on the page; null until loaded, and for live streams. */
+    private val _storyboard = MutableStateFlow<Storyboard?>(null)
+    val storyboard: StateFlow<Storyboard?> = _storyboard.asStateFlow()
+
+    private var loadJob: Job? = null
+    private var captionsJob: Job? = null
+    private var storyboardJob: Job? = null
+    // Tracked so a new video cancels it: a late answer would otherwise land on whatever the page shows by then.
+    private var relatedMoreJob: Job? = null
+    /** Released when the current video's captions and storyboard should be fetched; see [load]. */
+    private var extrasWanted: CompletableDeferred<Unit>? = null
+    private var playlistId: String? = null
+    private var index: Int? = null
+
+    init {
+        scope.launch {
+            connection.current.filterNotNull().distinctUntilChangedBy { it.id }.collect { video ->
+                if (_state.value.video?.id != video.id) load(video)
+            }
+        }
+    }
+
+    /** Shows [state] as if it had loaded, for screenshots. */
+    @androidx.annotation.VisibleForTesting
+    internal fun preview(state: WatchState, comments: CommentsState = CommentsState(), storyboard: Storyboard? = null, captions: CaptionsState = CaptionsState()) {
+        _captions.value = captions
+        _state.value = state
+        talk.clear(comments)
+        _storyboard.value = storyboard
+    }
+
+    /** Opens [video]'s page; [playlistId] keeps the playlist panel when it was opened from one. */
+    fun load(video: Video, playlistId: String? = this.playlistId, index: Int? = null) {
+        this.playlistId = playlistId
+        this.index = index
+        loadJob?.cancel()
+        relatedMoreJob?.cancel()
+        talk.clear()
+        chat.clear()
+        if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
+            _captions.value = CaptionsState(known = true)
+            _storyboard.value = null
+            _state.value = WatchState(video = video, loading = false)
+            return
+        }
+        _state.value = WatchState(video = video, loading = true)
+        loadJob = scope.launch {
+            val page = try {
+                Result.success(withContext(Dispatchers.IO) { graph.yt.watch(video.id, playlistId, index, video) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            // Another video's page may have been opened meanwhile; this answer isn't its.
+            if (_state.value.video?.id != video.id) return@launch
+            page.onSuccess { p ->
+                // A playlist that no longer contains this video stops being the context.
+                if (p.playlist == null) this@WatchModel.playlistId = null
+                _state.update { it.copy(page = p, loading = false, related = p.related, relatedContinuation = p.relatedContinuation, video = mergeVideo(video, p)) }
+            }.onFailure { e ->
+                graph.notePageFailure("Loading a watch page", e)
+                _state.update { it.copy(loading = false, error = friendlyError(e)) }
+            }
+            if (graph.settings.current.returnDislike && !video.isShort) {
+                val votes = withContext(Dispatchers.IO) { runCatching { graph.dislikes.votes(video.id) }.getOrNull() }
+                if (_state.value.video?.id == video.id) _state.update { it.copy(votes = votes) }
+            }
+        }
+        // Captions and the scrub storyboard come from one more player request. Unless captions
+        // are on, it waits until the video has had a few seconds to start, so it doesn't compete
+        // with the first bytes of the video itself; a scrub or the settings sheet asks for it at once.
+        val wanted = CompletableDeferred<Unit>().also { extrasWanted = it }
+        if (graph.settings.current.captions) wanted.complete(Unit)
+        else scope.launch { delay(EXTRAS_DELAY_MS); wanted.complete(Unit) }
+        loadCaptions(video.id, wanted)
+        loadStoryboard(video, wanted)
+    }
+
+    /** A scrub began or the settings sheet opened: fetch this video's captions and storyboard now. */
+    fun wantExtras() {
+        extrasWanted?.complete(Unit)
+    }
+
+    /** Fetched with the captions (one player request serves both). */
+    private fun loadStoryboard(video: Video, wanted: Deferred<Unit>) {
+        storyboardJob?.cancel()
+        _storyboard.value = null
+        if (video.isLive || video.isShort) return
+        storyboardJob = scope.launch {
+            wanted.await()
+            val board = withContext(Dispatchers.IO) { runCatching { graph.yt.storyboard(video.id) }.getOrNull() }
+            if (_state.value.video?.id == video.id) _storyboard.value = board
+        }
+    }
+
+    fun retry() = _state.value.video?.let { load(it) }
+
+    /** The page's own copy of the video is richer (title, channel avatar); keep what the card already knew where it isn't. */
+    private fun mergeVideo(video: Video, page: WatchPage): Video = page.video.copy(
+        thumbnail = page.video.thumbnail ?: video.thumbnail,
+        durationSec = page.video.durationSec ?: video.durationSec,
+        channel = page.video.channel ?: video.channel,
+    )
+
+    fun loadMoreRelated() {
+        val s = _state.value
+        val token = s.relatedContinuation ?: return
+        if (s.loadingMore) return
+        val videoId = s.video?.id
+        _state.update { it.copy(loadingMore = true) }
+        relatedMoreJob = scope.launch {
+            val more = runCatching { withContext(Dispatchers.IO) { graph.yt.relatedMore(token) } }.getOrNull()
+            _state.update {
+                if (it.video?.id != videoId) it
+                else if (more == null) it.copy(loadingMore = false)
+                else it.copy(related = (it.related + more.items).distinctBy { i -> i.id }, relatedContinuation = more.continuation, loadingMore = false)
+            }
+        }
+    }
+
+    /** Loads the comments the first time they're opened. */
+    fun openComments() {
+        val c = talk.state.value
+        if (c.page != null || c.loading || c.failed) return
+        val page = _state.value.page
+        talk.load(page?.commentsToken, page?.commentSort.orEmpty())
+    }
+
+    // ---- captions --------------------------------------------------------------------------
+
+    private fun loadCaptions(videoId: String, wanted: Deferred<Unit>) {
+        captionsJob?.cancel()
+        _captions.value = CaptionsState()
+        captionsJob = scope.launch {
+            wanted.await()
+            val tracks = withContext(Dispatchers.IO) { runCatching { graph.yt.captionTracks(videoId) }.getOrDefault(emptyList()) }
+            if (_state.value.video?.id != videoId) return@launch
+            _captions.value = CaptionsState(tracks = tracks, known = true)
+            if (graph.settings.current.captions) preferredTrack(tracks)?.let { selectCaptions(it) }
+        }
+    }
+
+    /** The user's caption language, else the device's, preferring human captions to auto-generated ones. */
+    private fun preferredTrack(tracks: List<CaptionTrack>): CaptionTrack? {
+        val wanted = (graph.settings.current.captionLanguage ?: Locale.getDefault().language).lowercase()
+        val matching = tracks.filter { it.languageCode.lowercase().substringBefore('-') == wanted.substringBefore('-') }
+        return matching.firstOrNull { !it.isAuto } ?: matching.firstOrNull() ?: tracks.firstOrNull { !it.isAuto } ?: tracks.firstOrNull()
+    }
+
+    fun selectCaptions(track: CaptionTrack?, translateTo: String? = null) {
+        _captions.update { it.copy(selected = track, translateTo = translateTo, cues = emptyList()) }
+        if (track == null) return
+        scope.launch {
+            val cues = withContext(Dispatchers.IO) { runCatching { graph.yt.captionCues(track, translateTo) }.getOrDefault(emptyList()) }
+            _captions.update { if (it.selected == track && it.translateTo == translateTo) it.copy(cues = cues) else it }
+        }
+    }
+
+    /** The words of the captions that are on, or of those that would be; null when they couldn't be fetched. */
+    suspend fun transcript(): List<Cue>? {
+        val c = _captions.value
+        if (c.selected != null && c.cues.isNotEmpty()) return c.cues
+        val track = c.selected ?: preferredTrack(c.tracks) ?: return emptyList()
+        return withContext(Dispatchers.IO) { runCatching { graph.yt.captionCues(track, c.translateTo) }.getOrNull() }
+    }
+
+    fun toggleCaptions() {
+        val c = _captions.value
+        if (c.selected != null) {
+            selectCaptions(null)
+            graph.settings.update { it.copy(captions = false) }
+        } else {
+            preferredTrack(c.tracks)?.let { selectCaptions(it) }
+            graph.settings.update { it.copy(captions = true) }
+        }
+    }
+
+    private companion object {
+        const val EXTRAS_DELAY_MS = 4_000L
+    }
+}

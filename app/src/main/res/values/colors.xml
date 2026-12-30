@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind the first frame: the page colour, so light mode doesn't open on black. -->
+    <color name="background">#FFFFFFFF</color>
+    <color name="mark">#FF0A0A0C</color>
+</resources>

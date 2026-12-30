@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher mark for the launch screen, which is white or black. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-14">
+        <path
+            android:pathData="M54,30A23,24 0,1 0,54 78A23,24 0,1 0,54 30Z M54,32.2A12.5,21.8 0,1 1,54 75.8A12.5,21.8 0,1 1,54 32.2Z"
+            android:fillType="evenOdd"
+            android:fillColor="@color/mark" />
+    </group>
+</vector>

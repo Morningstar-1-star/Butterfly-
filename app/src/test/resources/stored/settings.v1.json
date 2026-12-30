@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "autoplay": true,
+  "theme": "LIGHT",
+  "liquidGlass": false,
+  "liquidMotion": false,
+  "liquidMotionAsked": true,
+  "reduceAnimation": false
+}

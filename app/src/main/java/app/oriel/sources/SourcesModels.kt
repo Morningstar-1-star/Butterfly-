@@ -1,0 +1,58 @@
+package app.oriel.sources
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SourceProvider(
+    val id: String,
+    val name: String,
+    val category: String = "Movies/TV",
+)
+
+@Serializable
+data class SourceMediaItem(
+    val id: String,
+    val provider: String,
+    val title: String,
+    val link: String = "",
+    val image: String? = null,
+    val subtitle: String? = null,
+    val type: String = "movie",
+    val tmdbId: String? = null,
+    val directUrl: String? = null,
+    val isHls: Boolean = false,
+)
+
+@Serializable
+data class SourceEpisode(
+    val title: String,
+    val link: String,
+    val season: Int? = null,
+    val episode: Int? = null,
+)
+
+@Serializable
+data class SourceStreamOption(
+    val server: String,
+    val url: String,
+    val quality: String = "Auto",
+    val isHls: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+data class ServerStatus(
+    val online: Boolean,
+    val message: String,
+    val ytdlpReady: Boolean = false,
+    val tmdbReady: Boolean = false,
+    val nuvioReady: Boolean = false,
+    val sextbReady: Boolean = false,
+    val providerCount: Int = 0,
+)
+
+enum class SourceTab(val label: String) {
+    TRENDING("Trending"),
+    PROVIDERS("Providers"),
+    YTDLP("yt-dlp"),
+    SEXTB("Sextb"),
+}
