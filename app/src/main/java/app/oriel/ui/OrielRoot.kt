@@ -72,6 +72,8 @@ import app.oriel.ui.navigation.LocalPlaylistRoute
 import app.oriel.ui.navigation.LoginRoute
 import app.oriel.ui.navigation.PlaylistRoute
 import app.oriel.ui.navigation.PlaylistsRoute
+import app.oriel.sources.SourcesScreen
+import app.oriel.ui.navigation.SourcesRoute
 import app.oriel.ui.navigation.QueueRoute
 import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.navigation.SettingsRoute
@@ -318,7 +320,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
                     composable<SettingsSectionRoute> { LiquidPage(backSwipe) { SettingsSectionScreen(it.toRoute<SettingsSectionRoute>().section) } }
                     composable<LoginRoute> { LiquidPage(backSwipe) { LoginScreen(it.toRoute<LoginRoute>().reauth) } }
                     composable<QueueRoute> { LiquidPage(backSwipe) { QueueScreen() } }
-                    composable<SourcesRoute> { LiquidPage(backSwipe) { app.oriel.sources.SourcesScreen() } }
+                    composable<SourcesRoute> { LiquidPage(backSwipe) { SourcesScreen() } }
                 }
                 if (dock.pulling) Box(Modifier.zIndex(2f).fillMaxSize().graphicsLayer { translationX = size.width * (1f - dock.pull.value) }.searchGlow(focused = false, typed = 0, fromTop = false))
             }

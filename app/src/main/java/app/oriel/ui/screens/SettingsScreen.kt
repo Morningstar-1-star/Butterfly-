@@ -56,7 +56,9 @@ import app.oriel.ui.components.SheetRow
 import app.oriel.ui.components.SheetTitle
 import app.oriel.ui.components.quietInk
 import app.oriel.ui.components.rowLine
+import app.oriel.sources.SourcesSettingsPane
 import app.oriel.ui.navigation.LoginRoute
+import app.oriel.ui.navigation.SourcesRoute
 import app.oriel.update.Updates
 import java.util.Locale
 
@@ -149,11 +151,11 @@ private fun ColumnScope.SettingsSheet(section: SettingsSection, page: SettingsPa
         SettingsSection.SOURCES -> {
             SheetRow(
                 "Browse Sources",
-                { close(); page.app.navigate(app.oriel.ui.navigation.SourcesRoute) },
+                { close(); page.app.navigate(SourcesRoute) },
                 detail = "TMDB, Vega, ToonWorld4All, OlaMovies, yt-dlp, Sextb",
                 line = false,
             )
-            app.oriel.sources.SourcesSettingsPane(page.graph.sourcesConfig, page.graph.mediaServer, onClose = close)
+            SourcesSettingsPane(page.graph.sourcesConfig, page.graph.mediaServer, onClose = close)
         }
     }
 }

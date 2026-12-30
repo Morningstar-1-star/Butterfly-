@@ -190,7 +190,7 @@ fun SourcesScreen() {
                     modifier = Modifier.weight(1f),
                     placeholder = hint,
                 )
-                ActionPill("Go", null) { submitSearch() }
+                ActionPill("Go", null, onClick = { submitSearch() })
             }
         }
         if (loading) {
@@ -203,7 +203,7 @@ fun SourcesScreen() {
             item(key = "error") {
                 Column(Modifier.fillMaxWidth().padding(PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    ActionPill("Retry", null) { submitSearch() }
+                    ActionPill("Retry", null, onClick = { submitSearch() })
                 }
             }
         } else if (items.isEmpty()) {
@@ -371,11 +371,11 @@ internal fun ColumnScope.SourcesSettingsPane(
             modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionPill("Save", null) {
+            ActionPill("Save", null, onClick = {
                 config.update { it.copy(serverUrl = urlDraft, appKey = keyDraft) }
                 statusText = "Saved."
-            }
-            ActionPill(if (checking) "Pinging…" else "Ping / Wake", null) {
+            })
+            ActionPill(if (checking) "Pinging…" else "Ping / Wake", null, onClick = {
                 config.update { it.copy(serverUrl = urlDraft, appKey = keyDraft) }
                 scope.launch {
                     checking = true
@@ -388,7 +388,7 @@ internal fun ColumnScope.SourcesSettingsPane(
                     }
                     checking = false
                 }
-            }
+            })
         }
         statusText?.let { SheetNote(it) }
     }
