@@ -71,6 +71,7 @@ internal class StartupHlsPlaylistParserFactory(
                 multi.hasIndependentSegments,
                 multi.variableDefinitions,
                 multi.sessionKeyDrmInitData,
+                multi.contentSteeringInfo,
             )
         }
     }

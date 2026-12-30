@@ -139,7 +139,7 @@ fun SourcesScreen() {
                 s.online -> "Online · ${s.providerCount} providers" + if (s.ytdlpReady) " · yt-dlp ready" else ""
                 else -> s.message
             }
-            SheetNote(text, Modifier.padding(horizontal = PAGE_GUTTER, vertical = 4.dp))
+            SheetNote(text)
         }
         item(key = "tabs") {
             Row(
@@ -316,7 +316,7 @@ private fun ColumnScope.SourceItemSheet(
     }
 
     SheetTitle(item.title)
-    item.subtitle?.let { SheetNote(it, Modifier.padding(horizontal = SHEET_GUTTER)) }
+    item.subtitle?.let { SheetNote(it) }
     Spacer(Modifier.height(8.dp))
 
     if (episodes.isNotEmpty()) {
@@ -328,8 +328,8 @@ private fun ColumnScope.SourceItemSheet(
 
     when {
         loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
-        error != null -> SheetNote(error.orEmpty(), Modifier.padding(horizontal = SHEET_GUTTER, vertical = 12.dp))
-        streams.isEmpty() -> SheetNote("No playable streams returned.", Modifier.padding(horizontal = SHEET_GUTTER, vertical = 12.dp))
+        error != null -> SheetNote(error.orEmpty())
+        streams.isEmpty() -> SheetNote("No playable streams returned.")
         else -> {
             SheetLabel("Playable streams")
             streams.forEachIndexed { idx, st ->
@@ -399,6 +399,6 @@ internal fun ColumnScope.SourcesSettingsPane(
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
         detail = "Routes /sextb/* via Butterfly-MediaServer",
     )
-    SheetNote("All multi-source calls use a cookie-free client. YouTube cookies never leave YouTube.", Modifier.padding(horizontal = SHEET_GUTTER, vertical = 10.dp))
+    SheetNote("All multi-source calls use a cookie-free client. YouTube cookies never leave YouTube.")
     SheetRow("Done", onClose, line = true)
 }
