@@ -21,6 +21,7 @@ open class OrielApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        com.example.MainApplication.appContext = applicationContext
         CrashLog.install(this)
         graph = AppGraph(this)
         startGraph(graph)

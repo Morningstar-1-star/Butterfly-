@@ -20,7 +20,11 @@ dependencyResolutionManagement {
         // and InnerTubeX comes from nowhere else. Its files are pinned in gradle/verification-metadata.xml.
         exclusiveContent {
             forRepository { maven("https://jitpack.io") }
-            filter { includeGroup("com.github.MetrolistGroup.innertubex") }
+            filter {
+                includeGroup("com.github.MetrolistGroup.innertubex")
+                includeGroup("com.github.teamnewpipe")
+                includeGroup("com.github.TeamNewPipe")
+            }
         }
     }
 }

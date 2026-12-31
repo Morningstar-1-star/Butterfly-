@@ -24,3 +24,15 @@
 -dontwarn org.openjsse.**
 -dontwarn java.lang.management.**
 -dontwarn javax.script.**
+
+# Restored Butterfly v1 engines
+-keep class com.example.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class org.schabi.newpipe.** { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.schabi.newpipe.**
+-dontwarn com.k2fsa.sherpa.onnx.**
+-dontwarn org.jsoup.**
+-dontwarn org.mozilla.javascript.**
+-dontwarn com.yausername.**
+-dontwarn dev.ffmpegkit.**

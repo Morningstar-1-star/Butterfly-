@@ -172,6 +172,8 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
 
     // The other tabs are got ready while Home is looked at.
     LaunchedEffect(app) {
+        com.example.ui.player.GlobalPlayerManager.onOpenExternalVideo = { video -> app.openVideo(video) }
+        com.example.ui.player.GlobalPlayerManager.onPause = { app.connection.pause() }
         val graph = app.graph
         kotlinx.coroutines.delay(3_000)
         if (graph.settings.current.prefetching && !graph.network.metered.value) withContext(Dispatchers.IO) {

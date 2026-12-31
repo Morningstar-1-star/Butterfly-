@@ -59,6 +59,7 @@ import app.oriel.ui.components.lead
 import app.oriel.ui.components.rememberFeedPinch
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.navigation.SourcesRoute
 import app.oriel.ui.navigation.Tab
 import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.accent
@@ -157,7 +158,7 @@ fun HomeScreen() {
                     model.reload(false, loaderFor(chip) ?: return@TopicBar, key = chip.title)
                     selected = chip.title
                 }
-            }, layout = feedLayout, onLayout = { if (!turn(-1)) turn(2) }, modifier = Modifier.align(Alignment.TopCenter))
+            }, layout = feedLayout, onLayout = { if (!turn(-1)) turn(2) }, modifier = Modifier.align(Alignment.TopCenter), onSources = { app.navigate(SourcesRoute) })
         },
         if (columns == 1) Modifier.feedPinch(pinch, ::turn) else Modifier,
     )

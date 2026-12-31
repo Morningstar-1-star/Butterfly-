@@ -1,0 +1,458 @@
+package com.example.extractor
+
+import android.content.Context
+import android.util.Log
+import com.example.model.VideoItem
+import com.example.model.parseDurationToSeconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+
+object MultiSourceProvider {
+    private const val TAG = "MultiSourceProvider"
+
+    private val httpClient = com.example.util.NetworkManager.scraperClient.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            chain.proceed(req)
+        }
+        .build()
+
+    suspend fun getHome(context: Context, providerId: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        val pid = providerId.lowercase()
+
+        if (pid.startsWith("tmdb_") && pid != "tmdb_embed") {
+            val sub = pid.removePrefix("tmdb_")
+            val src = com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(sub)
+            return@withContext TMDBEmbedProvider.getHome(page, limit, specificSource = src, context = context).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("vidsrc_") && pid != "vidsrc") {
+            return@withContext VidSrcProvider.getHome(page, limit).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("decryptor_") && pid != "decryptor") {
+            return@withContext DecryptorProvider.getHome(page, limit).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("nuvio_") || pid == "nuvio") {
+            val sub = if (pid.startsWith("nuvio_")) pid.removePrefix("nuvio_") else null
+            return@withContext NuvioProvider.getHome(page, limit, specificProviderId = sub, context = context).map { it.copy(providerId = pid) }
+        }
+
+        // 1. Try custom scrapers / APIs first
+        val customItems = when (pid) {
+            "tnaflix" -> TnaFlixProvider.getHome(limit, page)
+            "spankbang" -> SpankBangProvider.getHome(limit, page)
+            "xnxx" -> XnxxProvider.getHome(limit, page)
+            "txxx" -> TxxxProvider.getHome(limit, page, context)
+            "noodlemagazine", "noodlemag" -> NoodleMagazineProvider.getHome(limit, page)
+            "dailymotion" -> DailymotionProvider.getHome(limit, page)
+            "vimeo" -> getVimeoHome(limit, page)
+            "bilibili" -> getBilibiliHome(page, limit)
+            "pornhub" -> PornhubProvider.getHome(limit, page)
+            "xvideos" -> getXVideosHome(limit, page)
+            "xhamster" -> getXHamsterHome(limit, page)
+            "tencent", "vqq", "qq", "wetv" -> TencentProvider.getHome(page, limit)
+            "curiositystream", "curiosity" -> CuriosityStreamProvider.getHome(page, limit)
+            "googledrive", "gdrive", "google_drive" -> GoogleDriveProvider.getHome(limit, page)
+            "imdb" -> ImdbProvider.getHome(limit, page)
+            "mxplayer" -> MxPlayerProvider.getHome(limit, page)
+            "popcorntv", "popcorn" -> PopcornTvProvider.getHome(page, limit)
+            "tubitv", "tubi" -> TubiTvProvider.getHome(limit, page)
+            "olamovies", "ola" -> OlaMoviesProvider.getHome(page, limit, context)
+            "decryptor" -> DecryptorProvider.getHome(page, limit)
+            "tmdb_embed", "tmdbembed", "tmdb" -> TMDBEmbedProvider.getHome(page, limit, context = context)
+            "vidsrc" -> VidSrcProvider.getHome(page, limit)
+            "beeg" -> BeegProvider.getHome(limit, page)
+            "eporner" -> EpornerProvider.getHome(limit, page)
+            "hanime1", "hanime" -> Hanime1Provider.getHome(page, limit)
+            "twitch" -> TwitchProvider.getHome(limit, page)
+            "bigo", "bigolive" -> BigoProvider.getHome(limit, page)
+            "123av", "javplayer" -> JavVideoExtractor.getHome("123av", limit, page, context)
+            "supjav" -> SupJavProvider.getHome(limit, page, context)
+            "jav_all", "all_jav" -> JavVideoExtractor.getHome("jav_all", limit, page, context)
+            "sextb" -> SextbProvider.getHome(limit, page, context)
+            "rule34video" -> Rule34VideoProvider.getHome(limit, page).ifEmpty {
+                parseRule34Html(if (page > 1) "https://rule34video.com/?page=$page" else "https://rule34video.com/", limit)
+            }
+            else -> emptyList()
+        }
+
+        customItems
+    }
+
+    suspend fun search(context: Context, providerId: String, query: String, limit: Int = 20, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val pid = providerId.lowercase()
+
+        if (pid.startsWith("tmdb_") && pid != "tmdb_embed") {
+            val sub = pid.removePrefix("tmdb_")
+            val src = com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(sub)
+            return@withContext TMDBEmbedProvider.search(query, limit, page, specificSource = src, context = context).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("vidsrc_") && pid != "vidsrc") {
+            return@withContext VidSrcProvider.search(query, limit, page).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("decryptor_") && pid != "decryptor") {
+            return@withContext DecryptorProvider.search(query, limit, page).map { it.copy(providerId = pid) }
+        }
+
+        if (pid.startsWith("nuvio_") || pid == "nuvio") {
+            val sub = if (pid.startsWith("nuvio_")) pid.removePrefix("nuvio_") else null
+            return@withContext NuvioProvider.search(query, limit, page, specificProviderId = sub, context = context).map { it.copy(providerId = pid) }
+        }
+
+        when (pid) {
+            "tnaflix" -> TnaFlixProvider.search(query, limit, page)
+            "spankbang" -> SpankBangProvider.search(query, limit, page)
+            "xnxx" -> XnxxProvider.search(query, limit, page)
+            "txxx" -> TxxxProvider.search(query, limit, page, context)
+            "noodlemagazine", "noodlemag" -> NoodleMagazineProvider.search(query, limit, page)
+            "dailymotion" -> DailymotionProvider.search(query, limit, page)
+            "vimeo" -> searchVimeo(query, limit)
+            "bilibili" -> searchBilibili(query, page, limit)
+            "pornhub" -> PornhubProvider.search(query, limit, page)
+            "xvideos" -> searchXVideos(query, limit, page)
+            "xhamster" -> searchXHamster(query, limit, page)
+            "tencent", "vqq", "qq", "wetv" -> TencentProvider.search(query, limit, page)
+            "curiositystream", "curiosity" -> CuriosityStreamProvider.search(query, limit, page)
+            "googledrive", "gdrive", "google_drive" -> GoogleDriveProvider.search(query, limit, page)
+            "imdb" -> ImdbProvider.search(query, limit, page)
+            "mxplayer" -> MxPlayerProvider.search(query, limit, page)
+            "popcorntv", "popcorn" -> PopcornTvProvider.search(query, limit, page)
+            "tubitv", "tubi" -> TubiTvProvider.search(query, limit, page)
+            "olamovies", "ola" -> OlaMoviesProvider.search(query, limit, page, context)
+            "decryptor" -> DecryptorProvider.search(query, limit, page)
+            "tmdb_embed", "tmdbembed", "tmdb" -> TMDBEmbedProvider.search(query, limit, page, context = context)
+            "vidsrc" -> VidSrcProvider.search(query, limit, page)
+            "beeg" -> BeegProvider.search(query, limit)
+            "eporner" -> EpornerProvider.search(query, limit, page)
+            "hanime1", "hanime" -> Hanime1Provider.search(query, page, limit)
+            "twitch" -> TwitchProvider.search(query, limit, page)
+            "bigo", "bigolive" -> BigoProvider.search(query, limit, page)
+            "123av", "javplayer" -> JavVideoExtractor.search("123av", query, limit, page, context)
+            "supjav" -> SupJavProvider.search(query, limit, page, context)
+            "jav_all", "all_jav" -> JavVideoExtractor.search("jav_all", query, limit, page, context)
+            "sextb" -> SextbProvider.search(query, limit, page, context)
+            "rule34video" -> Rule34VideoProvider.search(query, limit, page).ifEmpty {
+                parseRule34Html("https://rule34video.com/search/${URLEncoder.encode(query, "UTF-8")}/${if (page > 1) "?page=$page" else ""}", limit)
+            }
+            else -> emptyList()
+        }
+    }
+
+    // ------------------- BILIBILI -------------------
+    suspend fun getBilibiliHome(page: Int = 1, limit: Int = 20): List<VideoItem> {
+        return BilibiliProvider.getHomeVideos(page, limit)
+    }
+
+    suspend fun getBilibiliCategory(category: String, page: Int = 1, limit: Int = 20): List<VideoItem> {
+        return BilibiliProvider.fetchCategoryVideos(category, page, limit)
+    }
+
+    private suspend fun searchBilibili(query: String, page: Int = 1, limit: Int = 20): List<VideoItem> {
+        return BilibiliProvider.searchBilibili(query, page, limit)
+    }
+
+    // ------------------- VIMEO -------------------
+    private fun getVimeoHome(limit: Int, page: Int = 1): List<VideoItem> {
+        return VimeoProvider.getHome(limit, page)
+    }
+
+    private fun searchVimeo(query: String, limit: Int): List<VideoItem> {
+        return VimeoProvider.search(query, limit)
+    }
+
+    // ------------------- PORNHUB -------------------
+    fun getPornhubHome(limit: Int, page: Int = 1): List<VideoItem> {
+        val phList = PornhubProvider.getHome(limit, page)
+        if (phList.isNotEmpty()) return phList
+        val pageParam = if (page > 1) "&page=$page" else ""
+        return parsePornhubHtml("https://www.pornhub.com/video?o=trending$pageParam", limit)
+    }
+
+    fun searchPornhub(query: String, limit: Int, page: Int = 1): List<VideoItem> {
+        val phList = PornhubProvider.search(query, limit, page)
+        if (phList.isNotEmpty()) return phList
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val pageParam = if (page > 1) "&page=$page" else ""
+        return parsePornhubHtml("https://www.pornhub.com/video/search?search=$encoded$pageParam", limit)
+    }
+
+    private fun parsePornhubHtml(targetUrl: String, limit: Int): List<VideoItem> {
+        val list = mutableListOf<VideoItem>()
+        val mirrors = listOf(
+            targetUrl,
+            targetUrl.replace("www.pornhub.com", "rt.pornhub.com"),
+            targetUrl.replace("www.pornhub.com", "www.pornhub.org"),
+            targetUrl.replace("www.pornhub.com", "cn.pornhub.com")
+        ).distinct()
+
+        val bypassIp = "208.80.154.224"
+        val bypassCookies = "age_verified=1; platform=pc; accessAgeDisclaimerPH=1; ip_country=US; has_consent=1; expired_cookies=1; il=en"
+
+        for (url in mirrors) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                    .header("Cookie", bypassCookies)
+                    .header("Referer", "https://www.pornhub.com/")
+                    .header("X-Forwarded-For", bypassIp)
+                    .header("X-Real-IP", bypassIp)
+                    .header("CF-Connecting-IP", bypassIp)
+                    .header("Client-IP", bypassIp)
+                    .build()
+
+                val pornhubClient = httpClient.newBuilder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build()
+
+                val (code, bodyStr) = pornhubClient.newCall(req).execute().use { resp ->
+                    Pair(resp.code, if (resp.isSuccessful) resp.body?.string() else null)
+                }
+
+                if (bodyStr.isNullOrEmpty() || bodyStr.length < 500) continue
+
+                val seenKeys = mutableSetOf<String>()
+                val vkPattern = Pattern.compile("(?:data-video-vkey=\"|href=\"/view_video\\.php\\?viewkey=)([a-zA-Z0-9_-]+)", Pattern.CASE_INSENSITIVE)
+                val vkMatcher = vkPattern.matcher(bodyStr)
+
+                while (vkMatcher.find() && list.size < limit) {
+                    val viewkey = vkMatcher.group(1) ?: continue
+                    if (seenKeys.contains(viewkey)) continue
+                    seenKeys.add(viewkey)
+
+                    val startIdx = vkMatcher.start()
+                    val blockStart = (startIdx - 150).coerceAtLeast(0)
+                    val blockEnd = (startIdx + 1500).coerceAtMost(bodyStr.length)
+                    val block = bodyStr.substring(blockStart, blockEnd)
+
+                    // 1. Extract title
+                    var title = "Pornhub Video"
+                    val titleMatcher = Pattern.compile("(?:title|alt|data-title)=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE).matcher(block)
+                    while (titleMatcher.find()) {
+                        val candidate = titleMatcher.group(1) ?: continue
+                        if (candidate.isNotBlank() && !candidate.contains("Pornhub", ignoreCase = true) && candidate.length > 3) {
+                            title = candidate
+                            break
+                        }
+                    }
+
+                    // 2. Extract thumbnail
+                    var thumb = ""
+                    val thumbMatcher = Pattern.compile("""(?:data-mediumthumbnail|data-thumb_url|data-thumb|data-src|data-image|data-poster|src)=["']([^"'\s,]+?\.(?:jpg|jpeg|webp|png)[^"'\s,]*)["']""", Pattern.CASE_INSENSITIVE).matcher(block)
+                    if (thumbMatcher.find()) {
+                        thumb = thumbMatcher.group(1) ?: ""
+                    }
+                    if (thumb.isBlank()) {
+                        val m = Pattern.compile("""((?:https?:)?//[^"'\s>]*phncdn\.com/[^"'\s>]*\.(?:jpg|jpeg|webp))""", Pattern.CASE_INSENSITIVE).matcher(block)
+                        if (m.find()) thumb = m.group(1) ?: ""
+                    }
+                    if (thumb.startsWith("//")) {
+                        thumb = "https:$thumb"
+                    }
+
+                    // 3. Extract duration
+                    var duration = -1L
+                    val durationMatcher = Pattern.compile("(?:<var class=\"duration\">|data-duration=\"|<span class=\"duration\">)([0-9:]+)", Pattern.CASE_INSENSITIVE).matcher(block)
+                    if (durationMatcher.find()) {
+                        val durStr = durationMatcher.group(1) ?: ""
+                        val parts = durStr.split(":")
+                        if (parts.size == 2) {
+                            duration = (parts[0].toLongOrNull() ?: 0L) * 60L + (parts[1].toLongOrNull() ?: 0L)
+                        } else if (parts.size == 3) {
+                            duration = (parts[0].toLongOrNull() ?: 0L) * 3600L + (parts[1].toLongOrNull() ?: 0L) * 60L + (parts[2].toLongOrNull() ?: 0L)
+                        }
+                    }
+
+                    list.add(
+                        VideoItem(
+                            id = "https://www.pornhub.com/view_video.php?viewkey=$viewkey",
+                            title = title,
+                            uploaderName = "Pornhub",
+                            thumbnailUrl = thumb,
+                            durationSeconds = duration,
+                            providerId = "pornhub"
+                        )
+                    )
+                }
+
+                if (list.isNotEmpty()) {
+                    break
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Pornhub parse error for $url: ${e.message}")
+            }
+        }
+        return list
+    }
+
+    // ------------------- XVIDEOS -------------------
+    private fun getXVideosHome(limit: Int, page: Int = 1): List<VideoItem> {
+        return XVideosProvider.getHome(limit, page)
+    }
+
+    private fun searchXVideos(query: String, limit: Int, page: Int = 1): List<VideoItem> {
+        return XVideosProvider.search(query, limit, page)
+    }
+
+    // ------------------- XHAMSTER -------------------
+    private fun getXHamsterHome(limit: Int, page: Int = 1): List<VideoItem> {
+        return XHamsterProvider.getHome(limit, page)
+    }
+
+    private fun searchXHamster(query: String, limit: Int, page: Int = 1): List<VideoItem> {
+        return XHamsterProvider.search(query, limit, page)
+    }
+
+    // ------------------- RULE34VIDEO -------------------
+    private fun parseRule34Html(targetUrl: String, limit: Int): List<VideoItem> {
+        val list = mutableListOf<VideoItem>()
+        try {
+            val req = Request.Builder()
+                .url(targetUrl)
+                .header("Referer", "https://rule34video.com/")
+                .build()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return list
+
+            // 1. Block-level parsing for item containers
+            val itemPattern = Pattern.compile("<div[^>]*class=\"[^\"]*(?:item|thumb|video-item)[^\"]*\"[^>]*>(.*?)</div>\\s*</div>", Pattern.DOTALL or Pattern.CASE_INSENSITIVE)
+            val itemMatcher = itemPattern.matcher(html)
+            val seen = mutableSetOf<String>()
+
+            while (itemMatcher.find() && list.size < limit) {
+                val block = itemMatcher.group(1) ?: continue
+
+                val linkMatcher = Pattern.compile("href=\"(https?://rule34video\\.com)?(/video/(\\d+)/[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(block)
+                if (!linkMatcher.find()) continue
+                val rawPath = linkMatcher.group(2) ?: continue
+                val id = linkMatcher.group(3) ?: continue
+                if (seen.contains(id)) continue
+                seen.add(id)
+
+                val fullUrl = "https://rule34video.com$rawPath"
+
+                // Extract title
+                var title = "Rule34 Video #$id"
+                val titleMatcher = Pattern.compile("title=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE).matcher(block)
+                if (titleMatcher.find()) {
+                    title = titleMatcher.group(1) ?: title
+                } else {
+                    val altMatcher = Pattern.compile("alt=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE).matcher(block)
+                    if (altMatcher.find()) {
+                        title = altMatcher.group(1) ?: title
+                    }
+                }
+
+                // Extract thumbnail (prefer lazy data-rd-src / data-original / data-src before placeholder src)
+                var thumb = ""
+                val lazyMatcher = Pattern.compile("(?:data-rd-src|data-rd-jpg|data-original|data-src|data-thumb)=['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE).matcher(block)
+                while (lazyMatcher.find()) {
+                    val candidate = lazyMatcher.group(1)?.trim().orEmpty()
+                    if (candidate.isNotBlank() && !candidate.startsWith("data:", ignoreCase = true) && !candidate.endsWith(".svg", ignoreCase = true)) {
+                        thumb = candidate
+                        break
+                    }
+                }
+                if (thumb.isBlank()) {
+                    val srcImg = Pattern.compile("<img[^>]+src=['\"]([^'\"]+?\\.(?:jpg|jpeg|webp|png)[^'\"]*)['\"]", Pattern.CASE_INSENSITIVE).matcher(block)
+                    if (srcImg.find()) {
+                        thumb = srcImg.group(1)?.trim().orEmpty()
+                    }
+                }
+                if (thumb.startsWith("//")) {
+                    thumb = "https:$thumb"
+                } else if (thumb.startsWith("/")) {
+                    thumb = "https://rule34video.com$thumb"
+                }
+
+                // Extract duration
+                var duration = -1L
+                val durationMatcher = Pattern.compile("<span[^>]*class=\"[^\"]*duration[^\"]*\"[^>]*>([0-9:]+)</span>", Pattern.CASE_INSENSITIVE).matcher(block)
+                if (durationMatcher.find()) {
+                    val durStr = durationMatcher.group(1) ?: ""
+                    val parts = durStr.split(":")
+                    if (parts.size == 2) {
+                        duration = (parts[0].toLongOrNull() ?: 0L) * 60L + (parts[1].toLongOrNull() ?: 0L)
+                    } else if (parts.size == 3) {
+                        duration = (parts[0].toLongOrNull() ?: 0L) * 3600L + (parts[1].toLongOrNull() ?: 0L) * 60L + (parts[2].toLongOrNull() ?: 0L)
+                    }
+                }
+
+                list.add(
+                    VideoItem(
+                        id = fullUrl,
+                        title = title,
+                        uploaderName = "Rule34Video",
+                        thumbnailUrl = thumb,
+                        durationSeconds = duration,
+                        providerId = "rule34video"
+                    )
+                )
+            }
+
+            // Fallback general pattern if block parsing didn't collect enough
+            if (list.isEmpty()) {
+                val pattern = Pattern.compile("<a\\s+[^>]*href=\"(https://rule34video\\.com/video/(\\d+)/([^\"]*))\"[^>]*title=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE)
+                val matcher = pattern.matcher(html)
+                while (matcher.find() && list.size < limit) {
+                    val url = matcher.group(1) ?: continue
+                    val id = matcher.group(2) ?: continue
+                    val title = matcher.group(4) ?: "Rule34Video"
+                    if (seen.contains(id)) continue
+                    seen.add(id)
+
+                    val startIdx = matcher.start()
+                    val endIdx = (startIdx + 500).coerceAtMost(html.length)
+                    val snippet = html.substring(startIdx, endIdx)
+                    var durSec = -1L
+                    val durMatch = Pattern.compile("([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)").matcher(snippet)
+                    if (durMatch.find()) {
+                        durSec = parseDurationToSeconds(durMatch.group(1))
+                    }
+                    val snippetThumb = Pattern.compile("(?:data-rd-src|data-rd-jpg|data-src|data-original)=['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE)
+                        .matcher(snippet).let { m -> if (m.find()) m.group(1)?.trim().orEmpty() else "" }
+                        .takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                    val numId = id.toLongOrNull() ?: 0L
+                    val resolvedThumb = snippetThumb ?: "https://rule34video.com/contents/videos_screenshots/${numId / 1000L * 1000L}/$id/preview.jpg"
+
+                    list.add(
+                        VideoItem(
+                            id = url,
+                            title = title,
+                            uploaderName = "Rule34Video",
+                            thumbnailUrl = resolvedThumb,
+                            durationSeconds = durSec,
+                            providerId = "rule34video"
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Rule34Video parse error: ${e.message}")
+        }
+        return list
+    }
+}

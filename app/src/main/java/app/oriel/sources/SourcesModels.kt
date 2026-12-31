@@ -51,8 +51,11 @@ data class ServerStatus(
 )
 
 enum class SourceTab(val label: String) {
-    TRENDING("Trending"),
-    PROVIDERS("Providers"),
+    ON_DEVICE("On-Device"),
     YTDLP("yt-dlp"),
+    TRENDING("TMDB"),
+    PROVIDERS("Server"),
+    DOWNLOADS("Downloads"),
+    SUBTITLES("Subs & AI"),
     SEXTB("Sextb"),
 }

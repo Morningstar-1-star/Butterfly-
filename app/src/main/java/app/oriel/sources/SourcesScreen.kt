@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,8 +48,8 @@ import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.PAGE_GUTTER
 import app.oriel.ui.components.RemoteImage
-import app.oriel.ui.components.SHEET_GUTTER
 import app.oriel.ui.components.SearchField
+import app.oriel.ui.components.SHEET_GUTTER
 import app.oriel.ui.components.SheetLabel
 import app.oriel.ui.components.SheetNote
 import app.oriel.ui.components.SheetRow
@@ -58,30 +59,53 @@ import app.oriel.ui.components.quietInk
 import app.oriel.ui.screens.PageScaffold
 import app.oriel.ui.screens.rememberPageState
 import app.oriel.ui.theme.LocalIsDark
+import com.example.db.OfflineDownloadEntity
+import com.example.downloader.DownloadRepository
+import com.example.extractor.YtDlpResolver
+import com.example.subtitle.ModelManager
+import com.example.subtitles.SubtitleItem
+import com.example.subtitles.SubtitleSearchQuery
+import com.example.subtitles.plugin.SubtitlePluginRegistry
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Butterfly multi-source browser styled natively with Oriel's liquid-glass chrome.
- * All requests go through the cookie-free [MediaServerClient]; streams play directly
- * in Oriel's own [app.oriel.ui.player.PlayerHost].
+ * Unified Butterfly Sources hub styled natively with Oriel's liquid-glass chrome.
+ * Combines ALL restored on-device v1 engines (yt-dlp, Vega, ToonWorld4All, OlaMovies,
+ * Nuvio, VidSrc, TMDBEmbed, Sextb, 18+ providers, Bilibili, Twitch, Dailymotion, Vimeo,
+ * Downloads, Subtitle plugins, Sherpa-ONNX Live AI subtitles) with Butterfly-MediaServer.
  */
 @Composable
 fun SourcesScreen() {
     val app = LocalAppState.current
     val graph = app.graph
+    val context = LocalContext.current
     val prefs by graph.sourcesConfig.state.collectAsState()
     val client = graph.mediaServer
     val scope = rememberCoroutineScope()
+    val downloadsRepo = remember(context) { DownloadRepository(context) }
+    val downloads by downloadsRepo.allDownloads.collectAsState(initial = emptyList())
 
-    var tab by remember { mutableStateOf(SourceTab.TRENDING) }
+    var tab by remember { mutableStateOf(SourceTab.ON_DEVICE) }
+    var selectedOnDevice by remember { mutableStateOf("toonworld4all") }
     var query by remember { mutableStateOf("") }
-    var providers by remember { mutableStateOf(MediaServerClient.DEFAULT_PROVIDERS) }
+    var serverProviders by remember { mutableStateOf(MediaServerClient.DEFAULT_PROVIDERS) }
     var items by remember { mutableStateOf<List<SourceMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<ServerStatus?>(null) }
     var selectedItem by remember { mutableStateOf<SourceMediaItem?>(null) }
     var showConfig by remember { mutableStateOf(false) }
+    var ytdlpVersion by remember { mutableStateOf("Checking…") }
+
+    // Subtitles & Sherpa-ONNX AI state
+    var subResults by remember { mutableStateOf<List<SubtitleItem>>(emptyList()) }
+    var subLoading by remember { mutableStateOf(false) }
+    var asrInstalled by remember { mutableStateOf(ModelManager.areAsrModelsInstalled(context)) }
+    val asrState by ModelManager.downloadState.collectAsState()
+    var asrNote by remember { mutableStateOf<String?>(null) }
 
     fun runLoad(block: suspend () -> List<SourceMediaItem>) {
         scope.launch {
@@ -97,29 +121,64 @@ fun SourcesScreen() {
     LaunchedEffect(Unit) {
         scope.launch {
             status = client.checkStatus()
-            providers = runCatching { client.fetchProviders() }.getOrDefault(MediaServerClient.DEFAULT_PROVIDERS)
+            serverProviders = runCatching { client.fetchProviders() }.getOrDefault(MediaServerClient.DEFAULT_PROVIDERS)
         }
-        runLoad { client.tmdbTrending() }
+        scope.launch {
+            ytdlpVersion = runCatching { YtDlpResolver.getEngineVersion(context) }.getOrDefault("Unavailable")
+        }
+        runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
     }
 
     fun submitSearch() {
         val q = query.trim()
         when (tab) {
-            SourceTab.TRENDING -> runLoad { if (q.isEmpty()) client.tmdbTrending() else client.tmdbSearch(q) }
-            SourceTab.PROVIDERS -> if (q.isNotEmpty()) runLoad { client.searchProvider(prefs.selectedProvider, q) }
+            SourceTab.ON_DEVICE -> runLoad {
+                if (q.isEmpty()) OnDeviceSources.loadHome(context, selectedOnDevice)
+                else OnDeviceSources.search(context, selectedOnDevice, q)
+            }
             SourceTab.YTDLP -> if (q.isNotEmpty()) {
                 if (q.startsWith("http://") || q.startsWith("https://")) {
-                    selectedItem = SourceMediaItem("ytdlp:$q", "ytdlp", q, link = q, type = "video")
+                    selectedItem = SourceMediaItem("ytdlp:$q", "ondevice:ytdlp_local", q, link = q, type = "video")
                 } else {
-                    runLoad { client.ytdlpSearch(q) }
+                    runLoad {
+                        val local = runCatching { OnDeviceSources.ytdlpSearch(context, q) }.getOrDefault(emptyList())
+                        if (local.isNotEmpty()) local else client.ytdlpSearch(q)
+                    }
                 }
             }
-            SourceTab.SEXTB -> runLoad { if (q.isEmpty()) client.sextbFeed() else client.sextbSearch(q) }
+            SourceTab.TRENDING -> runLoad { if (q.isEmpty()) client.tmdbTrending() else client.tmdbSearch(q) }
+            SourceTab.PROVIDERS -> if (q.isNotEmpty()) runLoad { client.searchProvider(prefs.selectedProvider, q) }
+            SourceTab.SEXTB -> runLoad {
+                if (q.isEmpty()) {
+                    val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
+                    if (local.isNotEmpty()) local else client.sextbFeed()
+                } else {
+                    val local = runCatching { OnDeviceSources.search(context, "sextb", q) }.getOrDefault(emptyList())
+                    if (local.isNotEmpty()) local else client.sextbSearch(q)
+                }
+            }
+            SourceTab.SUBTITLES -> if (q.isNotEmpty()) {
+                scope.launch {
+                    subLoading = true
+                    subResults = withContext(Dispatchers.IO) {
+                        val plugins = SubtitlePluginRegistry.getEnabledPlugins(context)
+                        val sq = SubtitleSearchQuery(title = q)
+                        plugins.flatMap { plugin ->
+                            runCatching { plugin.search(sq) }.getOrDefault(emptyList())
+                        }
+                    }
+                    subLoading = false
+                }
+            }
+            SourceTab.DOWNLOADS -> Unit
         }
     }
 
     val visibleTabs = remember(prefs.sextbEnabled) {
         SourceTab.entries.filter { it != SourceTab.SEXTB || prefs.sextbEnabled }
+    }
+    val onDeviceList = remember(prefs.sextbEnabled) {
+        OnDeviceSources.catalog(includeAdult = prefs.sextbEnabled)
     }
 
     PageScaffold(
@@ -134,12 +193,12 @@ fun SourcesScreen() {
     ) {
         item(key = "status") {
             val s = status
-            val text = when {
-                s == null -> "Connecting to MediaServer…"
-                s.online -> "Online · ${s.providerCount} providers" + if (s.ytdlpReady) " · yt-dlp ready" else ""
-                else -> s.message
+            val serverLabel = when {
+                s == null -> "Server checking…"
+                s.online -> "Server online (${s.providerCount})"
+                else -> "Server offline (on-device ready)"
             }
-            SheetNote(text)
+            SheetNote("$serverLabel · yt-dlp: $ytdlpVersion")
         }
         item(key = "tabs") {
             Row(
@@ -150,19 +209,44 @@ fun SourcesScreen() {
                     ChoiceChip(t.label, selected = tab == t) {
                         tab = t
                         error = null
-                        if (t == SourceTab.TRENDING) runLoad { client.tmdbTrending() }
-                        if (t == SourceTab.SEXTB) runLoad { client.sextbFeed() }
+                        when (t) {
+                            SourceTab.ON_DEVICE -> runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
+                            SourceTab.TRENDING -> runLoad { client.tmdbTrending() }
+                            SourceTab.SEXTB -> runLoad {
+                                val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
+                                if (local.isNotEmpty()) local else client.sextbFeed()
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+        if (tab == SourceTab.ON_DEVICE) {
+            item(key = "ondevice-chips") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    onDeviceList.forEach { entry ->
+                        ChoiceChip(entry.label, selected = selectedOnDevice == entry.id) {
+                            selectedOnDevice = entry.id
+                            runLoad {
+                                if (query.isBlank()) OnDeviceSources.loadHome(context, entry.id)
+                                else OnDeviceSources.search(context, entry.id, query.trim())
+                            }
+                        }
                     }
                 }
             }
         }
         if (tab == SourceTab.PROVIDERS) {
-            item(key = "providers") {
+            item(key = "server-chips") {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    providers.forEach { p ->
+                    serverProviders.forEach { p ->
                         ChoiceChip(p.name, selected = prefs.selectedProvider == p.id) {
                             graph.sourcesConfig.update { it.copy(selectedProvider = p.id) }
                             if (query.isNotBlank()) runLoad { client.searchProvider(p.id, query.trim()) }
@@ -171,53 +255,146 @@ fun SourcesScreen() {
                 }
             }
         }
-        item(key = "search") {
-            val hint = when (tab) {
-                SourceTab.TRENDING -> "Search movies & shows (TMDB)"
-                SourceTab.PROVIDERS -> "Search ${prefs.selectedProvider}"
-                SourceTab.YTDLP -> "Search or paste any video URL"
-                SourceTab.SEXTB -> "Search Sextb"
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    onSearch = { submitSearch() },
-                    modifier = Modifier.weight(1f),
-                    placeholder = hint,
-                )
-                ActionPill("Go", null, onClick = { submitSearch() })
+        if (tab != SourceTab.DOWNLOADS) {
+            item(key = "search") {
+                val hint = when (tab) {
+                    SourceTab.ON_DEVICE -> "Search $selectedOnDevice (on-device)"
+                    SourceTab.YTDLP -> "Search or paste any URL (on-device yt-dlp)"
+                    SourceTab.TRENDING -> "Search movies & shows (TMDB)"
+                    SourceTab.PROVIDERS -> "Search ${prefs.selectedProvider} (MediaServer)"
+                    SourceTab.SUBTITLES -> "Movie / show / JAV code for subtitles"
+                    SourceTab.SEXTB -> "Search Sextb (on-device + server)"
+                    SourceTab.DOWNLOADS -> ""
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchField(
+                        value = query,
+                        onValueChange = { query = it },
+                        onSearch = { submitSearch() },
+                        modifier = Modifier.weight(1f),
+                        placeholder = hint,
+                    )
+                    ActionPill("Go", null, onClick = { submitSearch() })
+                }
             }
         }
-        if (loading) {
-            item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    ActivityIndicator()
+
+        when (tab) {
+            SourceTab.DOWNLOADS -> {
+                if (downloads.isEmpty()) {
+                    item(key = "dl-empty") {
+                        Text(
+                            "No downloads yet. Open any stream in Sources and tap Download.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = quietInk(),
+                            modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
+                        )
+                    }
+                } else {
+                    items(downloads, key = { it.videoId }) { dl ->
+                        DownloadRow(
+                            dl = dl,
+                            onPlay = {
+                                val f = File(dl.localFilePath)
+                                if (f.exists()) {
+                                    val video = ExternalStreams.register(
+                                        url = f.toURI().toString(),
+                                        title = dl.title,
+                                        sourceName = "Offline · ${dl.qualityLabel}",
+                                        isHls = dl.localFilePath.endsWith(".m3u8", true),
+                                        thumbnail = dl.thumbnailUrl,
+                                    )
+                                    app.openVideo(video)
+                                } else {
+                                    app.notice("Downloaded file missing")
+                                }
+                            },
+                            onDelete = { downloadsRepo.deleteDownload(dl.videoId, dl.localFilePath) },
+                        )
+                    }
                 }
             }
-        } else if (error != null) {
-            item(key = "error") {
-                Column(Modifier.fillMaxWidth().padding(PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    ActionPill("Retry", null, onClick = { submitSearch() })
+            SourceTab.SUBTITLES -> {
+                item(key = "sherpa-card") {
+                    val plugins = remember { SubtitlePluginRegistry.getAllPluginDescriptors(context) }
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
+                            .clip(RoundedCornerShape(CARD_CORNER))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Live AI Subtitles (Sherpa-ONNX)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text(
+                            asrNote ?: when (val st = asrState) {
+                                is ModelManager.DownloadState.NotInstalled -> "Models not downloaded yet."
+                                is ModelManager.DownloadState.Downloading -> "${st.statusText} (${(st.progressFraction * 100).toInt()}%)"
+                                is ModelManager.DownloadState.Installed -> "SenseVoice + Silero VAD installed (${st.totalBytesOnDisk / (1024 * 1024)} MB)."
+                                else -> st.toString()
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = quietInk(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionPill(if (asrInstalled) "Re-download" else "Download AI Models", null, onClick = {
+                                ModelManager.startDownloadAllModels(context, includeHindiPack = true)
+                                asrNote = "Downloading Sherpa-ONNX models…"
+                            })
+                            if (asrInstalled) {
+                                ActionPill("Delete", null, onClick = {
+                                    ModelManager.deleteAllModels(context) {
+                                        asrInstalled = false
+                                        asrNote = "Deleted."
+                                    }
+                                })
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("Subtitle Plugins (${plugins.size}): ${plugins.joinToString { it.name }}", style = MaterialTheme.typography.bodySmall, color = quietInk())
+                    }
+                }
+                if (subLoading) {
+                    item(key = "sub-loading") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() } }
+                } else {
+                    items(subResults, key = { "${it.providerId}:${it.id}:${it.downloadUrl}" }) { sub ->
+                        SheetRow(
+                            title = sub.title,
+                            onClick = { app.notice("${sub.languageName} subtitle ready (${sub.providerName})") },
+                            detail = "${sub.languageName} · ${sub.providerName}",
+                        )
+                    }
                 }
             }
-        } else if (items.isEmpty()) {
-            item(key = "empty") {
-                Text(
-                    "Enter a query or pick a source above.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = quietInk(),
-                    modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
-                )
-            }
-        } else {
-            items(items, key = { it.id }) { item ->
-                SourceItemRow(item) { selectedItem = item }
+            else -> {
+                if (loading) {
+                    item(key = "loading") {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
+                    }
+                } else if (error != null) {
+                    item(key = "error") {
+                        Column(Modifier.fillMaxWidth().padding(PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                            ActionPill("Retry", null, onClick = { submitSearch() })
+                        }
+                    }
+                } else if (items.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            "Enter a query or pick a provider above.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = quietInk(),
+                            modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
+                        )
+                    }
+                } else {
+                    items(items, key = { it.id }) { item ->
+                        SourceItemRow(item) { selectedItem = item }
+                    }
+                }
             }
         }
     }
@@ -239,6 +416,18 @@ fun SourcesScreen() {
                     )
                     app.openVideo(video)
                 },
+                onDownload = { stream ->
+                    downloadsRepo.enqueueDownload(
+                        videoId = "${item.provider}_${stream.url.hashCode()}",
+                        title = item.title,
+                        channelName = stream.server,
+                        thumbnailUrl = item.image,
+                        qualityLabel = stream.quality,
+                        downloadUrl = stream.url,
+                        headers = stream.headers,
+                    )
+                    app.notice("Download queued: ${item.title}")
+                },
             )
         }
     }
@@ -256,15 +445,30 @@ fun SourcesScreen() {
 }
 
 @Composable
+private fun DownloadRow(dl: OfflineDownloadEntity, onPlay: () -> Unit, onDelete: () -> Unit) {
+    val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
+            .clip(RoundedCornerShape(CARD_CORNER)).background(bg)
+            .clickable(onClick = onPlay).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(dl.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val mb = dl.downloadedBytes / (1024 * 1024)
+            Text("${dl.status} · ${dl.qualityLabel} · ${mb} MB", style = MaterialTheme.typography.bodySmall, color = quietInk())
+        }
+        ActionPill("Delete", null, onClick = onDelete)
+    }
+}
+
+@Composable
 private fun SourceItemRow(item: SourceMediaItem, onClick: () -> Unit) {
     val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f)
     Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = FEED_GAP, vertical = 4.dp)
-            .clip(RoundedCornerShape(CARD_CORNER))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
+            .clip(RoundedCornerShape(CARD_CORNER)).background(bg)
+            .clickable(onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!item.image.isNullOrBlank()) {
@@ -284,7 +488,9 @@ private fun ColumnScope.SourceItemSheet(
     item: SourceMediaItem,
     client: MediaServerClient,
     onPlay: (SourceStreamOption) -> Unit,
+    onDownload: (SourceStreamOption) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var episodes by remember { mutableStateOf<List<SourceEpisode>>(emptyList()) }
     var streams by remember { mutableStateOf<List<SourceStreamOption>>(emptyList()) }
@@ -296,10 +502,17 @@ private fun ColumnScope.SourceItemSheet(
             loading = true
             error = null
             runCatching {
-                when (item.provider) {
-                    "unified" -> client.resolveUnified(item)
-                    "ytdlp" -> client.ytdlpExtract(link)
-                    "sextb" -> client.resolveSextb(link)
+                when {
+                    item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, link)
+                    item.provider == "unified" -> client.resolveUnified(item)
+                    item.provider == "ytdlp" -> {
+                        val local = runCatching { OnDeviceSources.ytdlpExtract(context, link) }.getOrDefault(emptyList())
+                        if (local.isNotEmpty()) local else client.ytdlpExtract(link)
+                    }
+                    item.provider == "sextb" -> {
+                        val local = runCatching { OnDeviceSources.resolve(context, "sextb", link) }.getOrDefault(emptyList())
+                        if (local.isNotEmpty()) local else client.resolveSextb(link)
+                    }
                     else -> client.resolveProviderStreams(item.provider, link, type)
                 }
             }.onSuccess { streams = it }
@@ -309,7 +522,7 @@ private fun ColumnScope.SourceItemSheet(
     }
 
     LaunchedEffect(item.id) {
-        if (item.provider !in setOf("unified", "ytdlp", "sextb") && item.type == "series") {
+        if (!item.provider.startsWith("ondevice:") && item.provider !in setOf("unified", "ytdlp", "sextb") && item.type == "series") {
             episodes = runCatching { client.fetchEpisodes(item.provider, item.link) }.getOrDefault(emptyList())
         }
         if (episodes.isEmpty()) loadStreams(item.link, item.type) else loading = false
@@ -334,7 +547,13 @@ private fun ColumnScope.SourceItemSheet(
             SheetLabel("Playable streams")
             streams.forEachIndexed { idx, st ->
                 val detail = if (st.isHls) "${st.quality} · HLS" else st.quality
-                SheetRow(st.server, { onPlay(st) }, detail = detail, line = idx > 0)
+                SheetRow(
+                    title = st.server,
+                    onClick = { onPlay(st) },
+                    detail = detail,
+                    line = idx > 0,
+                    trailing = { ActionPill("Save", OrielIcons.Download, onClick = { onDownload(st) }) },
+                )
             }
         }
     }
@@ -394,10 +613,10 @@ internal fun ColumnScope.SourcesSettingsPane(
     }
     Spacer(Modifier.height(8.dp))
     SheetSwitch(
-        title = "Show 18+ Sextb tab",
+        title = "Show 18+ sources (Sextb, JAV, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Routes /sextb/* via Butterfly-MediaServer",
+        detail = "Enables on-device 18+ extractors and /sextb/* MediaServer routes",
     )
     SheetNote("All multi-source calls use a cookie-free client. YouTube cookies never leave YouTube.")
     SheetRow("Done", onClose, line = true)

@@ -14,6 +14,8 @@
       <trusted-artifacts>
          <trust file=".*-(sources|javadoc)[.]jar" regex="true"/>
          <trust group="^(?!com[.]github[.]).*$" regex="true"/>
+         <trust group="com.github.teamnewpipe"/>
+         <trust group="com.github.TeamNewPipe"/>
       </trusted-artifacts>
    </configuration>
    <components>

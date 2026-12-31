@@ -100,6 +100,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -110,8 +111,26 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
-            excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES", "META-INF/*.kotlin_module", "META-INF/versions/9/previous-compilation-data.bin")
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/*.kotlin_module",
+                "META-INF/versions/9/previous-compilation-data.bin",
+                "META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/README*",
+                "META-INF/CHANGES*",
+                "META-INF/*.txt",
+                "META-INF/proguard/*",
+                "META-INF/**/module-info.class",
+                "META-INF/services/javax.script.ScriptEngineFactory",
+                "DebugProbesKt.bin",
+            )
             pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/LICENSE.txt", "META-INF/NOTICE.md")
         }
     }
@@ -199,9 +218,22 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
+    implementation("androidx.media3:media3-datasource:1.11.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
+    implementation("androidx.media3:media3-database:1.11.1")
     implementation("androidx.media3:media3-ui-compose:1.11.1")
+
+    // Restored Butterfly v1 engines (yt-dlp, NewPipeExtractor, Jsoup, DoH, WorkManager, Sherpa-ONNX)
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.4")
+    implementation("org.jsoup:jsoup:1.19.1")
+    implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.0")
+    implementation("androidx.work:work-runtime-ktx:2.11.1")
+    implementation("com.google.mlkit:translate:17.0.3")
 
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")

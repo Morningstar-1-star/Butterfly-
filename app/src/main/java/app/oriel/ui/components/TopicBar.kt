@@ -60,7 +60,7 @@ private val BAR_HEIGHT = 44.dp
 
 /** Home's topics in one glass bar that floats over the feed, and beside it how much of the feed shows at once. */
 @Composable
-fun TopicBar(chips: List<Chip>, onSelect: (Chip) -> Unit, layout: FeedLayout, onLayout: () -> Unit, modifier: Modifier = Modifier) {
+fun TopicBar(chips: List<Chip>, onSelect: (Chip) -> Unit, layout: FeedLayout, onLayout: () -> Unit, modifier: Modifier = Modifier, onSources: (() -> Unit)? = null) {
     val haptics = rememberHaptics()
     val ink = glassContentColor()
     val selected = chips.indexOfFirst { it.selected }
@@ -98,6 +98,12 @@ fun TopicBar(chips: List<Chip>, onSelect: (Chip) -> Unit, layout: FeedLayout, on
             ) {
                 chips.forEachIndexed { i, chip -> Topic(chip, ink, Modifier.padding(vertical = 4.dp).onPlaced { blob.report(i, it) }) { haptics.play(Haptic.Select); blob.go(i); onSelect(chip) } }
             }
+        }
+        onSources?.let {
+            GlassCircleButton(
+                OrielIcons.Stream,
+                "Sources", it, iconSize = 20.dp,
+            )
         }
         GlassCircleButton(
             layoutIcon(layout),
