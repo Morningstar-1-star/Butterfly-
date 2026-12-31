@@ -5,38 +5,54 @@ import app.oriel.sources.ExternalStreams
 import app.oriel.sources.HomeSourceMixer
 
 /**
- * High-precision category + channel tag classifier for Watch Later & Playlists (scales cleanly to 5,000+ videos).
- * Uses strict word-boundary scoring and domain-specific terms so unrelated videos stop getting random tags.
+ * High-precision hierarchical category + expandable sub-tag + channel classifier for Watch Later & Playlists
+ * (scales cleanly to 5,000+ videos).
+ * Strict word-boundary scoring with negative guards eliminates random false positives (e.g. phone unboxings
+ * and hardware news no longer leak into "Trailer"), and parent tags expand into fine-grained sub-tags.
  */
 object VideoTagClassifier {
 
-    private data class Rule(val tag: String, val strong: Regex, val weak: Regex? = null)
+    private data class Rule(
+        val tag: String,
+        val strong: Regex,
+        val weak: Regex? = null,
+        val exclude: Regex? = null,
+    )
+
+    private data class SubRule(val name: String, val pattern: Regex)
 
     private val RULES: List<Rule> = listOf(
         Rule(
-            tag = "AI",
-            strong = Regex("""\b(artificial intelligence|machine learning|deep learning|neural network|chatgpt|gpt-?[45o]|claude|gemini ai|openai|anthropic|deepmind|llm|llms|stable diffusion|midjourney|agentic|copilot|ai agent)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(ai|prompt engineering|transformer model|fine-?tun\w+|rag)\b""", RegexOption.IGNORE_CASE),
+            tag = "Trailer",
+            strong = Regex(
+                """\b(official\s+(?:game\s+|movie\s+|gameplay\s+|launch\s+|reveal\s+|announcement\s+|final\s+|theatrical\s+)?trailer|official\s+teaser|teaser\s+trailer|launch\s+trailer|gameplay\s+trailer|reveal\s+trailer|announcement\s+trailer|trailer\s+hindi\s+dubbed|trailer\s+react(?:s|ion)?)\b""",
+                RegexOption.IGNORE_CASE,
+            ),
+            weak = Regex("""\b(trailer|teaser)\b""", RegexOption.IGNORE_CASE),
+            exclude = Regex("""\b(unboxing|wrx\d+|motherboard|gpu|cpu|one\s+ui\s+\d|iphone\s+\d|galaxy\s+s\d|iqoo\s+\d|realme\s+\d|redmi\s+\d|responded to my letter|camera\s+test|benchmark)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Tech",
-            strong = Regex("""\b(smartphone|iphone|pixel \d|galaxy s\d|macbook|laptop review|graphics card|nvidia|rtx \d|geforce|ryzen|intel core|linux|ubuntu|android \d+|ios \d+|programming|coding tutorial|kotlin|python|javascript|typescript|react|rust lang|github|docker|cybersecurity|unboxing|teardown)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(tech|software|hardware|gpu|cpu|processor|motherboard|ssd|ram|apk|developer|coding|gadget|specs|benchmark)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex(
+                """\b(smartphone|iphone\s*\d*|pixel\s*\d|galaxy\s*s\d|one\s+ui|iqoo\s*\d|realme\s*\d|xiaomi\s*\d|motorola\s+\w+|snapdragon|macbook|laptop\s+review|graphics\s+card|nvidia|rtx\s*\d|geforce|ryzen|intel\s+core|motherboard|wrx\d+|linux|ubuntu|android\s*\d+|ios\s*\d+|programming|coding\s+tutorial|kotlin|python|javascript|typescript|react|rust\s+lang|github|docker|cybersecurity|unboxing|teardown|first\s+look|india\s+launch)\b""",
+                RegexOption.IGNORE_CASE,
+            ),
+            weak = Regex("""\b(tech|software|hardware|gpu|cpu|processor|ssd|ram|apk|developer|coding|gadget|specs|benchmark|camera)\b""", RegexOption.IGNORE_CASE),
+        ),
+        Rule(
+            tag = "AI",
+            strong = Regex("""\b(artificial intelligence|machine learning|deep learning|neural network|chatgpt|gpt-?[45o]|claude|gemini\s+ai|openai|anthropic|deepmind|llm|llms|stable diffusion|midjourney|agentic|copilot|ai agent)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(prompt engineering|transformer model|fine-?tun\w+)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Gaming",
-            strong = Regex("""\b(gameplay|walkthrough|playthrough|let'?s play|boss fight|speedrun|esports|ps5|playstation|xbox|nintendo switch|steam deck|gta\s*[56v]|minecraft|fortnite|valorant|elden ring|cyberpunk 2077|call of duty|warzone|genshin|honkai|pubg|free fire|red dead|zelda|pokemon)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(gaming|gamer|multiplayer|singleplayer|no commentary|campaign|rank push|clutch)\b""", RegexOption.IGNORE_CASE),
-        ),
-        Rule(
-            tag = "Trailer",
-            strong = Regex("""\b(official trailer|teaser trailer|final trailer|launch trailer|gameplay trailer|reveal trailer|first look|official teaser|sneak peek)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(trailer|teaser)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(gameplay|walkthrough|playthrough|let'?s play|boss fight|speedrun|esports|ps5|playstation|xbox|nintendo switch|steam deck|gta\s*[56v]|gtavi|minecraft|fortnite|valorant|elden ring|cyberpunk 2077|call of duty|warzone|genshin|honkai|pubg|free fire|red dead|zelda|pokemon|resident evil|space marine|warhammer|dawnwalker|tempest rising|game\s+awards)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(gaming|gamer|multiplayer|singleplayer|no commentary|campaign|rank push|clutch|console|mod\s+for\s+pc)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Movie",
-            strong = Regex("""\b(full movie|hindi dubbed|dual audio|web[\s-]?dl|bluray|blu-?ray|hevc|x265|bollywood|hollywood|movie recap|movie explained|ending explained|short film|box office|season \d+ episode \d+)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(movie|film|cinema|documentary|web series)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(full movie|hindi dubbed|dual audio|web[\s-]?dl|bluray|blu-?ray|hevc|x265|bollywood|hollywood|movie recap|movie explained|ending explained|short film|box office|ramayana|cinema|vfx\s+breakdown)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(movie|film|documentary|web series|theatre|theaters)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Music",
@@ -45,23 +61,23 @@ object VideoTagClassifier {
         ),
         Rule(
             tag = "Anime",
-            strong = Regex("""\b(anime|manga|crunchyroll|naruto|one piece|bleach|jujutsu kaisen|attack on titan|demon slayer|dragon ball|solo leveling|my hero academia|chainsaw man|amv|english sub|english dub|episode \d+ sub)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(donghua|isekai|shonen|seinen|ova|op \d+|ed \d+)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(anime|manga|crunchyroll|naruto|one piece|bleach|jujutsu kaisen|attack on titan|demon slayer|dragon ball|solo leveling|my hero academia|chainsaw man|ghost of tsushima legends|amv|english sub|english dub)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(donghua|isekai|shonen|seinen|ova)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Comedy",
-            strong = Regex("""\b(stand[\s-]?up comedy|try not to laugh|comedy sketch|funny moments|parody|roast battle|taarak mehta|kapil sharma|prank video|instant karma|epic fails)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(funny|comedy|hilarious|meme|memes|prank|sitcom|blooper|bloopers|skit)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(stand[\s-]?up comedy|try not to laugh|comedy sketch|funny moments|parody|roast battle|taarak mehta|tarak mehta|kapil sharma|prank video|instant karma|epic fails)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(funny|comedy|hilarious|meme|memes|prank|sitcom|blooper|skit)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "News",
-            strong = Regex("""\b(breaking news|live news|news update|press conference|world news|prime minister|president|parliament|election|geopolitics|stock market|inflation|gdp|supreme court|police report|investigation|latest news)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(headline|headlines|briefing|journalist|reporter|debate|summit|treaty|economy|crisis|war update)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(breaking news|live news|news update|press conference|world news|prime minister|president|parliament|election|geopolitics|stock market|inflation|gdp|supreme court|police report|latest news|tariff|tariffs|surrender|sanction)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(headline|headlines|briefing|journalist|reporter|debate|summit|treaty|economy|crisis|war update|newsroom|न्यूज़)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Sports",
-            strong = Regex("""\b(highlights|full match|formula 1|f1\b|champions league|premier league|ipl|world cup|t20|test match|odi|nba|nfl|ufc|wwe|olympics|wimbledon|grand prix|hat[\s-]?trick|penalty shootout|knockout|ko\b)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(cricket|football|soccer|basketball|tennis|boxing|mma|racing|motorsport|stadium|wicket|century|goal|ferrari|lamborghini|porsche|supercar|motogp)\b""", RegexOption.IGNORE_CASE),
+            strong = Regex("""\b(highlights|full match|formula 1|\bf1\b|champions league|premier league|ipl|world cup|t20|test match|odi|nba|nfl|ufc|wwe|olympics|wimbledon|grand prix|hat[\s-]?trick|penalty shootout|knockout|\bko\b)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(cricket|football|soccer|basketball|tennis|boxing|mma|racing|motorsport|stadium|wicket|century|goal|squad|ferrari|motogp)\b""", RegexOption.IGNORE_CASE),
         ),
         Rule(
             tag = "Tutorial",
@@ -81,18 +97,75 @@ object VideoTagClassifier {
         Rule(
             tag = "Travel",
             strong = Regex("""\b(travel vlog|solo travel|city tour|walking tour|4k walking|road trip|van life|backpacking|hotel tour|first class flight)\b""", RegexOption.IGNORE_CASE),
-            weak = Regex("""\b(vlog|travel|explore|itinerary|airport|flight review)\b""", RegexOption.IGNORE_CASE),
+            weak = Regex("""\b(vlog|travel|itinerary|airport|flight review)\b""", RegexOption.IGNORE_CASE),
+        ),
+    )
+
+    private val SUBTAGS: Map<String, List<SubRule>> = mapOf(
+        "Trailer" to listOf(
+            SubRule("Gameplay Trailer", Regex("""\b(gameplay\s+trailer|console\s+gameplay|in-?game\s+trailer|pc\s+gameplay\s+trailer)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Game Trailer", Regex("""\b(game\s+awards|ign|gametrailers|ps5|xbox|nintendo|gta\s*[56v]|gtavi|resident\s+evil|warhammer|dawnwalker|tempest\s+rising|rogue\s+carrier|announcement\s+trailer|launch\s+trailer|reveal\s+trailer|update\s+trailer|mod)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Movie Trailer", Regex("""\b(ramayana|movie|film|theatrical|in\s+theaters|hindi\s+dubbed|neon|a24|marvel|dc|disney|sony\s+pictures|warner|bollywood|hollywood|king|maatrubhumi|hope)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Official Teaser", Regex("""\b(teaser|sneak\s+peek)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Reaction", Regex("""\b(reacts|reacting|reaction|shoked|shocked|breakdown|न्यूज़|vfx)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Tech Teaser", Regex("""\b(ces\s+202\d|asus|samsung|apple|google|laptop|phone|duo)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "Gaming" to listOf(
+            SubRule("Gameplay", Regex("""\b(gameplay|walkthrough|playthrough|let'?s play|no commentary|boss fight)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Game Trailer", Regex("""\b(trailer|teaser|announcement|reveal|launch)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Mods", Regex("""\b(mod|mods|modded|superpowers)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("GTA", Regex("""\b(gta\s*[56v]|gtavi)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Esports", Regex("""\b(esports|tournament|championship|lec|worlds|rank|clutch)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Review", Regex("""\b(review|worth it|analysis|comparison)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "Tech" to listOf(
+            SubRule("Phones", Regex("""\b(iphone|pixel|galaxy|xiaomi|iqoo|realme|redmi|motorola|oneplus|smartphone|camera|snapdragon)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Unboxing", Regex("""\b(unboxing|hands[\s-]?on)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("First Look", Regex("""\b(first\s+look|preview|leak|leaked)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("PC / Hardware", Regex("""\b(gpu|cpu|motherboard|wrx\d+|ryzen|intel|nvidia|rtx|laptop|asus|gigabyte|ssd|ram|pc\s+build)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("OS / Software", Regex("""\b(one\s+ui|android|ios|linux|ubuntu|windows|software|app|update)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Launch", Regex("""\b(launch|ces\s+202\d|keynote|event|release)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "Movie" to listOf(
+            SubRule("Movie Trailer", Regex("""\b(trailer|teaser)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Reaction", Regex("""\b(reacts|reacting|reaction|shoked|shocked)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Breakdown / VFX", Regex("""\b(vfx|breakdown|explained|ending|concept|review|budget)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Full Movie", Regex("""\b(full\s+movie|hindi\s+dubbed|bluray|web[\s-]?dl|dual\s+audio)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "News" to listOf(
+            SubRule("Geopolitics", Regex("""\b(usa|trump|china|cuba|russia|iran|ukraine|israel|tariff|war|surrender|sanction|studyiq|adda247)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("India", Regex("""\b(india|indian|bjp|congress|parliament|modi|delhi|mumbai|pak\s+media|pakistani)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Economy", Regex("""\b(economy|stock|market|inflation|gdp|budget|tariff|tax)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Tech News", Regex("""\b(ai|apple|google|nvidia|launch|chip|cyber)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "Sports" to listOf(
+            SubRule("Cricket", Regex("""\b(cricket|ipl|odi|t20|test\s+match|squad|ind\s+vs|zim|pak|aus|eng|wicket|century)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("F1 / Racing", Regex("""\b(formula\s*1|\bf1\b|grand\s+prix|ferrari|motogp|racing)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Football", Regex("""\b(football|soccer|champions\s+league|premier\s+league|goal|fifa)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Highlights", Regex("""\b(highlights|full\s+match|recap)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "Music" to listOf(
+            SubRule("Songs", Regex("""\b(song|official\s+music\s+video|lyric|lyrics|audio)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Soundtrack / OST", Regex("""\b(ost|soundtrack|score|theme|zimmer)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Remix / Cover", Regex("""\b(remix|cover|acoustic|lofi|lo-?fi|mashup)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Live", Regex("""\b(live|concert|session|performance)\b""", RegexOption.IGNORE_CASE)),
+        ),
+        "AI" to listOf(
+            SubRule("LLMs", Regex("""\b(chatgpt|gpt|claude|gemini|llm|openai|anthropic)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Agents & Coding", Regex("""\b(agent|agentic|copilot|coding|code|claude\s+code)\b""", RegexOption.IGNORE_CASE)),
+            SubRule("Image / Video", Regex("""\b(midjourney|diffusion|sora|veo|video\s+gen)\b""", RegexOption.IGNORE_CASE)),
         ),
     )
 
     private val NOISE_TOKENS = Regex("""\b(official|video|hd|4k|1080p|720p|new|latest|202\d|best|top \d+|part \d+|full|live)\b""", RegexOption.IGNORE_CASE)
 
-    /** Scores each category cleanly and returns at most 2 high-confidence categories + structural flags. */
+    /** Scores each parent category strictly and returns high-confidence categories + structural flags. */
     fun categoriesOf(video: Video): List<String> {
-        val cleanedTitle = video.title.replace(NOISE_TOKENS, " ")
+        val rawTitle = video.title
+        val cleanedTitle = rawTitle.replace(NOISE_TOKENS, " ")
         val channel = video.channel?.name.orEmpty()
         val snippet = video.snippet.orEmpty().take(180)
-        val combined = "$cleanedTitle $snippet"
+        val fullText = "$rawTitle $channel $snippet"
         val tags = ArrayList<String>(4)
         if (video.isShort) tags += "Shorts"
         if (video.isLive) tags += "Live"
@@ -100,25 +173,40 @@ object VideoTagClassifier {
 
         val scored = ArrayList<Pair<String, Int>>(4)
         for (rule in RULES) {
+            // Check negative guard against rawTitle + channel so e.g. hardware unboxing never matches "Trailer".
+            if (rule.exclude != null && rule.exclude.containsMatchIn("$rawTitle $channel")) continue
             var score = 0
-            if (rule.strong.containsMatchIn(cleanedTitle)) score += 4
-            if (rule.strong.containsMatchIn(channel)) score += 3
+            if (rule.strong.containsMatchIn(rawTitle)) score += 5
+            if (rule.strong.containsMatchIn(channel)) score += 4
             if (rule.strong.containsMatchIn(snippet)) score += 2
             rule.weak?.let { w ->
                 val titleHits = w.findAll(cleanedTitle).count()
-                if (titleHits >= 2) score += 3
-                else if (titleHits == 1) score += 2
+                if (titleHits >= 2) score += 4
+                else if (titleHits == 1) score += 3
                 if (w.containsMatchIn(channel)) score += 2
-                if (w.containsMatchIn(combined) && score == 0) score += 1
+                if (score == 0 && w.containsMatchIn(fullText)) score += 1
             }
-            if (score >= 2) scored += rule.tag to score
+            // Require higher confidence for Trailer so stray mentions don't pollute it.
+            val threshold = if (rule.tag == "Trailer") 3 else 2
+            if (score >= threshold) scored += rule.tag to score
         }
         scored.sortByDescending { it.second }
         scored.take(2).forEach { (t, _) -> if (t !in tags) tags += t }
         return tags
     }
 
-    /** Builds stable ordered filter chips: All, top categories (min 1 hit), then top channels (appearing 2+ times). */
+    /** Returns matching expandable sub-tags for a video under a given parent category. */
+    fun subTagsOf(video: Video, parentTag: String): Set<String> {
+        val rules = SUBTAGS[parentTag] ?: return emptySet()
+        val text = "${video.title} ${video.channel?.name.orEmpty()} ${video.snippet.orEmpty().take(180)}"
+        val matched = HashSet<String>(3)
+        for (r in rules) {
+            if (r.pattern.containsMatchIn(text)) matched += r.name
+        }
+        return matched
+    }
+
+    /** Builds stable ordered filter chips: All, top categories, then top channels (appearing 2+ times). */
     fun buildFilterTags(videos: List<Video>, maxCategories: Int = 10, maxChannels: Int = 8): List<String> {
         if (videos.isEmpty()) return emptyList()
         val categoryCounts = LinkedHashMap<String, Int>()
@@ -143,27 +231,30 @@ object VideoTagClassifier {
         }.distinct()
     }
 
-    fun matches(video: Video, tag: String, query: String = ""): Boolean {
-        val tagOk = tag == "All" ||
-            video.channel?.name?.equals(tag, ignoreCase = true) == true ||
-            tag in categoriesOf(video)
-        if (!tagOk) return false
-        val q = query.trim()
-        if (q.isEmpty()) return true
-        val lower = q.lowercase()
-        if (video.title.lowercase().contains(lower)) return true
-        if (video.channel?.name?.lowercase()?.contains(lower) == true) return true
-        return categoriesOf(video).any { it.lowercase().contains(lower) }
-    }
-
-    /** Pre-indexes videos once off the main thread for instant filtering/search across 5,000+ entries. */
+    /** Pre-indexes videos once off the main thread for instant filtering, expandable sub-tags & search across 5,000+ entries. */
     class Index(val videos: List<Video>) {
         val tagsById: Map<String, Set<String>> = HashMap<String, Set<String>>(videos.size).apply {
             videos.forEach { v -> put(v.id, categoriesOf(v).toHashSet()) }
         }
         val filterTags: List<String> = buildFilterTags(videos)
+        private val subTagCache = HashMap<String, List<String>>()
 
-        fun filter(tag: String, query: String): List<Video> {
+        /** Sub-tags that actually exist among the videos belonging to [parentTag] (always starts with "All"). */
+        fun subTagsFor(parentTag: String): List<String> {
+            if (parentTag == "All" || !SUBTAGS.containsKey(parentTag)) return emptyList()
+            return subTagCache.getOrPut(parentTag) {
+                val counts = LinkedHashMap<String, Int>()
+                videos.forEach { v ->
+                    if (parentTag in tagsById[v.id].orEmpty()) {
+                        subTagsOf(v, parentTag).forEach { st -> counts[st] = (counts[st] ?: 0) + 1 }
+                    }
+                }
+                if (counts.isEmpty()) emptyList()
+                else listOf("All") + counts.entries.sortedByDescending { it.value }.map { it.key }
+            }
+        }
+
+        fun filter(tag: String, query: String, subTag: String = "All"): List<Video> {
             val q = query.trim().lowercase()
             if (tag == "All" && q.isEmpty()) return videos
             return videos.filter { v ->
@@ -172,10 +263,14 @@ object VideoTagClassifier {
                     v.channel?.name?.equals(tag, ignoreCase = true) == true ||
                     tag in cats
                 if (!tagOk) return@filter false
+                if (subTag != "All" && SUBTAGS.containsKey(tag)) {
+                    if (subTag !in subTagsOf(v, tag)) return@filter false
+                }
                 if (q.isEmpty()) return@filter true
                 v.title.contains(q, ignoreCase = true) ||
                     v.channel?.name?.contains(q, ignoreCase = true) == true ||
-                    cats.any { it.lowercase().contains(q) }
+                    cats.any { it.lowercase().contains(q) } ||
+                    (SUBTAGS.containsKey(tag) && subTagsOf(v, tag).any { it.lowercase().contains(q) })
             }
         }
     }

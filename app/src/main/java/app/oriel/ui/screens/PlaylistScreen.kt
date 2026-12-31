@@ -1,5 +1,6 @@
 package app.oriel.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -175,17 +176,19 @@ fun PlaylistScreen(id: String) {
     val context = { QueueContext(title = playlist?.title, playlistId = id) }
     val allDistinct = remember(page?.videos) { page?.videos.orEmpty().distinctBy { it.id } }
     var selectedTag by rememberSaveable(id) { mutableStateOf("All") }
+    var selectedSubTag by rememberSaveable(id) { mutableStateOf("All") }
     var searchQuery by rememberSaveable(id) { mutableStateOf("") }
     var tagIndex by remember(id) { mutableStateOf<VideoTagClassifier.Index?>(null) }
     var shown by remember(id) { mutableStateOf(allDistinct) }
     LaunchedEffect(allDistinct) {
         tagIndex = withContext(Dispatchers.Default) { VideoTagClassifier.Index(allDistinct) }
     }
-    LaunchedEffect(tagIndex, allDistinct, selectedTag, searchQuery) {
+    LaunchedEffect(tagIndex, allDistinct, selectedTag, selectedSubTag, searchQuery) {
         val idx = tagIndex
-        shown = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery) } else allDistinct
+        shown = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery, selectedSubTag) } else allDistinct
     }
     val filterTags = tagIndex?.filterTags.orEmpty()
+    val subTags = remember(tagIndex, selectedTag) { tagIndex?.subTagsFor(selectedTag).orEmpty() }
     val mosaic = rememberMosaic(id)
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
 
@@ -238,12 +241,27 @@ fun PlaylistScreen(id: String) {
                 }
                 if (filterTags.size > 1) {
                     item(key = "pl-tags", contentType = "tags") {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            filterTags.forEach { tag ->
-                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                filterTags.forEach { tag ->
+                                    ChoiceChip(tag, selected = selectedTag == tag) {
+                                        selectedTag = tag
+                                        selectedSubTag = "All"
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(visible = subTags.size > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP).padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    subTags.forEach { sub ->
+                                        ChoiceChip(sub, selected = selectedSubTag == sub) { selectedSubTag = sub }
+                                    }
+                                }
                             }
                         }
                     }
@@ -283,17 +301,19 @@ fun LocalPlaylistScreen(id: String) {
     val shown = drag.shown
     val keys = remember(shown) { rowKeys(shown) }
     var selectedTag by rememberSaveable(id) { mutableStateOf("All") }
+    var selectedSubTag by rememberSaveable(id) { mutableStateOf("All") }
     var searchQuery by rememberSaveable(id) { mutableStateOf("") }
     var tagIndex by remember(id) { mutableStateOf<VideoTagClassifier.Index?>(null) }
     var cards by remember(id) { mutableStateOf(playlist.videos.distinctBy { it.id }) }
     LaunchedEffect(playlist.videos) {
         tagIndex = withContext(Dispatchers.Default) { VideoTagClassifier.Index(playlist.videos.distinctBy { it.id }) }
     }
-    LaunchedEffect(tagIndex, playlist.videos, selectedTag, searchQuery) {
+    LaunchedEffect(tagIndex, playlist.videos, selectedTag, selectedSubTag, searchQuery) {
         val idx = tagIndex
-        cards = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery) } else playlist.videos.distinctBy { it.id }
+        cards = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery, selectedSubTag) } else playlist.videos.distinctBy { it.id }
     }
     val filterTags = tagIndex?.filterTags.orEmpty()
+    val localSubTags = remember(tagIndex, selectedTag) { tagIndex?.subTagsFor(selectedTag).orEmpty() }
     val mosaic = rememberMosaic(id)
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
     ListPage(cards.firstOrNull(), { v -> app.playPlaylist(cards, cards.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context) }) {
@@ -324,12 +344,27 @@ fun LocalPlaylistScreen(id: String) {
                 }
                 if (filterTags.size > 1) {
                     item(key = "local-tags", contentType = "tags") {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            filterTags.forEach { tag ->
-                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                filterTags.forEach { tag ->
+                                    ChoiceChip(tag, selected = selectedTag == tag) {
+                                        selectedTag = tag
+                                        selectedSubTag = "All"
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(visible = localSubTags.size > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP).padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    localSubTags.forEach { sub ->
+                                        ChoiceChip(sub, selected = selectedSubTag == sub) { selectedSubTag = sub }
+                                    }
+                                }
                             }
                         }
                     }

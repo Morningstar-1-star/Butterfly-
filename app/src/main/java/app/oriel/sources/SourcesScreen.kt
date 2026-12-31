@@ -101,8 +101,9 @@ fun SourcesScreen() {
     var selectedItem by remember { mutableStateOf<SourceMediaItem?>(null) }
     var resolvingId by remember { mutableStateOf<String?>(null) }
     var showConfig by remember { mutableStateOf(false) }
+    var showDownloads by remember { mutableStateOf(false) }
 
-    fun openExternalStream(item: SourceMediaItem, stream: SourceStreamOption) {
+    fun openExternalStream(item: SourceMediaItem, stream: SourceStreamOption, allStreams: List<SourceStreamOption> = emptyList()) {
         val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
         val video = ExternalStreams.register(
             url = stream.url,
@@ -126,6 +127,7 @@ fun SourcesScreen() {
             dislikesText = stream.dislikesText,
             previewThumbnails = stream.previewThumbnails,
             rawTitle = item.rawTitle ?: item.title,
+            altStreams = allStreams,
         )
         app.openVideo(video)
     }
@@ -156,7 +158,7 @@ fun SourcesScreen() {
                 } else {
                     streams.firstOrNull()
                 }
-                if (chosen != null) openExternalStream(item, chosen)
+                if (chosen != null) openExternalStream(item, chosen, streams)
                 else selectedItem = item
             } finally {
                 if (resolvingId == item.id) resolvingId = null
@@ -250,6 +252,11 @@ fun SourcesScreen() {
     val onDeviceList = remember(prefs.sextbEnabled) {
         OnDeviceSources.catalog(includeAdult = prefs.sextbEnabled)
     }
+    LaunchedEffect(prefs.sextbEnabled) {
+        if (onDeviceList.none { it.id == selectedOnDevice }) {
+            selectedOnDevice = onDeviceList.firstOrNull()?.id ?: "moviesmod"
+        }
+    }
 
     PageScaffold(
         title = "Sources",
@@ -258,201 +265,157 @@ fun SourcesScreen() {
         width = PageWidth.Feed,
         largeTitle = false,
         titleTrailing = {
-            ActionPill("Server", null, onClick = { showConfig = true })
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActionPill(
+                    if (downloads.isEmpty()) "Saved" else "Saved (${downloads.size})",
+                    OrielIcons.Download,
+                    onClick = { showDownloads = true },
+                )
+                ActionPill("Server", null, onClick = { showConfig = true })
+            }
         },
     ) {
         item(key = "status") {
             val activeCount = onDeviceList.size
             val s = status
-            val helperLabel = if (s?.online == true) "movie fallback online" else "on-device ready"
-            SheetNote("$activeCount On-Device Sources · $helperLabel · SubtitleCat auto-CC")
+            val helperLabel = if (s?.online == true) "fallback online" else "on-device ready"
+            SheetNote("$activeCount Sources · $helperLabel · SubtitleCat auto-CC in player")
         }
-        item(key = "tabs") {
+        item(key = "ondevice-chips") {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                onDeviceList.forEach { entry ->
+                    ChoiceChip(entry.label, selected = selectedOnDevice == entry.id) {
+                        selectedOnDevice = entry.id
+                        tab = SourceTab.ON_DEVICE
+                        error = null
+                        runLoad {
+                            if (query.isBlank()) OnDeviceSources.loadHome(context, entry.id)
+                            else OnDeviceSources.search(context, entry.id, query.trim())
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "pin-home") {
+            val pinned = selectedOnDevice in prefs.homeFeedSources
+            val label = OnDeviceSources.labelOf(selectedOnDevice)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    if (pinned) "$label is mixed into your Home feed" else "Mix $label videos into Home feed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = quietInk(),
+                    modifier = Modifier.weight(1f),
+                )
+                ActionPill(
+                    if (pinned) "Pinned" else "Pin to Home",
+                    if (pinned) OrielIcons.Check else OrielIcons.Add,
+                    onClick = {
+                        graph.sourcesConfig.update {
+                            val next = if (pinned) it.homeFeedSources - selectedOnDevice else it.homeFeedSources + selectedOnDevice
+                            it.copy(homeFeedSources = next)
+                        }
+                        app.notice(if (pinned) "Removed $label from Home" else "Pinned $label to Home")
+                    },
+                )
+            }
+        }
+        item(key = "search") {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                visibleTabs.forEach { t ->
-                    ChoiceChip(t.label, selected = tab == t) {
-                        tab = t
-                        error = null
-                        when (t) {
-                            SourceTab.ON_DEVICE -> runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
-                            SourceTab.SEXTB -> runLoad {
-                                val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
-                                if (local.isNotEmpty()) local else client.sextbFeed()
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-        }
-        if (tab == SourceTab.ON_DEVICE) {
-            item(key = "ondevice-chips") {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    onDeviceList.forEach { entry ->
-                        ChoiceChip(entry.label, selected = selectedOnDevice == entry.id) {
-                            selectedOnDevice = entry.id
-                            runLoad {
-                                if (query.isBlank()) OnDeviceSources.loadHome(context, entry.id)
-                                else OnDeviceSources.search(context, entry.id, query.trim())
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "pin-home") {
-                val pinned = selectedOnDevice in prefs.homeFeedSources
-                val label = OnDeviceSources.labelOf(selectedOnDevice)
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        if (pinned) "$label is mixed into your Home feed" else "Mix $label videos into Home feed",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = quietInk(),
-                        modifier = Modifier.weight(1f),
-                    )
-                    ActionPill(
-                        if (pinned) "Pinned" else "Pin to Home",
-                        if (pinned) OrielIcons.Check else OrielIcons.Add,
-                        onClick = {
-                            graph.sourcesConfig.update {
-                                val next = if (pinned) it.homeFeedSources - selectedOnDevice else it.homeFeedSources + selectedOnDevice
-                                it.copy(homeFeedSources = next)
-                            }
-                            app.notice(if (pinned) "Removed $label from Home" else "Pinned $label to Home")
-                        },
-                    )
-                }
-            }
-        }
-        if (tab != SourceTab.DOWNLOADS) {
-            item(key = "search") {
-                val hint = when (tab) {
-                    SourceTab.ON_DEVICE -> "Search ${OnDeviceSources.labelOf(selectedOnDevice)}"
-                    SourceTab.SUBTITLES -> "Movie, series, or release code (SubtitleCat)"
-                    SourceTab.SEXTB -> "Search Sextb"
-                    SourceTab.DOWNLOADS -> ""
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SearchField(
-                        value = query,
-                        onValueChange = { query = it },
-                        onSearch = { submitSearch() },
-                        modifier = Modifier.weight(1f),
-                        placeholder = hint,
-                    )
-                    ActionPill("Go", null, onClick = { submitSearch() })
-                }
+                SearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    onSearch = { submitSearch() },
+                    modifier = Modifier.weight(1f),
+                    placeholder = "Search ${OnDeviceSources.labelOf(selectedOnDevice)}",
+                )
+                ActionPill("Go", null, onClick = { submitSearch() })
             }
         }
 
-        when (tab) {
-            SourceTab.DOWNLOADS -> {
-                if (downloads.isEmpty()) {
-                    item(key = "dl-empty") {
-                        Text(
-                            "No downloads yet. Open any stream in Sources and tap Save.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = quietInk(),
-                            modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
-                        )
-                    }
-                } else {
-                    items(downloads, key = { it.videoId }) { dl ->
-                        DownloadRow(
-                            dl = dl,
-                            onPlay = {
-                                val f = File(dl.localFilePath)
-                                if (f.exists()) {
-                                    val video = ExternalStreams.register(
-                                        url = f.toURI().toString(),
-                                        title = dl.title,
-                                        sourceName = "Offline · ${dl.qualityLabel}",
-                                        isHls = dl.localFilePath.endsWith(".m3u8", true),
-                                        thumbnail = dl.thumbnailUrl,
-                                    )
-                                    app.openVideo(video)
-                                } else {
-                                    app.notice("Downloaded file missing")
-                                }
-                            },
-                            onDelete = { downloadsRepo.deleteDownload(dl.videoId, dl.localFilePath) },
+        if (loading) {
+            item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
+            }
+        } else if (error != null) {
+            item(key = "error") {
+                Column(Modifier.fillMaxWidth().padding(PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    ActionPill("Retry", null, onClick = { submitSearch() })
+                }
+            }
+        } else if (items.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    "No items returned yet. Try another query, check 18+ toggle in Server settings, or retry.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = quietInk(),
+                    modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
+                )
+            }
+        } else {
+            items(items, key = { it.id }) { item ->
+                val isSextb = item.provider.contains("sextb", ignoreCase = true)
+                SourceItemRow(
+                    item = item,
+                    loading = resolvingId == item.id,
+                    swipeForTrailer = isSextb,
+                    onClick = { quickPlay(item) },
+                    onMore = { selectedItem = item },
+                    onTrailerSwipe = { quickPlay(item, preferTrailer = true) },
+                )
+            }
+            if (canLoadMore) {
+                item(key = "load-more") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        ActionPill(
+                            if (loadingMore) "Loading…" else "Load more",
+                            null,
+                            onClick = { loadNextPage() },
                         )
                     }
                 }
             }
-            SourceTab.SUBTITLES -> {
-                item(key = "sub-info") {
-                    SheetNote("SubtitleCat only — English subtitles auto-load in the player when opening Sextb, MoviesMod, or OlaMovies videos.")
-                }
-                if (subLoading) {
-                    item(key = "sub-loading") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() } }
-                } else {
-                    items(subResults, key = { "${it.providerId}:${it.id}:${it.downloadUrl}" }) { sub ->
-                        SheetRow(
-                            title = sub.title,
-                            onClick = { app.notice("${sub.languageName} subtitle ready (${sub.providerName})") },
-                            detail = "${sub.languageName} · ${sub.providerName}",
-                        )
-                    }
-                }
-            }
-            else -> {
-                if (loading) {
-                    item(key = "loading") {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { ActivityIndicator() }
-                    }
-                } else if (error != null) {
-                    item(key = "error") {
-                        Column(Modifier.fillMaxWidth().padding(PAGE_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                            ActionPill("Retry", null, onClick = { submitSearch() })
-                        }
-                    }
-                } else if (items.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            "No items returned yet. Try another query, check 18+ toggle in Server settings, or retry.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = quietInk(),
-                            modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
-                        )
-                    }
-                } else {
-                    items(items, key = { it.id }) { item ->
-                        val isSextb = item.provider.contains("sextb", ignoreCase = true)
-                        SourceItemRow(
-                            item = item,
-                            loading = resolvingId == item.id,
-                            swipeForTrailer = isSextb,
-                            onClick = { quickPlay(item) },
-                            onMore = { selectedItem = item },
-                            onTrailerSwipe = { quickPlay(item, preferTrailer = true) },
-                        )
-                    }
-                    if (canLoadMore && (tab == SourceTab.ON_DEVICE || tab == SourceTab.SEXTB)) {
-                        item(key = "load-more") {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                ActionPill(
-                                    if (loadingMore) "Loading…" else "Load more",
-                                    null,
-                                    onClick = { loadNextPage() },
+        }
+    }
+
+    if (showDownloads) {
+        OrielSheet({ showDownloads = false }, scrollable = true) {
+            SheetTitle("Downloads")
+            if (downloads.isEmpty()) {
+                SheetNote("No offline downloads yet. Open ⋯ on any source item and tap Download.")
+            } else {
+                downloads.forEach { dl ->
+                    DownloadRow(
+                        dl = dl,
+                        onPlay = {
+                            showDownloads = false
+                            val f = File(dl.localFilePath)
+                            if (f.exists()) {
+                                val video = ExternalStreams.register(
+                                    url = f.toURI().toString(),
+                                    title = dl.title,
+                                    sourceName = "Offline · ${dl.qualityLabel}",
+                                    isHls = dl.localFilePath.endsWith(".m3u8", true),
+                                    thumbnail = dl.thumbnailUrl,
                                 )
+                                app.openVideo(video)
+                            } else {
+                                app.notice("Downloaded file missing")
                             }
-                        }
-                    }
+                        },
+                        onDelete = { downloadsRepo.deleteDownload(dl.videoId, dl.localFilePath) },
+                    )
                 }
             }
         }
@@ -463,9 +426,9 @@ fun SourcesScreen() {
             SourceItemSheet(
                 item = item,
                 client = client,
-                onPlay = { stream ->
+                onPlay = { stream, all ->
                     selectedItem = null
-                    openExternalStream(item, stream)
+                    openExternalStream(item, stream, all)
                 },
                 onDownload = { stream ->
                     downloadsRepo.enqueueDownload(
@@ -584,7 +547,7 @@ private fun SourceItemRow(
 internal fun ColumnScope.SourceItemSheet(
     item: SourceMediaItem,
     client: MediaServerClient,
-    onPlay: (SourceStreamOption) -> Unit,
+    onPlay: (SourceStreamOption, List<SourceStreamOption>) -> Unit,
     onDownload: (SourceStreamOption) -> Unit,
 ) {
     val context = LocalContext.current
@@ -638,10 +601,14 @@ internal fun ColumnScope.SourceItemSheet(
         else -> {
             SheetLabel("Playable streams (tap Play or row)")
             streams.forEachIndexed { idx, st ->
-                val detail = if (st.isHls) "${st.quality} · HLS" else st.quality
+                val durLabel = st.durationSec?.takeIf { it > 0 }?.let { d ->
+                    val f = app.oriel.util.Format.duration(d.toLong())
+                    if (d <= 300) " · $f (Clip)" else " · $f"
+                }.orEmpty()
+                val detail = (if (st.isHls) "${st.quality} · HLS" else st.quality) + durLabel
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable { onPlay(st) }
+                        .clickable { onPlay(st, streams) }
                         .padding(horizontal = SHEET_GUTTER, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -650,7 +617,7 @@ internal fun ColumnScope.SourceItemSheet(
                         Text(st.server, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(detail, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1)
                     }
-                    ActionPill("Play", OrielIcons.Play, filled = true, onClick = { onPlay(st) })
+                    ActionPill("Play", OrielIcons.Play, filled = true, onClick = { onPlay(st, streams) })
                     ActionPill("", OrielIcons.Download, onClick = { onDownload(st) })
                 }
             }

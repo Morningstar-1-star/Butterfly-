@@ -54,16 +54,24 @@ internal fun TitleBlock(
     video: Video,
     palette: ArtworkPalette,
     description: String? = null,
+    expanded: Boolean? = null,
+    onToggle: (() -> Unit)? = null,
     onOpenAbout: (() -> Unit)? = null,
 ) {
-    val cleanDesc = description?.trim().orEmpty()
+    val cleanDesc = description
+        ?.replace(Regex("""[→\-–>]*\s*Show\s+more\s*>?""", RegexOption.IGNORE_CASE), "")
+        ?.replace(Regex("""\n{3,}"""), "\n\n")
+        ?.trim()
+        .orEmpty()
     val canExpand = cleanDesc.isNotEmpty()
-    var expanded by rememberSaveable(video.id) { mutableStateOf(false) }
-    val chevronRot by animateFloatAsState(if (expanded) 90f else 0f, label = "titleDescChevron")
+    var localExpanded by rememberSaveable(video.id) { mutableStateOf(false) }
+    val isExpanded = expanded ?: localExpanded
+    val toggle = onToggle ?: { localExpanded = !localExpanded }
+    val chevronRot by animateFloatAsState(if (isExpanded) 90f else 0f, label = "titleDescChevron")
     Column(
         Modifier.fillMaxWidth()
             .animateContentSize()
-            .clickable(enabled = canExpand) { expanded = !expanded }
+            .clickable(enabled = canExpand) { toggle() }
             .padding(horizontal = PAGE_GUTTER)
             .padding(top = 16.dp, bottom = 6.dp),
     ) {
@@ -73,24 +81,24 @@ internal fun TitleBlock(
                     video.title,
                     style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
                     color = palette.onBackground,
-                    maxLines = if (expanded) 6 else 3,
+                    maxLines = if (isExpanded) 6 else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
                 if (canExpand) {
                     Icon(
                         OrielIcons.Chevron,
-                        contentDescription = if (expanded) "Hide description" else "Show description",
+                        contentDescription = if (isExpanded) "Hide description" else "Show description",
                         tint = palette.onBackground.copy(alpha = QUIET),
                         modifier = Modifier.padding(start = 8.dp, top = 7.dp).size(13.dp)
                             .graphicsLayer { rotationZ = chevronRot },
                     )
                 }
             }
-            AnimatedVisibility(visible = expanded && canExpand) {
+            AnimatedVisibility(visible = isExpanded && canExpand) {
                 Column(
                     Modifier.fillMaxWidth()
-                        .padding(top = 10.dp)
+                        .padding(top = 10.dp, bottom = 6.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(palette.onBackground.copy(alpha = 0.08f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -108,7 +116,7 @@ internal fun TitleBlock(
                             modifier = Modifier.padding(top = 10.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onOpenAbout() }
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 3.dp, horizontal = 2.dp),
                         )
                     }
                 }

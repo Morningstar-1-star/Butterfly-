@@ -220,6 +220,7 @@ object HomeSourceMixer {
             dislikesText = best.dislikesText,
             previewThumbnails = best.previewThumbnails,
             rawTitle = ref.rawTitle ?: ref.title,
+            altStreams = streams,
         )
         resolvedVideos[videoId] = extVideo
         extVideo

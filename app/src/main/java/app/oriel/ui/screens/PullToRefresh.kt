@@ -99,9 +99,19 @@ internal fun IosPullToRefresh(refreshing: Boolean, onRefresh: () -> Unit, spinne
         if (refreshing && !reduce && !drop.snapped) drop.snap(this, offset() / density.density)
         if (!refreshing && drop.snapped) drop.finish(this)
     }
+    // Safety auto-release: if the drop snapped past threshold (e.g. skipped/instant sync) and refreshing stayed false, finish cleanly.
+    LaunchedEffect(drop.snapped, refreshing) {
+        if (drop.snapped && !refreshing) {
+            kotlinx.coroutines.delay(350L)
+            if (drop.snapped && !loading) drop.finish(this)
+        }
+    }
     // Pulled back without letting it refresh: the drop goes back to hanging.
     LaunchedEffect(state) {
         snapshotFlow { state.distanceFraction <= 0f }.distinctUntilChanged().filter { it }.collect { if (!loading && drop.snapped && !drop.finishing) drop.reset() }
+    }
+    androidx.compose.runtime.DisposableEffect(drop) {
+        onDispose { drop.reset() }
     }
     // A page that starts under the status bar still shows the indicator below it.
     val top = maxOf(spinnerTop, WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp)

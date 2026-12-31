@@ -3,6 +3,8 @@ package app.oriel.ui.player
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
+import android.view.TextureView
+import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +45,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.oriel.core.Storyboard
+import app.oriel.graph
+import app.oriel.sources.ExternalStreams
 import app.oriel.util.Format
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
@@ -60,10 +78,10 @@ import kotlinx.coroutines.withContext
 /**
  * The frame under the finger while scrubbing, supporting:
  *  1. YouTube storyboard sprite sheets
- *  2. External source `previewThumbnails` frame sequences (with last-frame hold so drags never flash)
- *  3. Real video frame extraction via throttled `MediaMetadataRetriever` for external HTTP streams
- *     (cached per 3s bucket so drags stay buttery; safely skips incompatible hosts)
- *  4. Poster thumbnail fallback while the frame decodes, with liquid-glass timestamp + jump delta pill.
+ *  2. External source `previewThumbnails` frame sequences
+ *  3. Real exact-timestamp video frames via an ephemeral muted, audio-disabled, lowest-rung ExoPlayer
+ *     created ONLY while dragging the seekbar (supports HLS `.m3u8` + MP4 with full DoH/headers/TLS bypass)
+ *  4. Fast progressive `MediaMetadataRetriever` fallback & poster cover until the first frame lands.
  */
 @Composable
 fun ScrubPreview(
@@ -78,6 +96,7 @@ fun ScrubPreview(
     originMs: Long = 0L,
     streamUrl: String? = null,
     streamHeaders: Map<String, String> = emptyMap(),
+    videoId: String? = null,
 ) {
     val ms = positionMs()
     val title = chapter()
@@ -85,6 +104,7 @@ fun ScrubPreview(
     val shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f)
     val shape = RoundedCornerShape(12.dp)
     val deltaMs = ms - originMs
+    val isExternal = ExternalStreams.isExternalId(videoId)
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         when {
@@ -150,6 +170,16 @@ fun ScrubPreview(
                 }
                 Spacer(Modifier.height(6.dp))
             }
+            isExternal && videoId != null -> {
+                LiveExternalScrubBox(
+                    videoId = videoId,
+                    ms = ms,
+                    width = width,
+                    fallbackThumbnail = fallbackThumbnail,
+                    shape = shape,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
             !streamUrl.isNullOrBlank() || !fallbackThumbnail.isNullOrBlank() -> {
                 val liveFrame = rememberVideoFrame(streamUrl, streamHeaders, ms)
                 val fallbackBmp = fallbackThumbnail?.takeIf { it.isNotBlank() }?.let { rememberSheet(it) }
@@ -171,9 +201,6 @@ fun ScrubPreview(
                                 filterQuality = FilterQuality.Medium,
                             )
                         }
-                    }
-                    if (liveFrame == null && lastLive[0] == null && fallbackBmp != null) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -215,6 +242,115 @@ fun ScrubPreview(
     }
 }
 
+/**
+ * Ephemeral muted preview ExoPlayer created strictly while the user drags the seekbar on any
+ * external video (HLS `.m3u8` or MP4), picking the lowest video rung with audio disabled so
+ * frame previews match the exact timestamp over the app's DoH / header / TLS-routing stack.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun LiveExternalScrubBox(
+    videoId: String,
+    ms: Long,
+    width: Dp,
+    fallbackThumbnail: String?,
+    shape: RoundedCornerShape,
+) {
+    val context = LocalContext.current
+    val token = remember(videoId) { ExternalStreams.tokenOf(videoId) }
+    val entry = remember(token) { ExternalStreams.lookup(token) }
+    val fallbackBmp = fallbackThumbnail?.takeIf { it.isNotBlank() }?.let { rememberSheet(it) }
+    var hasFrame by remember(videoId) { mutableStateOf(false) }
+
+    val previewPlayer = remember(videoId, entry?.url) {
+        entry ?: return@remember null
+        val selector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .setMaxVideoSize(320, 180)
+                .setForceLowestBitrate(true)
+                .build()
+        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(500, 2_500, 80, 150)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val dataSources = context.graph.externalDataSources
+        val kind = if (entry.isHls) ExternalStreams.KIND_HLS else ExternalStreams.KIND_PROGRESSIVE
+        val uri = "${ExternalStreams.URI_SCHEME}://$kind/$token".toUri()
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .apply { if (entry.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+            .build()
+        val source = if (entry.isHls) {
+            HlsMediaSource.Factory(dataSources).setAllowChunklessPreparation(true).createMediaSource(mediaItem)
+        } else {
+            ProgressiveMediaSource.Factory(dataSources).createMediaSource(mediaItem)
+        }
+        ExoPlayer.Builder(context)
+            .setTrackSelector(selector)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                volume = 0f
+                playWhenReady = false
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                setMediaSource(source, ms.coerceAtLeast(0L))
+                prepare()
+            }
+    }
+
+    DisposableEffect(previewPlayer) {
+        val p = previewPlayer ?: return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hasFrame = true
+            }
+        }
+        p.addListener(listener)
+        onDispose {
+            p.removeListener(listener)
+            p.release()
+        }
+    }
+
+    val bucketMs = (ms / 1_000L) * 1_000L
+    LaunchedEffect(previewPlayer, bucketMs) {
+        val p = previewPlayer ?: return@LaunchedEffect
+        delay(80L)
+        p.seekTo(bucketMs.coerceAtLeast(0L))
+    }
+
+    Box(
+        Modifier
+            .width(width)
+            .aspectRatio(16f / 9f)
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.6f))
+            .border(1.1.dp, Color.White.copy(alpha = 0.78f), shape),
+    ) {
+        if (!hasFrame && fallbackBmp != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawImage(
+                    fallbackBmp,
+                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+        if (previewPlayer != null) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv -> previewPlayer.setVideoTextureView(tv) }
+                },
+                update = { tv -> previewPlayer.setVideoTextureView(tv) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
 /** Decoded sheets, kept few: one is ~1.4 MB as pixels, and a scrub rarely spans more than a handful. */
 private val sheets = LruCache<String, ImageBitmap>(12)
 /** Cached extracted video frames keyed by `url|bucketMs` (3s granularity). */
@@ -231,7 +367,6 @@ private fun rememberVideoFrame(url: String?, headers: Map<String, String>, ms: L
             bmp = it
             return@LaunchedEffect
         }
-        // Throttle fast drags so we only open one MediaMetadataRetriever when the finger settles briefly.
         delay(110L)
         val extracted = withContext(Dispatchers.IO) {
             val mmr = MediaMetadataRetriever()

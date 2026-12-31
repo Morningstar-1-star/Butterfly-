@@ -81,6 +81,7 @@ fun PlayerSettingsSheet(app: AppState, onDismiss: () -> Unit, onPip: () -> Unit)
         if (!isLive) {
             SpeedSetting(app.connection, short)
             QualitySetting(app.connection, picture, short)
+            ServerRow(app, line = true)
         }
         CaptionsRow(app, line = !isLive)
         SoundRow(app.connection)
@@ -141,6 +142,58 @@ private fun QualitySetting(connection: PlayerConnection, picture: Picture, short
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(inset), Arrangement.spacedBy(8.dp)) {
         ChoiceChip("Auto", picture.chosen == null && !audioOnly) { choose(null) }
         picture.heights.forEach { h -> ChoiceChip(if (h >= 2160) "4K" else "${h}p", picture.chosen == h && !audioOnly) { choose(h) } }
+    }
+}
+
+@Composable
+private fun ServerRow(app: AppState, line: Boolean) {
+    val watch by app.watch.state.collectAsState()
+    val video = watch.video ?: return
+    if (!ExternalStreams.isExternalId(video.id)) return
+    val entry = remember(video.id) { ExternalStreams.lookup(ExternalStreams.tokenOf(video.id)) } ?: return
+    if (entry.altStreams.size <= 1) return
+    val open = LocalUnfolded.current
+    val currentLabel = entry.sourceName.substringBefore(" ·").ifBlank { "Auto" }
+    SheetUnfold("Server", currentLabel, line = line, icon = OrielIcons.Globe) {
+        ChipFlow {
+            entry.altStreams.forEach { st ->
+                val isCurrent = st.url == entry.url
+                val durText = st.durationSec?.takeIf { it > 0 }?.let { d ->
+                    val label = Format.duration(d.toLong())
+                    if (d <= 300) " · $label (Clip)" else " · $label"
+                }.orEmpty()
+                ChoiceChip("${st.server} · ${st.quality}$durText", selected = isCurrent) {
+                    open.value = null
+                    if (!isCurrent) {
+                        val switched = ExternalStreams.register(
+                            url = st.url,
+                            title = entry.title,
+                            sourceName = "${st.server} · ${st.quality}",
+                            isHls = st.isHls,
+                            headers = st.headers,
+                            thumbnail = entry.thumbnail,
+                            audioUrl = st.audioUrl,
+                            providerId = entry.providerId,
+                            sourceLink = entry.sourceLink,
+                            channelName = st.channelName ?: entry.channelName,
+                            channelAvatar = st.channelAvatar ?: entry.channelAvatar,
+                            description = st.description ?: entry.description,
+                            viewsText = st.viewsText ?: entry.viewsText,
+                            likesText = st.likesText ?: entry.likesText,
+                            publishedText = st.publishedText ?: entry.publishedText,
+                            durationSec = st.durationSec ?: entry.durationSec,
+                            tags = st.tags.ifEmpty { entry.tags },
+                            cast = st.cast.ifEmpty { entry.cast },
+                            dislikesText = st.dislikesText ?: entry.dislikesText,
+                            previewThumbnails = st.previewThumbnails.ifEmpty { entry.previewThumbnails },
+                            rawTitle = entry.rawTitle,
+                            altStreams = entry.altStreams,
+                        )
+                        app.openVideo(switched)
+                    }
+                }
+            }
+        }
     }
 }
 

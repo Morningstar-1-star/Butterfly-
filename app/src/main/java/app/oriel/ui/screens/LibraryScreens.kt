@@ -1,5 +1,6 @@
 package app.oriel.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -118,6 +119,7 @@ private fun VideoListScreen(title: String, videos: List<Video>, empty: String, e
 fun WatchLaterScreen() {
     val videos by LocalAppState.current.graph.library.state.collectSlice { it.watchLater }
     var selectedTag by rememberSaveable { mutableStateOf("All") }
+    var selectedSubTag by rememberSaveable { mutableStateOf("All") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var index by remember { mutableStateOf<VideoTagClassifier.Index?>(null) }
     var filtered by remember { mutableStateOf(videos) }
@@ -126,16 +128,17 @@ fun WatchLaterScreen() {
         val built = withContext(Dispatchers.Default) { VideoTagClassifier.Index(videos.distinctBy { it.id }) }
         index = built
     }
-    LaunchedEffect(index, videos, selectedTag, searchQuery) {
+    LaunchedEffect(index, videos, selectedTag, selectedSubTag, searchQuery) {
         val currentIdx = index
         filtered = if (currentIdx != null) {
-            withContext(Dispatchers.Default) { currentIdx.filter(selectedTag, searchQuery) }
+            withContext(Dispatchers.Default) { currentIdx.filter(selectedTag, searchQuery, selectedSubTag) }
         } else {
             videos.distinctBy { it.id }
         }
     }
 
     val tags = index?.filterTags.orEmpty()
+    val subTags = remember(index, selectedTag) { index?.subTagsFor(selectedTag).orEmpty() }
     val app = LocalAppState.current
     val context = remember { QueueContext(title = "Watch later") }
     val shown = filtered
@@ -157,12 +160,27 @@ fun WatchLaterScreen() {
                 }
                 if (tags.size > 1) {
                     item(key = "wl-tags", contentType = "tags") {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            tags.forEach { tag ->
-                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                        androidx.compose.foundation.layout.Column {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                tags.forEach { tag ->
+                                    ChoiceChip(tag, selected = selectedTag == tag) {
+                                        selectedTag = tag
+                                        selectedSubTag = "All"
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(visible = subTags.size > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP).padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    subTags.forEach { sub ->
+                                        ChoiceChip(sub, selected = selectedSubTag == sub) { selectedSubTag = sub }
+                                    }
+                                }
                             }
                         }
                     }

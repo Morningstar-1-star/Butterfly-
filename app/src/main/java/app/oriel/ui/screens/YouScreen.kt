@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,6 +116,31 @@ fun YouScreen() {
             unseen = if (!signedIn) 0 else withContext(Dispatchers.IO) { runCatching { graph.notifications.unseen() }.getOrDefault(0) }
         }
     }
+    // Fetch synced YouTube playlists summary so the You tile matches the Playlists screen immediately.
+    var remotePlaylistCount by remember(profile.id) { mutableIntStateOf(0) }
+    var remotePlaylistThumbs by remember(profile.id) { mutableStateOf<List<String?>>(emptyList()) }
+    LaunchedEffect(signedIn, profile.id, syncing) {
+        if (!signedIn) {
+            remotePlaylistCount = 0
+            remotePlaylistThumbs = emptyList()
+            return@LaunchedEffect
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            val primary = runCatching { graph.yt.browse(app.oriel.core.YouTube.PLAYLISTS, fresh = false) }.getOrNull()
+            val primaryLists = primary?.shelves?.flatMap { it.items }?.filterIsInstance<app.oriel.core.model.Playlist>().orEmpty()
+            val resolved = if (primaryLists.isNotEmpty()) primaryLists else {
+                runCatching { graph.yt.browse(app.oriel.core.YouTube.LIBRARY, fresh = false) }.getOrNull()
+                    ?.shelves?.flatMap { it.items }?.filterIsInstance<app.oriel.core.model.Playlist>().orEmpty()
+            }
+            resolved.distinctBy { it.id }
+        }
+        remotePlaylistCount = fetched.size
+        remotePlaylistThumbs = fetched.mapNotNull { it.thumbnail }.take(3)
+    }
+    val totalPlaylistCount = maxOf(library.playlistCount, remotePlaylistCount)
+    val playlistFanThumbs = remember(library.playlists, remotePlaylistThumbs) {
+        (library.playlists + remotePlaylistThumbs).filterNotNull().distinct().take(3)
+    }
     val mosaic = rememberMosaic("you")
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
     val queued = remember(queue) { queue.map { Thumbnails.of(it.video, 240) } }
@@ -149,7 +175,7 @@ fun YouScreen() {
                         KeptTile("Liked", held(library.likedCount, "video"), library.liked.map(::small)) { app.navigate(LikedRoute) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(FEED_GAP)) {
-                        KeptTile("Playlists", held(library.playlistCount, "playlist"), library.playlists) { app.navigate(PlaylistsRoute) }
+                        KeptTile("Playlists", held(totalPlaylistCount, "playlist"), playlistFanThumbs) { app.navigate(PlaylistsRoute) }
                         KeptTile("Channels", if (library.channelCount == 0) "None yet" else "${library.channelCount} followed", library.channels, round = true) { app.navigate(ChannelsRoute) }
                         KeptTile("Queue", held(queue.size, "video"), queued) { app.navigate(QueueRoute) }
                     }

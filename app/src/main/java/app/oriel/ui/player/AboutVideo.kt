@@ -73,8 +73,12 @@ import kotlinx.coroutines.launch
  * thing its author says of it. A tap opens the whole of it ([AboutPanel]).
  */
 @Composable
-internal fun AboutLines(video: Video, page: WatchPage?, palette: ArtworkPalette, modifier: Modifier, onClick: () -> Unit) {
-    val lead = remember(page?.description) { lead(page?.description.orEmpty()) }
+internal fun AboutLines(video: Video, page: WatchPage?, palette: ArtworkPalette, modifier: Modifier, hideLead: Boolean = false, onClick: () -> Unit) {
+    val lead = remember(page?.description) {
+        lead(page?.description.orEmpty())
+            .replace(Regex("""[→\-–>]*\s*Show\s+more\s*>?""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
     val ink = palette.onBackground
     Column(
         Modifier.fillMaxWidth().then(modifier).clickable(null, CardPress, enabled = page != null, onClickLabel = "Open the description", onClick = onClick)
@@ -95,7 +99,7 @@ internal fun AboutLines(video: Video, page: WatchPage?, palette: ArtworkPalette,
         if (page == null) {
             SkeletonLine(0.95f, height = 11.dp, modifier = Modifier.padding(top = 10.dp))
             SkeletonLine(0.6f, height = 11.dp, modifier = Modifier.padding(top = 8.dp))
-        } else if (lead.isNotEmpty()) {
+        } else if (!hideLead && lead.isNotEmpty()) {
             Text(
                 lead, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp), color = ink.copy(alpha = QUIET),
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),

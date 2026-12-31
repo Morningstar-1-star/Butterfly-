@@ -235,10 +235,64 @@ object OnDeviceSources {
                 }
             }.getOrNull()
 
-            val options = sd?.toStreamOptions(labelOf(pid)).orEmpty()
+            val rawOptions = sd?.toStreamOptions(labelOf(pid)).orEmpty()
+            // For Sextb, probe HLS playlist durations briefly so short ~2-min preview clips never beat full-length servers.
+            val options = if (pid == "sextb" && rawOptions.size > 1) {
+                prioritizeFullLengthStreams(rawOptions)
+            } else rawOptions
             if (options.isNotEmpty()) streamCache[cacheKey] = now to options
             options
         }
+
+    private suspend fun prioritizeFullLengthStreams(options: List<SourceStreamOption>): List<SourceStreamOption> = coroutineScope {
+        val probed = options.mapIndexed { idx, opt ->
+            async {
+                val dur = if (idx < 5 && opt.isHls) {
+                    withTimeoutOrNull(2_400L) { probeHlsDurationSec(opt.url, opt.headers) }
+                } else null
+                opt.copy(durationSec = dur ?: opt.durationSec)
+            }
+        }.awaitAll()
+        probed.sortedWith(
+            compareBy<SourceStreamOption> { opt ->
+                val low = "${opt.url} ${opt.server} ${opt.quality}".lowercase()
+                val isShortClip = opt.durationSec != null && opt.durationSec in 1..300
+                when {
+                    low.contains("trailer") || low.contains("preview") || low.contains("sample") -> 2
+                    isShortClip -> 1
+                    else -> 0
+                }
+            }.thenByDescending { it.durationSec ?: 0 }
+                .thenBy { opt -> if (opt.server.contains("f4", ignoreCase = true)) 1 else 0 }
+                .thenByDescending { it.isHls }
+        )
+    }
+
+    private fun probeHlsDurationSec(url: String, headers: Map<String, String>): Int? = runCatching {
+        val client = com.example.util.NetworkManager.scraperClient
+        fun fetch(target: String): String? {
+            val req = okhttp3.Request.Builder().url(target).apply {
+                headers.forEach { (k, v) -> if (!k.equals("X-Butterfly-Tls-Mode", ignoreCase = true)) header(k, v) }
+            }.build()
+            return client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        }
+        var body = fetch(url) ?: return null
+        if (body.contains("#EXT-X-STREAM-INF")) {
+            val childLine = body.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+            val childUrl = if (childLine.startsWith("http")) childLine else java.net.URI(url).resolve(childLine).toString()
+            body = fetch(childUrl) ?: return null
+        }
+        var total = 0.0
+        for (line in body.lineSequence()) {
+            if (line.startsWith("#EXTINF:")) {
+                val sec = line.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull()
+                if (sec != null && sec > 0.0) total += sec
+            }
+        }
+        total.toInt().takeIf { it > 0 }
+    }.getOrNull()
 
     private fun VideoItem.toSourceItem(providerId: String): SourceMediaItem {
         val pid = providerId.lowercase()
@@ -313,6 +367,14 @@ object OnDeviceSources {
                     opt.qualityLabel.contains("720") -> 3
                     opt.qualityLabel.contains("480") -> 2
                     opt.qualityLabel.contains("2160") || opt.qualityLabel.contains("4k", true) -> 3
+                    else -> 1
+                }
+            }.thenByDescending { opt ->
+                val srv = opt.sourceName.lowercase()
+                when {
+                    srv.contains("st") || srv.contains("sw") -> 3
+                    srv.contains("dd") || srv.contains("fl") -> 2
+                    srv.contains("f4") -> 0
                     else -> 1
                 }
             }.thenByDescending { it.isMuxed }

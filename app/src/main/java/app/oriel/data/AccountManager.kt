@@ -359,7 +359,10 @@ class AccountManager(
         val work = scope.async(Dispatchers.IO) { syncNow() }
         syncWork = work
         return try {
-            work.await()
+            kotlinx.coroutines.withTimeoutOrNull(25_000L) { work.await() } ?: run {
+                work.cancel()
+                SyncResult.FAILED
+            }
         } catch (e: CancellationException) {
             // Cancelled by a switch, not by the caller: the caller only hears it was skipped.
             if (!currentCoroutineContext().isActive) throw e

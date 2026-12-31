@@ -167,17 +167,18 @@ object SextbResolver {
         if (btnPlayers.isNotEmpty()) {
             Log.d(TAG, "SEXТB resolver: Found ${btnPlayers.size} player buttons in details page (filmId=$globalFilmId, hasToken=${currentPt.isNotBlank() && currentPk.isNotBlank()})")
             val seenEpisodes = mutableSetOf<String>()
-            // Prefer full main server buttons over VIP login buttons and trailer/preview buttons.
+            // Prefer full-length main servers (ST/SW/DD/FL) ahead of F4 (which often serves short ~2m previews),
+            // and keep VIP/trailer/preview buttons strictly last.
             val orderedButtons = btnPlayers.sortedBy { btn ->
                 val text = "${btn.text()} ${btn.attr("class")} ${btn.attr("data-type")} ${btn.attr("title")}".lowercase()
                 when {
                     text.contains("trailer") || text.contains("preview") || text.contains("sample") -> 99
                     text.contains("vip") -> 50
-                    text.contains("f4") -> 0
-                    text.contains("st") || text.contains("stb") -> 1
-                    text.contains("sw") -> 2
-                    text.contains("dd") -> 3
-                    text.contains("fl") -> 4
+                    text.contains("st") || text.contains("stb") -> 0
+                    text.contains("sw") -> 1
+                    text.contains("dd") -> 2
+                    text.contains("fl") -> 3
+                    text.contains("f4") -> 4
                     else -> 5
                 }
             }
@@ -216,7 +217,7 @@ object SextbResolver {
                     val low = "${src.url} ${src.sourceName} ${src.quality}".lowercase()
                     !low.contains("trailer") && !low.contains("preview") && !low.contains("sample")
                 }
-                if (successfulButtons >= 3 || (nonTrailerCount >= 2 && System.currentTimeMillis() - startTime > 4_000L) || System.currentTimeMillis() - startTime > 12_000L) {
+                if (successfulButtons >= 4 || (nonTrailerCount >= 3 && System.currentTimeMillis() - startTime > 4_000L) || System.currentTimeMillis() - startTime > 14_000L) {
                     break
                 }
             }

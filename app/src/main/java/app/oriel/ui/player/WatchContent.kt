@@ -228,6 +228,7 @@ private fun WatchList(
     val page = state.page
     val playlist = page?.playlist
     var playlistOpen by rememberSaveable(playlist?.id) { mutableStateOf(false) }
+    var titleDescOpen by rememberSaveable(video.id) { mutableStateOf(false) }
     val current by app.connection.current.collectAsState()
     // Wide screens list what's next as rows: a full-width card would be huge.
     val rows = LocalWindowLayout.current.wide
@@ -235,9 +236,23 @@ private fun WatchList(
     val mosaic = remember(video.id) { Mosaic() }
     val clear = TAB_BAR_HEIGHT + floatingBarInsets.asPaddingValues().calculateBottomPadding() + (if (hasMiniQueue) 84.dp else 24.dp)
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().newPage(video.id), contentPadding = PaddingValues(bottom = clear)) {
-        item(key = "title") { TitleBlock(video, palette, description = page?.description, onOpenAbout = { onOpen("about") }) }
+        item(key = "title") {
+            TitleBlock(
+                video, palette,
+                description = page?.description,
+                expanded = titleDescOpen,
+                onToggle = { titleDescOpen = !titleDescOpen },
+                onOpenAbout = { onOpen("about") },
+            )
+        }
         item(key = "channel") { ChannelLine(app, video, page?.subscribersText, palette) }
-        item(key = "about") { AboutLines(video, page, palette, Modifier.onPlaced { onCard("about", it) }) { onOpen("about") } }
+        item(key = "about") {
+            AboutLines(
+                video, page, palette,
+                Modifier.onPlaced { onCard("about", it) },
+                hideLead = titleDescOpen || !page?.description.isNullOrBlank(),
+            ) { onOpen("about") }
+        }
         if (page != null && page.chapters.size > 1) item(key = "chapters") { ChapterStrip(app, page.chapters, palette) }
         if (page?.commentTeaser != null) item(key = "comments") { CommentsTeaser(page, palette, Modifier.onPlaced { onCard("comments", it) }) { onOpen("comments") } }
         if (playlist != null) playlistPanelItems(app, playlist, current?.id, playlistOpen, { playlistOpen = !playlistOpen }, palette)

@@ -275,6 +275,7 @@ private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modi
             originMs = scrub.fromMs,
             streamUrl = extEntry?.url,
             streamHeaders = extEntry?.headers.orEmpty(),
+            videoId = watch.video?.id,
         )
         if (scrub.fine) Text(
             "Fine", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black,
