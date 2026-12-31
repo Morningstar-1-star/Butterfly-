@@ -55,6 +55,8 @@ import app.oriel.core.model.Playlist
 import app.oriel.core.model.Post
 import app.oriel.core.model.Video
 import app.oriel.ui.LocalAppState
+import app.oriel.ui.player.CommentList
+import app.oriel.ui.player.CommentsModel
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.theme.CardPress
@@ -327,12 +329,12 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
         if (commentsOpen && post.commentsToken != null) {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             val postModel = remember(post.id) {
-                app.oriel.ui.player.CommentsModel(app.graph.yt, scope).also { it.load(post.commentsToken) }
+                CommentsModel(app.graph.yt, scope).also { it.load(post.commentsToken) }
             }
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             OrielSheet({ commentsOpen = false }, scrollable = false, maxHeight = 620.dp) {
                 SheetTitle("Post comments")
-                app.oriel.ui.player.CommentList(app, postModel, list, creator = post.author?.name)
+                CommentList(app, postModel, list, creator = post.author?.name)
             }
         }
     }

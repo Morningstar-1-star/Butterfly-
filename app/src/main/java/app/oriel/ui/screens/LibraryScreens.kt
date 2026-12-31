@@ -33,6 +33,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.oriel.AppGraph
 import app.oriel.core.Topic
 import app.oriel.core.YouTube
+import app.oriel.core.model.Feed
 import app.oriel.core.model.Playlist
 import app.oriel.core.model.Video
 import app.oriel.data.WatchEntry
@@ -369,7 +370,7 @@ fun PlaylistsScreen() {
             val primary = runCatching { graph.yt.browse(YouTube.PLAYLISTS, fresh = fresh) }.getOrNull()
             val primaryLists = primary?.shelves?.flatMap { it.items }?.filterIsInstance<Playlist>().orEmpty()
             if (primary != null && primaryLists.isNotEmpty()) primary
-            else runCatching { graph.yt.browse(YouTube.LIBRARY, fresh = fresh) }.getOrNull() ?: primary ?: app.oriel.core.model.Feed()
+            else runCatching { graph.yt.browse(YouTube.LIBRARY, fresh = fresh) }.getOrNull() ?: primary ?: Feed()
         }, maxAgeMs = 5 * 60_000L)
     } else null
     val remoteState = remote?.state?.collectAsState()?.value
