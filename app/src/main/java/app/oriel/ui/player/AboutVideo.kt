@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.oriel.core.model.Video
 import app.oriel.core.model.WatchPage
+import app.oriel.sources.ExternalStreams
 import app.oriel.ui.AppState
 import app.oriel.ui.components.ActionPill
 import app.oriel.ui.components.ActivityIndicator
@@ -111,8 +112,8 @@ internal fun AboutPanel(app: AppState, video: Video, page: WatchPage, list: Lazy
     LaunchedEffect(video.id) { app.watch.wantExtras() }
     val captions by app.watch.captions.collectAsState()
     val extEntry = remember(video.id) {
-        if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
-            app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(video.id))
+        if (ExternalStreams.isExternalId(video.id)) {
+            ExternalStreams.lookup(ExternalStreams.tokenOf(video.id))
         } else null
     }
     val parts = remember(page.description, page.chapters.isEmpty()) { page.blurb() }

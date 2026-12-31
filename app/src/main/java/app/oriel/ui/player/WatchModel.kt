@@ -322,7 +322,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                     val best = results.firstOrNull { it.languageCode.startsWith("en", ignoreCase = true) }
                         ?: results.firstOrNull()
                         ?: return@runCatching null
-                    val content = plugin.fetchContent(best).getOrNull()?.takeIf { it.isNotBlank() }
+                    val content = plugin.fetchContent(best)?.takeIf { it.isNotBlank() }
                         ?: return@runCatching null
                     val cues = com.example.subtitles.SubtitleParser.parse(content, best.format)
                         .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }

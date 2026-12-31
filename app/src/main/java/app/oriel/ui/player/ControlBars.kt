@@ -53,6 +53,7 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import app.oriel.core.model.Chapter
 import app.oriel.playback.PlayerConnection
+import app.oriel.sources.ExternalStreams
 import app.oriel.ui.AppState
 import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.Glyphs
@@ -251,8 +252,8 @@ private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modi
     val duration by app.connection.duration.collectAsState()
     val extEntry = remember(watch.video?.id) {
         val vid = watch.video?.id
-        if (app.oriel.sources.ExternalStreams.isExternalId(vid)) {
-            app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(vid!!))
+        if (ExternalStreams.isExternalId(vid)) {
+            ExternalStreams.lookup(ExternalStreams.tokenOf(vid!!))
         } else null
     }
     Column(
