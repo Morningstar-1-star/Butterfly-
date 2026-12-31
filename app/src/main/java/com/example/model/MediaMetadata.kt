@@ -62,7 +62,7 @@ data class MediaMetadata(
         return VideoItem(
             id = id,
             title = title,
-            uploaderName = studio ?: director ?: providerSource.ifBlank { "Butterfly Media" },
+            uploaderName = studio ?: director ?: providerSource.ifBlank { "Elio Media" },
             uploaderUrl = detailUrl,
             uploaderAvatarUrl = cast.firstOrNull()?.avatarUrl,
             durationSeconds = durationSeconds ?: ((durationMinutes ?: 0) * 60L),

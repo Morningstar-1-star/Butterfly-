@@ -637,7 +637,7 @@ class PlaybackService : MediaLibraryService() {
         // Android Auto and other media browsers: liked videos and history, as sound.
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
             if (!canBrowse(session, browser)) Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
-            else Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Butterfly"), params))
+            else Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Elio"), params))
 
         override fun onGetChildren(
             session: MediaLibrarySession,

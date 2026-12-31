@@ -46,7 +46,7 @@ sealed interface UpdateStep {
 enum class UpdateProblem(val title: String, val detail: String) {
     CONNECTION("The download didn't finish", "Check your connection and try again."),
     REFUSED("GitHub didn't send the update", "It may be busy. Try again in a few minutes."),
-    UNVERIFIED("This update couldn't be verified", "The file isn't the one Butterfly published, so nothing was installed. You can get Butterfly from GitHub instead."),
+    UNVERIFIED("This update couldn't be verified", "The file isn't the one Elio published, so nothing was installed. You can get Elio from GitHub instead."),
     SPACE("There isn't enough space", "Free some up on this phone, then try again."),
     INSTALL("Android couldn't install the update", "Nothing was changed. Try again, or get it from GitHub."),
 }
@@ -265,7 +265,7 @@ class Updates private constructor(context: Context, private val inspector: Packa
             if (found == null || apk == null) {
                 clearAvailable()
                 _state.update { it.copy(lastChecked = now) }
-                if (manual) _notices.tryEmit(UpdateNotice("Butterfly is up to date"))
+                if (manual) _notices.tryEmit(UpdateNotice("Elio is up to date"))
                 return
             }
             prefs.edit { putString(KEY_AVAILABLE, json.encodeToString(Release.serializer(), found)) }
@@ -312,7 +312,7 @@ class Updates private constructor(context: Context, private val inspector: Packa
         }
         updated?.let { v ->
             prefs.edit { remove(KEY_INSTALLING) }
-            if (v == current.toString()) _notices.tryEmit(UpdateNotice("Butterfly is updated to $v", news = true))
+            if (v == current.toString()) _notices.tryEmit(UpdateNotice("Elio is updated to $v", news = true))
         }
     }
 

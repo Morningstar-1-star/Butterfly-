@@ -307,7 +307,7 @@ fun HistoryScreen() {
     val watched = remember(history) { history.map { it.video }.distinctBy { it.id } }
 
     fun clear() {
-        app.alert = AlertSpec("Clear watch history?", "This clears what Butterfly remembers on this device, and resume positions.", listOf(
+        app.alert = AlertSpec("Clear watch history?", "This clears what Elio remembers on this device, and resume positions.", listOf(
             AlertAction("Cancel"),
             AlertAction("Clear", destructive = true) { graph.library.clearHistory() },
         ))

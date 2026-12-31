@@ -178,7 +178,7 @@ private fun GifCommentSheet(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var customUrl by remember { mutableStateOf("") }
     OrielSheet(onDismiss, scrollable = true) {
         SheetTitle("Add a GIF")
-        SheetNote("YouTube's API blocks direct binary GIF uploads from third-party clients, so GIFs are attached as previewable links in Butterfly.")
+        SheetNote("YouTube's API blocks direct binary GIF uploads from third-party clients, so GIFs are attached as previewable links in Elio.")
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -11,7 +11,7 @@ data class SubtitlePluginInfo(
     val id: String,
     val name: String,
     val description: String,
-    val author: String = "Butterfly Core",
+    val author: String = "Elio Core",
     val version: String = "1.0.0",
     val requiresApiKey: Boolean = false,
     val apiKeyHelpUrl: String? = null,

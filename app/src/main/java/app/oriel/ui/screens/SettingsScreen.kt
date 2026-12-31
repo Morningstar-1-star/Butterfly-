@@ -65,7 +65,7 @@ import java.util.Locale
 /** Settings' sheets, each opened from its tile. */
 enum class SettingsSection(val title: String) {
     QUALITY("Quality"), PLAYBACK("Playback"), COMMUNITY("Skipping"), APPEARANCE("Appearance"),
-    PRIVACY("Privacy"), PHONE("This phone"), COUNTRY("Popular in"), LICENCES("Licences"), ABOUT("Butterfly"), NEWS("What's new"), NOTIFICATIONS("Notifications"), SOURCES("Sources"),
+    PRIVACY("Privacy"), PHONE("This phone"), COUNTRY("Popular in"), LICENCES("Licences"), ABOUT("Elio"), NEWS("What's new"), NOTIFICATIONS("Notifications"), SOURCES("Sources"),
 }
 
 @Composable
@@ -174,7 +174,7 @@ private fun AboutButterfly(app: AppState, news: () -> Unit) {
     Row(Modifier.padding(horizontal = SHEET_GUTTER).padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         AppMark(64.dp)
         Column(Modifier.padding(start = 16.dp)) {
-            Text("Butterfly", style = MaterialTheme.typography.titleMedium)
+            Text("Elio", style = MaterialTheme.typography.titleMedium)
             Text("Made by Morningstar-1-star · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = quietInk())
         }
     }
@@ -182,12 +182,12 @@ private fun AboutButterfly(app: AppState, news: () -> Unit) {
     SheetActions(listOf("What's new" to news, "Source code" to { app.openExternally(SOURCE_URL) }))
 }
 
-/** Butterfly's mascot launcher mark. */
+/** Elio's mascot launcher mark. */
 @Composable
 private fun AppMark(size: Dp) {
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.23f)), contentAlignment = Alignment.Center) {
         Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
-        Image(painterResource(R.drawable.ic_mascot_foreground), null, Modifier.requiredSize(size * 1.4f))
+        Image(painterResource(R.drawable.ic_mascot_foreground), null, Modifier.requiredSize(size * 1.32f))
     }
 }
 
@@ -218,13 +218,13 @@ private fun ColumnScope.Countries(p: SettingsPage, done: () -> Unit) {
 
 internal fun countryName(code: String): String = Locale.Builder().setRegion(code).build().displayCountry
 
-private const val COPYRIGHT = "Butterfly © 2026 Morningstar-1-star"
+private const val COPYRIGHT = "Elio © 2026 Morningstar-1-star"
 private const val SOURCE_URL = "https://github.com/Morningstar-1-star/Butterfly-"
 
 private class Licensed(val name: String, val note: String?, val licence: String)
 
 private val LICENCES = listOf(
-    Licensed("Butterfly", "© 2026 Morningstar-1-star — multi-source, queue, ambient, tags & tuning", "GPL-3.0"),
+    Licensed("Elio", "© 2026 Morningstar-1-star — multi-source, queue, ambient, tags & tuning", "GPL-3.0"),
     Licensed("Oriel", "© 2026 khush2003 — upstream UI, liquid glass & player base", "GPL-3.0 only, with attribution terms (NOTICE)"),
     Licensed("Litube", "StartupHls playlist ordering & fast-start reference", "GPL-3.0"),
     Licensed("BitChord", "Interface design and components", "GPL-3.0"),

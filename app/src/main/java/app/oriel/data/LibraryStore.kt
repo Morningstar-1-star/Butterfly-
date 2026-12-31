@@ -473,6 +473,6 @@ class LibraryStore(
         const val START_MARGIN_MS = 10_000L
         const val END_MARGIN_MS = 15_000L
         const val MAX_UNREADABLE = 3
-        const val READ_ONLY_NOTICE = "Your library couldn't be read. Changes made now won't be saved until Butterfly restarts."
+        const val READ_ONLY_NOTICE = "Your library couldn't be read. Changes made now won't be saved until Elio restarts."
     }
 }

@@ -1,4 +1,4 @@
-# Butterfly
+# Elio
 
 A fast, lightweight, liquid-glass Android video client built by **[Morningstar-1-star](https://github.com/Morningstar-1-star)** — combining a fluid YouTube experience (with optional Google sign-in and fast-start HLS playback) with curated native extractors and optional **[Butterfly-MediaServer](https://github.com/Morningstar-1-star/Butterfly-MediaServer)** integration.
 
@@ -8,7 +8,7 @@ A fast, lightweight, liquid-glass Android video client built by **[Morningstar-1
 
 ## Highlights
 
-- **Ultra-slim ~7 MB APK** — native Kotlin extractors only; heavy Python/`yt-dlp-android`, Sherpa-ONNX, and ML Kit native libraries were moved out so Butterfly stays small, cold-starts fast, and delegates `yt-dlp` fallback to the always-latest binary on `Butterfly-MediaServer`.
+- **Ultra-slim ~7 MB APK** — native Kotlin extractors only; heavy Python/`yt-dlp-android`, Sherpa-ONNX, and ML Kit native libraries were moved out so Elio stays small, cold-starts fast, and delegates `yt-dlp` fallback to the always-latest binary on `Butterfly-MediaServer`.
 - **Clean Liquid Glass UI** — tuned transparency and lighter blur for sharper readability in dark, true black, and light themes.
 - **Fast-start YouTube playback** — VisionOS-first client selection, tuned ABR startup buffers, and startup HLS playlist reordering.
 - **Home feed mixing** — pin any enabled source inside **Sources** to interleave its videos directly into the YouTube Home feed, complete with source badges on each thumbnail.

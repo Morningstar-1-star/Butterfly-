@@ -153,7 +153,7 @@ class UpdateActions(
 fun UpdateSheet(release: Release, apk: ReleaseAsset, installed: String, missed: List<Release>, step: UpdateStep, actions: UpdateActions) {
     // Swiped away or closed is "Later"; it also stops a download.
     OrielSheet(onDismiss = actions.later, scrollable = false, maxHeight = 720.dp) {
-        SheetTitle("Butterfly ${release.version}")
+        SheetTitle("Elio ${release.version}")
         SheetNote(listOfNotNull("Beta".takeIf { release.prerelease }, "You have $installed", Format.bytes(apk.size)).joinToString(" · "))
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             val lines = remember(release) { ReleaseNotes.parse(release.notes) }
@@ -199,7 +199,7 @@ private fun NextStep(step: UpdateStep, page: String, actions: UpdateActions) {
         UpdateStep.Verifying -> Working("Verifying…")
         UpdateStep.Ready -> {
             Status("Ready to install", primary = true)
-            Status("Downloaded, and checked to be Butterfly's own.")
+            Status("Downloaded, and checked to be Elio's own.")
             Spacer(Modifier.height(14.dp))
             ActionPill("Install", null, actions.update, Modifier.fillMaxWidth(), filled = true)
             Spacer(Modifier.height(6.dp))
@@ -207,7 +207,7 @@ private fun NextStep(step: UpdateStep, page: String, actions: UpdateActions) {
         }
         UpdateStep.Installing -> Working("Waiting for Android to install it…")
         UpdateStep.NeedsPermission -> {
-            Status("To install its own updates, Butterfly needs Android's permission to install apps. Turn on Allow from this source, then come back.")
+            Status("To install its own updates, Elio needs Android's permission to install apps. Turn on Allow from this source, then come back.")
             Spacer(Modifier.height(14.dp))
             ActionPill("Open Settings", null, actions.openSettings, Modifier.fillMaxWidth(), filled = true)
             Spacer(Modifier.height(6.dp))

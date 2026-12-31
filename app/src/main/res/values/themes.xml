@@ -8,8 +8,9 @@
     </style>
 
     <style name="Theme.Oriel.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/background</item>
+        <item name="windowSplashScreenBackground">#FF000000</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="windowSplashScreenIconBackgroundColor">#FF000000</item>
         <item name="postSplashScreenTheme">@style/Theme.Oriel</item>
     </style>
 </resources>

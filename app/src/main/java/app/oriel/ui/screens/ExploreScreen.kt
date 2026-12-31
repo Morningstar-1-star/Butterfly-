@@ -302,7 +302,7 @@ fun ExploreScreen() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Butterfly Sources", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    Text("Elio Sources", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                     ActionPill("Open all", OrielIcons.Chevron, onClick = { app.navigate(SourcesRoute) })
                 }
                 Row(

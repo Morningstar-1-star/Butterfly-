@@ -202,7 +202,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
             // Never over an alert or a report already open: it waits its turn.
             snapshotFlow { app.alert == null && app.report == null }.first { it }
             app.alert = AlertSpec(
-                "Help improve Butterfly?",
+                "Help improve Elio?",
                 "Share anonymous usage counts: app opens, which features get used, crashes, and the app and Android version. Never what you watch or search, and nothing tied to you or your account. You can change this in Settings.",
                 listOf(
                     AlertAction("Don't Share") { graph.settings.update { it.copy(telemetry = false) } },
@@ -221,7 +221,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
             // Remembered before it's shown: if showing it went wrong too, it isn't asked again and again.
             withContext(Dispatchers.IO) { CrashLog.markAsked(graph.context, crash.time) }
             app.alert = AlertSpec(
-                "Butterfly closed unexpectedly",
+                "Elio closed unexpectedly",
                 "A note of what went wrong is kept on this phone. Sending it helps get it fixed; you'll see everything in it first.",
                 listOf(
                     AlertAction("Not now"),

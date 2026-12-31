@@ -117,9 +117,9 @@ internal fun PlaybackSettings(p: SettingsPage) {
     SheetSwitch("Captions", s.captions, { v -> p.set { it.copy(captions = v) } })
     CaptionStyle(p)
     SheetSwitch("Keep playing in background", s.backgroundPlay, { v -> p.set { it.copy(backgroundPlay = v) } })
-    SheetSwitch("Float when I leave Butterfly", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
+    SheetSwitch("Float when I leave Elio", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
     SheetSwitch(
-        "Float inside Butterfly", s.miniPlayer == MiniPlayer.WINDOW, { v -> p.set { it.copy(miniPlayer = if (v) MiniPlayer.WINDOW else MiniPlayer.BAR) } },
+        "Float inside Elio", s.miniPlayer == MiniPlayer.WINDOW, { v -> p.set { it.copy(miniPlayer = if (v) MiniPlayer.WINDOW else MiniPlayer.BAR) } },
         detail = "A small window instead of a bar on the dock",
     )
     SheetSwitch("Ready the next video", s.prefetchNext, { v -> p.set { it.copy(prefetchNext = v) } }, detail = "It starts at once, for a little more data")
@@ -325,7 +325,7 @@ internal fun PrivacySettings(p: SettingsPage) {
             ))
         },
         "Clear searches" to {
-            app.alert = AlertSpec("Clear search history?", "This clears the searches Butterfly remembers on this device.", listOf(
+            app.alert = AlertSpec("Clear search history?", "This clears the searches Elio remembers on this device.", listOf(
                 AlertAction("Cancel"),
                 AlertAction("Clear", destructive = true) { graph.library.clearSearches(); app.notice("Search history cleared") },
             ))
