@@ -375,7 +375,7 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
             var resolving by remember(post.id) { mutableStateOf(post.commentsToken == null) }
             var resolveFailed by remember(post.id) { mutableStateOf(false) }
             val postModel = remember(post.id, resolvedToken) {
-                resolvedToken?.let { tok -> CommentsModel(app.graph.yt, scope).also { it.load(tok) } }
+                resolvedToken?.let { tok -> CommentsModel(app.graph.yt, scope, preferBrowse = true).also { it.load(tok) } }
             }
             val modelState = postModel?.state?.collectAsState()?.value
             androidx.compose.runtime.LaunchedEffect(post.id, resolvedToken, modelState?.loading, modelState?.comments?.size) {

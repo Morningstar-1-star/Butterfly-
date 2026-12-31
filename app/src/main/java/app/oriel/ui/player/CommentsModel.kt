@@ -54,7 +54,7 @@ data class CommentsState(
 
 /** The comments under one video or Short: their order, their pages, and one open thread of replies. */
 @Stable
-class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) {
+class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope, private val preferBrowse: Boolean = false) {
     private val _state = MutableStateFlow(CommentsState())
     val state: StateFlow<CommentsState> = _state.asStateFlow()
 
@@ -106,7 +106,9 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
         }
     }
 
-    private suspend fun ask(token: String): CommentsPage? = withContext(Dispatchers.IO) { runCatching { yt.comments(token) }.getOrNull() }
+    private suspend fun ask(token: String): CommentsPage? = withContext(Dispatchers.IO) {
+        runCatching { if (preferBrowse) yt.postComments(token) else yt.comments(token) }.getOrNull()
+    }
 
     fun loadMore() {
         val token = _state.value.continuation ?: return

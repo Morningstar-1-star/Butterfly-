@@ -29,7 +29,7 @@ object SubtitleParser {
     }.getOrDefault(emptyList())
 
     fun parse(content: String, format: SubtitleFormat = SubtitleFormat.UNKNOWN): List<SubtitleCue> {
-        val trimmed = content.trim()
+        val trimmed = content.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) return emptyList()
 
         return when {
@@ -43,6 +43,10 @@ object SubtitleParser {
             }
             trimmed.startsWith("<") && (trimmed.contains("<text") || trimmed.contains("<p") || trimmed.contains("<transcript") || trimmed.contains("<tt") || trimmed.contains("<timedtext")) -> {
                 parseXmlTimedText(trimmed)
+            }
+            format == SubtitleFormat.SRT || (trimmed.contains(",") && trimmed.contains("-->") && !trimmed.startsWith("WEBVTT")) -> {
+                val cues = parseSrt(trimmed)
+                if (cues.isNotEmpty()) cues else parseWebVtt(trimmed).ifEmpty { parseXmlTimedText(trimmed) }
             }
             trimmed.startsWith("WEBVTT") || (trimmed.contains("-->") && !trimmed.contains("<text")) -> {
                 val cues = parseWebVtt(trimmed)

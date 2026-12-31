@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +39,9 @@ import androidx.media3.common.Player
 import app.oriel.core.stream.ResolvedStream
 import app.oriel.core.stream.StreamRequest
 import app.oriel.playback.PlayerConnection
+import app.oriel.sources.ExternalStreams
 import app.oriel.ui.AppState
+import app.oriel.ui.components.ActionPill
 import app.oriel.ui.components.ChipFlow
 import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.Glyphs
@@ -144,32 +147,87 @@ private fun QualitySetting(connection: PlayerConnection, picture: Picture, short
 @Composable
 private fun CaptionsRow(app: AppState, line: Boolean) {
     val captions by app.watch.captions.collectAsState()
+    val watch by app.watch.state.collectAsState()
+    val subSearching by app.watch.subSearching.collectAsState()
+    val lastSubQuery by app.watch.lastSubQuery.collectAsState()
+    val lastSubError by app.watch.lastSubError.collectAsState()
     val settings = app.graph.settings
     val open = LocalUnfolded.current
-    if (captions.tracks.isEmpty()) return SheetRow("Captions", {}, value = "None", line = line, enabled = false, icon = OrielIcons.Captions)
+    val isExternal = ExternalStreams.isExternalId(watch.video?.id)
+    val hasSubtitleCat = captions.tracks.any { it.name.startsWith("SubtitleCat") }
+
+    if (captions.tracks.isEmpty() && !isExternal) {
+        return SheetRow("Captions", {}, value = "None", line = line, enabled = false, icon = OrielIcons.Captions)
+    }
+
     val language = captions.translateTo?.let { Locale.forLanguageTag(it).displayLanguage }
-    SheetUnfold("Captions", language ?: captions.selected?.name ?: "Off", line = line, icon = OrielIcons.Captions) {
+    val summary = when {
+        subSearching -> "Searching…"
+        captions.tracks.isEmpty() -> "Find CC"
+        else -> language ?: captions.selected?.name ?: "Off"
+    }
+    SheetUnfold("Captions", summary, line = line, icon = OrielIcons.Captions) {
         var translating by remember { mutableStateOf(false) }
+        var searching by remember(watch.video?.id) { mutableStateOf(captions.tracks.isEmpty() && isExternal) }
+        var draft by remember(lastSubQuery) { mutableStateOf(lastSubQuery) }
         fun pick(change: () -> Unit) { change(); open.value = null }
-        BackHandler(translating) { translating = false }
-        if (translating) Column {
-            ChipFlow {
-                ChoiceChip("Back to captions", false) { translating = false }
-                TRANSLATE_TO.forEach { lang ->
-                    ChoiceChip(Locale.forLanguageTag(lang).displayLanguage, captions.translateTo == lang) {
-                        pick { (captions.selected ?: captions.tracks.firstOrNull { !it.isAuto } ?: captions.tracks.first()).let { app.watch.selectCaptions(it, lang) } }
+        BackHandler(translating || (searching && captions.tracks.isNotEmpty())) {
+            translating = false
+            searching = false
+        }
+        when {
+            translating -> Column {
+                ChipFlow {
+                    ChoiceChip("Back to captions", false) { translating = false }
+                    TRANSLATE_TO.forEach { lang ->
+                        ChoiceChip(Locale.forLanguageTag(lang).displayLanguage, captions.translateTo == lang) {
+                            pick { (captions.selected ?: captions.tracks.firstOrNull { !it.isAuto } ?: captions.tracks.first()).let { app.watch.selectCaptions(it, lang) } }
+                        }
+                    }
+                }
+                Text("Machine translation by YouTube.", style = MaterialTheme.typography.labelMedium, color = quietInk(), modifier = Modifier.padding(top = 10.dp))
+            }
+            searching && isExternal -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text("Code or title (e.g. CAWD-797)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionPill(if (subSearching) "…" else "Find", null, onClick = {
+                        app.watch.searchExternalSubtitles(draft)
+                    })
+                }
+                lastSubError?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = quietInk())
+                }
+                if (captions.tracks.isNotEmpty()) {
+                    ChipFlow {
+                        ChoiceChip("Back to tracks", false) { searching = false }
+                        captions.tracks.forEach { t ->
+                            ChoiceChip(t.name.removePrefix("SubtitleCat · "), captions.selected == t) {
+                                pick { app.watch.selectCaptions(t) }
+                            }
+                        }
                     }
                 }
             }
-            Text("Machine translation by YouTube.", style = MaterialTheme.typography.labelMedium, color = quietInk(), modifier = Modifier.padding(top = 10.dp))
-        } else ChipFlow {
-            ChoiceChip("Off", captions.selected == null) { pick { app.watch.selectCaptions(null); settings.update { it.copy(captions = false) } } }
-            captions.tracks.forEach { t ->
-                ChoiceChip(t.name, captions.selected == t && captions.translateTo == null) {
-                    pick { app.watch.selectCaptions(t); settings.update { it.copy(captions = true, captionLanguage = t.languageCode) } }
+            else -> ChipFlow {
+                ChoiceChip("Off", captions.selected == null) { pick { app.watch.selectCaptions(null); settings.update { it.copy(captions = false) } } }
+                captions.tracks.forEach { t ->
+                    val label = if (t.name.startsWith("SubtitleCat · ")) t.name.removePrefix("SubtitleCat · ") else t.name
+                    ChoiceChip(label, captions.selected == t && captions.translateTo == null) {
+                        pick { app.watch.selectCaptions(t); settings.update { it.copy(captions = true, captionLanguage = t.languageCode) } }
+                    }
+                }
+                if (isExternal) {
+                    ChoiceChip("Search SubtitleCat…", false) { searching = true }
+                } else if (!hasSubtitleCat) {
+                    ChoiceChip("Translate…", captions.translateTo != null) { translating = true }
                 }
             }
-            ChoiceChip("Translate…", captions.translateTo != null) { translating = true }
         }
     }
 }

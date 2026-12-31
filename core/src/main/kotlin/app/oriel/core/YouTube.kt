@@ -424,7 +424,16 @@ class YouTube(
     /** Related videos beyond the first page. */
     suspend fun relatedMore(token: String): Feed = Pages.continuation(post("next") { put("continuation", token) })
 
-    suspend fun comments(token: String): CommentsPage = CommentPages.comments(post("next") { put("continuation", token) })
+    /** Fetches video comments via /next, falling back to /browse for community post threads (CONTINUATION_REQUEST_TYPE_BROWSE). */
+    suspend fun comments(token: String): CommentsPage {
+        val primary = CommentPages.comments(post("next") { put("continuation", token) })
+        if (primary.comments.isNotEmpty() || primary.disabledReason != null || primary.countText != null) return primary
+        return CommentPages.comments(post("browse") { put("continuation", token) })
+    }
+
+    /** Community post comment threads, pagination & replies require /browse directly. */
+    suspend fun postComments(token: String): CommentsPage =
+        CommentPages.comments(post("browse") { put("continuation", token) })
 
     /** Resolves a community post's comments continuation token on demand when the feed card omitted it. */
     suspend fun postCommentsToken(postId: String): String? {

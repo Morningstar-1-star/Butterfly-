@@ -29,8 +29,8 @@ android {
         applicationId = "com.butterfly.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 270
-        versionName = "2.7.0"
+        versionCode = 271
+        versionName = "1.1.27-beta"
         // Opt-in usage counts (see Telemetry.kt). Empty, the default, builds an app that reports
         // nowhere and never asks: set -PaptabaseKey=A-EU-… or APTABASE_KEY for official releases.
         val aptabaseKey = (project.findProperty("aptabaseKey") as String?) ?: System.getenv("APTABASE_KEY") ?: ""

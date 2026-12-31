@@ -19,6 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class WatchState(
     val video: Video? = null,
@@ -63,6 +67,12 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     val chat = LiveChatModel(graph.yt)
     private val _captions = MutableStateFlow(CaptionsState())
     val captions: StateFlow<CaptionsState> = _captions.asStateFlow()
+    private val _subSearching = MutableStateFlow(false)
+    val subSearching: StateFlow<Boolean> = _subSearching.asStateFlow()
+    private val _lastSubQuery = MutableStateFlow("")
+    val lastSubQuery: StateFlow<String> = _lastSubQuery.asStateFlow()
+    private val _lastSubError = MutableStateFlow<String?>(null)
+    val lastSubError: StateFlow<String?> = _lastSubError.asStateFlow()
     /** Scrub previews for the video on the page; null until loaded, and for live streams. */
     private val _storyboard = MutableStateFlow<Storyboard?>(null)
     val storyboard: StateFlow<Storyboard?> = _storyboard.asStateFlow()
@@ -70,6 +80,9 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     private var loadJob: Job? = null
     private var captionsJob: Job? = null
     private var storyboardJob: Job? = null
+    private var activeExternalSubKey: String? = null
+    private val externalCuesCache = java.util.concurrent.ConcurrentHashMap<String, List<Cue>>()
+    private val externalTrackMeta = java.util.concurrent.ConcurrentHashMap<String, com.example.subtitles.SubtitleItem>()
     // Tracked so a new video cancels it: a late answer would otherwise land on whatever the page shows by then.
     private var relatedMoreJob: Job? = null
     /** Released when the current video's captions and storyboard should be fetched; see [load]. */
@@ -104,6 +117,9 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         chat.clear()
         if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
             captionsJob?.cancel()
+            activeExternalSubKey = null
+            _subSearching.value = false
+            _lastSubError.value = null
             _captions.value = CaptionsState(known = false)
             _storyboard.value = null
             val token = app.oriel.sources.ExternalStreams.tokenOf(video.id)
@@ -121,14 +137,12 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                 )
             }
             _state.value = WatchState(video = initialPage?.video ?: video, page = initialPage, loading = true)
-            val pid = entry?.providerId?.takeIf { it.isNotBlank() }
-            val subHintText = listOfNotNull(entry?.rawTitle, video.title, entry?.description, entry?.sourceLink)
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-            val shouldAutoSub = pid in setOf("sextb", "moviesmod", "olamovies") ||
-                com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(subHintText) != null
+            val pid = entry?.providerId?.takeIf { it.isNotBlank() }?.lowercase()
+            val detectedCode = extractBestSubtitleCode(entry, video)
+            _lastSubQuery.value = detectedCode ?: (entry?.rawTitle ?: video.title)
+            val shouldAutoSub = pid in setOf("sextb", "moviesmod", "olamovies") || detectedCode != null
             if (shouldAutoSub) {
-                loadExternalSubtitles(video.id, video.title, subHintText)
+                loadExternalSubtitles(video.id, video.title, detectedCode ?: (entry?.rawTitle ?: video.title))
             } else {
                 _captions.value = CaptionsState(known = true)
             }
@@ -167,11 +181,11 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                     }
                     _state.update { it.copy(video = fullPage.video, page = fullPage) }
                     if (_captions.value.tracks.isEmpty()) {
-                        val enrichedHint = listOfNotNull(updated.rawTitle, video.title, updated.description, updated.sourceLink)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" ")
-                        if (com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(enrichedHint) != null) {
-                            loadExternalSubtitles(video.id, video.title, enrichedHint)
+                        val enrichedCode = extractBestSubtitleCode(updated, video)
+                        val enrichedKey = enrichedCode ?: (updated.rawTitle ?: video.title)
+                        if (enrichedCode != null && enrichedKey != activeExternalSubKey) {
+                            _lastSubQuery.value = enrichedCode
+                            loadExternalSubtitles(video.id, video.title, enrichedCode)
                         }
                     }
                 }
@@ -316,71 +330,128 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         )
     }
 
-    @Volatile
-    private var cachedExternalCues: Pair<String, List<Cue>>? = null
+    private fun extractBestSubtitleCode(entry: app.oriel.sources.ExternalStreams.Entry?, video: Video): String? {
+        val fields = listOfNotNull(entry?.sourceLink, entry?.rawTitle, video.title, entry?.description)
+        for (f in fields) {
+            com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(f)?.let { return it }
+        }
+        return null
+    }
 
-    /** Automatically fetches and attaches English SubtitleCat captions using raw title, description & source URL. */
-    private fun loadExternalSubtitles(videoId: String, title: String, hintText: String = title) {
+    /** Manually triggers a SubtitleCat search from the in-player Captions menu for any external video. */
+    fun searchExternalSubtitles(queryText: String) {
+        val video = _state.value.video ?: return
+        val q = queryText.trim().ifBlank { return }
+        _lastSubQuery.value = q
+        loadExternalSubtitles(video.id, video.title, q, force = true)
+    }
+
+    /** Automatically fetches and attaches English SubtitleCat captions (parallel top-3 probe + release selector). */
+    private fun loadExternalSubtitles(videoId: String, title: String, queryTerm: String, force: Boolean = false) {
+        val normKey = queryTerm.trim().lowercase()
+        if (!force && activeExternalSubKey == normKey && (captionsJob?.isActive == true || _captions.value.tracks.isNotEmpty())) {
+            return
+        }
+        activeExternalSubKey = normKey
         captionsJob?.cancel()
+        _subSearching.value = true
+        _lastSubError.value = null
         captionsJob = scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     val plugin = com.example.subtitles.plugin.plugins.SubtitleCatPlugin()
-                    val code = com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(hintText)
+                    val code = com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(queryTerm)
                     val query = com.example.subtitles.SubtitleSearchQuery(
-                        title = code ?: title,
+                        title = code ?: queryTerm,
                         languageCode = "en",
                         releaseName = code ?: title,
                     )
-                    val results = kotlinx.coroutines.withTimeoutOrNull(8_000L) { plugin.search(query) }.orEmpty()
-                    if (results.isEmpty()) return@runCatching null
-                    // Try multiple English (then fallback) candidates because the first page can return 404 or timeout.
-                    val ordered = results.sortedWith(
-                        compareByDescending<com.example.subtitles.SubtitleItem> {
-                            it.languageCode.startsWith("en", ignoreCase = true)
-                        }.thenByDescending {
-                            code != null && it.title.contains(code, ignoreCase = true)
-                        }
-                    ).take(6)
-                    for (cand in ordered) {
-                        val content = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
-                            runCatching { plugin.fetchContent(cand) }.getOrNull()
-                        }?.takeIf { it.isNotBlank() } ?: continue
-                        val cues = com.example.subtitles.SubtitleParser.parse(content, cand.format)
-                            .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
-                        if (cues.isNotEmpty()) {
-                            val track = CaptionTrack(
-                                languageCode = cand.languageCode.ifBlank { "en" },
-                                name = "SubtitleCat · ${cand.languageName.ifBlank { "English" }}",
-                                isAuto = false,
-                                url = cand.downloadUrl,
-                            )
-                            return@runCatching track to cues
-                        }
+                    val results = withTimeoutOrNull(10_000L) { plugin.search(query) }.orEmpty()
+                    if (results.isEmpty()) return@runCatching Triple(emptyList<CaptionTrack>(), null as CaptionTrack?, "No matches on SubtitleCat for \"${code ?: queryTerm.take(28)}\"")
+
+                    val ordered = results.distinctBy { it.downloadUrl }
+                        .sortedWith(
+                            compareByDescending<com.example.subtitles.SubtitleItem> {
+                                it.languageCode.startsWith("en", ignoreCase = true)
+                            }.thenByDescending {
+                                code != null && it.title.contains(code, ignoreCase = true)
+                            }.thenByDescending { it.matchScore },
+                        ).take(5)
+
+                    val tracks = ordered.mapIndexed { idx, item ->
+                        val shortName = item.releaseInfo.orEmpty().ifBlank { item.title }
+                            .replace(Regex("""^\[[^\]]+]\s*"""), "")
+                            .take(26)
+                            .ifBlank { "Track ${idx + 1}" }
+                        val track = CaptionTrack(
+                            languageCode = item.languageCode.ifBlank { "en" },
+                            name = "SubtitleCat · $shortName",
+                            isAuto = false,
+                            url = item.downloadUrl,
+                        )
+                        externalTrackMeta[track.url] = item
+                        track
                     }
-                    null
-                }.getOrNull()
+
+                    // Probe top 3 candidate detail pages in parallel; first valid SRT wins immediately.
+                    val fetched = coroutineScope {
+                        ordered.take(3).mapIndexed { idx, cand ->
+                            async {
+                                val content = withTimeoutOrNull(9_000L) {
+                                    runCatching { plugin.fetchContent(cand) }.getOrNull()
+                                }?.takeIf { it.isNotBlank() } ?: return@async null
+                                val cues = com.example.subtitles.SubtitleParser.parse(content, cand.format)
+                                    .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                                if (cues.isEmpty()) null else Triple(idx, tracks[idx], cues)
+                            }
+                        }.awaitAll().filterNotNull().minByOrNull { it.first }
+                    }
+
+                    if (fetched != null) {
+                        externalCuesCache[fetched.second.url] = fetched.third
+                        Triple(tracks, fetched.second, null)
+                    } else {
+                        // Try remaining 2 candidates sequentially if top 3 failed.
+                        for (idx in 3 until ordered.size) {
+                            val cand = ordered[idx]
+                            val content = withTimeoutOrNull(9_000L) {
+                                runCatching { plugin.fetchContent(cand) }.getOrNull()
+                            }?.takeIf { it.isNotBlank() } ?: continue
+                            val cues = com.example.subtitles.SubtitleParser.parse(content, cand.format)
+                                .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                            if (cues.isNotEmpty()) {
+                                externalCuesCache[tracks[idx].url] = cues
+                                return@runCatching Triple(tracks, tracks[idx], null)
+                            }
+                        }
+                        Triple(tracks, null, "Found ${tracks.size} pages, couldn't fetch SRT (tap to retry)")
+                    }
+                }.getOrElse { e ->
+                    Triple(emptyList(), null, "SubtitleCat error: ${e.message?.take(40) ?: "network"}")
+                }
             }
             if (_state.value.video?.id != videoId) return@launch
-            if (loaded != null) {
-                cachedExternalCues = loaded.first.url to loaded.second
+            _subSearching.value = false
+            val (tracks, picked, err) = outcome
+            _lastSubError.value = err
+            if (picked != null) {
                 _captions.value = CaptionsState(
-                    tracks = listOf(loaded.first),
-                    selected = loaded.first,
-                    cues = loaded.second,
+                    tracks = tracks,
+                    selected = picked,
+                    cues = externalCuesCache[picked.url].orEmpty(),
                     known = true,
                 )
             } else {
-                _captions.value = CaptionsState(known = true)
+                _captions.value = CaptionsState(tracks = tracks, known = true)
             }
         }
     }
 
     fun selectCaptions(track: CaptionTrack?, translateTo: String? = null) {
         if (track != null && track.name.startsWith("SubtitleCat")) {
-            val cached = cachedExternalCues?.takeIf { it.first == track.url }?.second
+            val cached = externalCuesCache[track.url]
             if (!cached.isNullOrEmpty()) {
-                _captions.update { it.copy(selected = track, translateTo = translateTo, cues = cached) }
+                _captions.update { it.copy(selected = track, translateTo = null, cues = cached) }
                 return
             }
         }
@@ -390,15 +461,23 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             val cues = withContext(Dispatchers.IO) {
                 if (track.name.startsWith("SubtitleCat")) {
                     runCatching {
-                        val req = okhttp3.Request.Builder()
-                            .url(track.url)
-                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-                            .build()
-                        graph.sourcesHttp.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) emptyList()
-                            else com.example.subtitles.SubtitleParser.parse(resp.body.string())
-                                .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
-                        }
+                        val plugin = com.example.subtitles.plugin.plugins.SubtitleCatPlugin()
+                        val item = externalTrackMeta[track.url] ?: com.example.subtitles.SubtitleItem(
+                            id = track.url,
+                            providerId = "subtitlecat",
+                            providerName = "SubtitleCat",
+                            title = track.name,
+                            languageCode = track.languageCode,
+                            languageName = "English",
+                            format = com.example.subtitles.SubtitleFormat.SRT,
+                            downloadUrl = track.url,
+                            sourceType = com.example.subtitles.SubtitleSourceType.EXTERNAL_PROVIDER,
+                        )
+                        val content = withTimeoutOrNull(10_000L) { plugin.fetchContent(item) }
+                            ?.takeIf { it.isNotBlank() } ?: return@runCatching emptyList()
+                        com.example.subtitles.SubtitleParser.parse(content, item.format)
+                            .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                            .also { if (it.isNotEmpty()) externalCuesCache[track.url] = it }
                     }.getOrDefault(emptyList())
                 } else {
                     runCatching { graph.yt.captionCues(track, translateTo) }.getOrDefault(emptyList())
