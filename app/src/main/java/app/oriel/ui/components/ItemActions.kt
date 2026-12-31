@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import app.oriel.sources.HomeSourceMixer
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,17 +90,17 @@ fun ColumnScope.ItemActions(app: AppState, item: Item, dismiss: () -> Unit) {
         is Video -> {
             MenuRow("Play next", OrielIcons.Queue, {
                 run {
-                    val target = app.oriel.sources.HomeSourceMixer.resolvedOf(item.id) ?: item
+                    val target = HomeSourceMixer.resolvedOf(item.id) ?: item
                     app.connection.playNext(listOf(target))
-                    if (app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                    if (HomeSourceMixer.isMixedId(item.id)) HomeSourceMixer.prefetch(app, item)
                     app.notice("Playing next")
                 }
             })
             MenuRow("Add to queue", OrielIcons.Playlist, {
                 run {
-                    val target = app.oriel.sources.HomeSourceMixer.resolvedOf(item.id) ?: item
+                    val target = HomeSourceMixer.resolvedOf(item.id) ?: item
                     app.connection.addToQueue(listOf(target))
-                    if (app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                    if (HomeSourceMixer.isMixedId(item.id)) HomeSourceMixer.prefetch(app, item)
                     app.notice("Added to queue")
                 }
             })
@@ -108,7 +109,7 @@ fun ColumnScope.ItemActions(app: AppState, item: Item, dismiss: () -> Unit) {
             MenuRow(if (later) "Remove from Watch later" else "Save to Watch later", OrielIcons.WatchLater, {
                 run {
                     val saved = app.graph.actions.toggleWatchLater(item)
-                    if (saved && app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                    if (saved && HomeSourceMixer.isMixedId(item.id)) HomeSourceMixer.prefetch(app, item)
                 }
             })
             if (library.liked.any { it.id == item.id }) MenuRow("Unlike", OrielIcons.Like, { run { app.graph.actions.toggleLike(item) } })

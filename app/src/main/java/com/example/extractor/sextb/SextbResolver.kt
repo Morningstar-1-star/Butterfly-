@@ -213,7 +213,7 @@ object SextbResolver {
                 if (addedForBtn) successfulButtons++
 
                 val nonTrailerCount = resolvedSources.count { src ->
-                    val low = "${src.url} ${src.sourceName} ${src.qualityLabel}".lowercase()
+                    val low = "${src.url} ${src.sourceName} ${src.quality}".lowercase()
                     !low.contains("trailer") && !low.contains("preview") && !low.contains("sample")
                 }
                 if (successfulButtons >= 3 || (nonTrailerCount >= 2 && System.currentTimeMillis() - startTime > 4_000L) || System.currentTimeMillis() - startTime > 12_000L) {
