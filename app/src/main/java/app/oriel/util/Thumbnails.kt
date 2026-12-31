@@ -45,7 +45,8 @@ object Thumbnails {
 
     /** The frame to show for [video] at [px] wide. */
     fun of(video: Video, px: Int): String =
-        sized(video.thumbnail, px) ?: frame(video.id, px)
+        sized(video.thumbnail, px)
+            ?: if (video.id.startsWith("bfsrc:") || video.id.startsWith("srcmix:")) "" else frame(video.id, px)
 
     /** Vertical frame for Shorts; YouTube's own 9:16 poster when it has one. */
     fun short(video: Video): String = video.thumbnail ?: "https://i.ytimg.com/vi/${video.id}/oar2.jpg"

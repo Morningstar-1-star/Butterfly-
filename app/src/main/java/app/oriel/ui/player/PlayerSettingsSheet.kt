@@ -224,12 +224,14 @@ private fun Toggles(app: AppState, short: Boolean, modifier: Modifier, onPip: ()
     val audioOnly by connection.audioOnly.collectAsState()
     val repeat by connection.repeat.collectAsState()
     val autoplay by app.graph.settings.state.collectSlice { it.autoplay }
+    val danmaku by app.graph.settings.state.collectSlice { it.danmakuEnabled }
     val canFloat = remember { supportsPip(app.activity) }
     Row(modifier.fillMaxWidth().padding(start = SHEET_GUTTER - 6.dp, end = SHEET_GUTTER - 6.dp, top = if (short) 11.dp else 18.dp, bottom = if (short) 4.dp else 14.dp)) {
         val each = Modifier.weight(1f)
         val disc = if (short) 44.dp else 52.dp
-        RoundToggle(OrielIcons.AudioOnly, "Audio only", audioOnly, disc, each) { connection.setAudioOnly(!audioOnly) }
+        RoundToggle(OrielIcons.AudioOnly, "Audio", audioOnly, disc, each) { connection.setAudioOnly(!audioOnly) }
         RoundToggle(Glyphs.LoopOne, "Loop", repeat == Player.REPEAT_MODE_ONE, disc, each) { connection.toggleLoop() }
+        RoundToggle(OrielIcons.Comments, "Scroll", danmaku, disc, each) { app.graph.settings.update { it.copy(danmakuEnabled = !danmaku) } }
         RoundToggle(OrielIcons.Autoplay, "Autoplay", autoplay, disc, each) { app.graph.settings.update { it.copy(autoplay = !autoplay) } }
         if (canFloat) RoundToggle(OrielIcons.Pip, "Float", null, disc, each, onPip)
     }

@@ -121,7 +121,11 @@ object SecureDnsManager {
             lowerHost.contains("vidsrc") || lowerHost.contains("vsembed") ||
             lowerHost.contains("autoembed") || lowerHost.contains("2embed") ||
             lowerHost.contains("allmovieland") || lowerHost.contains("animepahe") ||
-            lowerHost.contains("stbturbo")
+            lowerHost.contains("stbturbo") || lowerHost.contains("onrender.com") ||
+            lowerHost.contains("workers.dev") || lowerHost.contains("ol-am.top") ||
+            lowerHost.contains("imggle.net") || lowerHost.contains("hstream.moe") ||
+            lowerHost.contains("turboviplay") || lowerHost.contains("emturbovid") ||
+            lowerHost.contains("f4player") || lowerHost.contains("f4cdn")
     }
 
     private fun isFastUnblockedMediaHost(lowerHost: String): Boolean {

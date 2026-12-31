@@ -524,8 +524,7 @@ object BilibiliProvider {
             ?: cachedItem?.title?.takeIf { it.isNotBlank() }
             ?: "Bilibili Video"
         val cleanTitle = rawTitle.replace(Regex("<[^>]*>"), "").trim()
-        val cachedTranslation = com.example.util.SubtitleTranslator.translationCache.get("$cleanTitle|en")
-        val title = cachedTranslation?.takeIf { it.isNotBlank() } ?: cleanTitle
+        val title = cleanTitle
 
         val rawPic = customThumb?.takeIf { it.isNotBlank() }
             ?: dataObj?.optString("pic", "")?.takeIf { it.isNotBlank() }
@@ -1027,7 +1026,7 @@ object BilibiliProvider {
     // =========================================================================
 
     private suspend fun resolveWatchlaterStream(): StreamData? = withContext(Dispatchers.IO) {
-        val popularVideos = MultiSourceProvider.getBilibiliHome(page = 1, limit = 5)
+        val popularVideos = getHomeVideos(page = 1, limit = 5)
         val first = popularVideos.firstOrNull() ?: return@withContext null
         getStreamData(first.id)
     }

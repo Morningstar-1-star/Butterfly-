@@ -13,9 +13,18 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import coil3.compose.AsyncImage
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
@@ -89,6 +98,10 @@ fun ThinSlider(
     touchHeight: Dp = 44.dp,
     /** From the foot of the touch area up to the bar's middle. */
     middle: Dp = touchHeight / 2,
+    /** Optional custom seekbar fill colour (0 = default crisp white). */
+    fillColorArgb: Long = 0L,
+    /** Optional custom local image URI rendered as the seekbar thumb. */
+    thumbImageUri: String? = null,
 ) {
     var dragging by remember { mutableStateOf(false) }
     val onChange by rememberUpdatedState(onValueChange)
@@ -105,7 +118,8 @@ fun ThinSlider(
     val capsule = remember { Path() }
     val sheen = rememberSheen(loading)
 
-    Box(
+    val fillColor = if (fillColorArgb != 0L) Color(fillColorArgb).copy(alpha = 0.95f) else FILL
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .height(touchHeight)
@@ -127,6 +141,7 @@ fun ThinSlider(
             },
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val barWidthPx = constraints.maxWidth.toFloat()
         Canvas(Modifier.fillMaxWidth().padding(bottom = middle - activeHeight / 2).height(activeHeight)) {
             val h = idleHeight.toPx() + (activeHeight.toPx() - idleHeight.toPx()) * grow.value
             capsule.reset()
@@ -138,12 +153,29 @@ fun ThinSlider(
                     drawRect(BUFFERED, size = Size(bar.width * buffered().coerceIn(0f, 1f), h))
                     if (durationMs > 0) segments.forEach { drawSegment(it, durationMs, bar) }
                     val filled = bar.width * value().coerceIn(0f, 1f) * fillFactor.value
-                    if (filled > 0f) drawRoundRect(FILL, size = Size(filled.coerceAtLeast(h).coerceAtMost(bar.width), h), cornerRadius = CornerRadius(h / 2f))
+                    if (filled > 0f) drawRoundRect(fillColor, size = Size(filled.coerceAtLeast(h).coerceAtMost(bar.width), h), cornerRadius = CornerRadius(h / 2f))
                     if (loading) sheen.draw(this, bar)
                     if (durationMs > 0) drawChapterGaps(chapterStartsMs, durationMs, bar)
                 }
             }
             origin()?.let { drawOrigin(it) }
+        }
+        if (!thumbImageUri.isNullOrBlank()) {
+            val thumbSize = if (dragging) 24.dp else 18.dp
+            val thumbPx = with(androidx.compose.ui.platform.LocalDensity.current) { thumbSize.toPx() }
+            val xPx = (barWidthPx * value().coerceIn(0f, 1f) - thumbPx / 2f)
+                .coerceIn(0f, (barWidthPx - thumbPx).coerceAtLeast(0f))
+            AsyncImage(
+                model = thumbImageUri,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = middle - thumbSize / 2)
+                    .offset { IntOffset(xPx.roundToInt(), 0) }
+                    .size(thumbSize)
+                    .clip(CircleShape),
+            )
         }
     }
 }

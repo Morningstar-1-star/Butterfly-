@@ -36,14 +36,20 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** What a drag on the fullscreen picture does, besides the shelf and the way out, which are the picture's own. */
-internal enum class ScreenDrag { Seek, Brightness, Volume }
+internal enum class ScreenDrag { Seek, Brightness, Volume, Speed }
 
 /** The share of the width at each side that swipes for brightness and volume, when that's on. */
 private const val LEVEL_SIDE = 0.22f
+/** The top band where horizontal swiping smoothly adjusts playback speed. */
+private const val SPEED_BAND = 0.22f
 
-/** Which drag a finger down at [x] of [width] has begun, having [moved] past the slop; null leaves it to the picture. */
-internal fun screenDrag(moved: Offset, x: Float, width: Float, seeks: Boolean, levels: Boolean): ScreenDrag? = when {
-    abs(moved.x) > abs(moved.y) * 1.2f -> if (seeks) ScreenDrag.Seek else null
+/** Which drag a finger down at ([x], [y]) of ([width], [height]) has begun; null leaves it to the picture. */
+internal fun screenDrag(moved: Offset, x: Float, y: Float, width: Float, height: Float, seeks: Boolean, levels: Boolean): ScreenDrag? = when {
+    abs(moved.x) > abs(moved.y) * 1.2f -> when {
+        levels && y < height * SPEED_BAND -> ScreenDrag.Speed
+        seeks -> ScreenDrag.Seek
+        else -> null
+    }
     !levels -> null
     x < width * LEVEL_SIDE -> ScreenDrag.Brightness
     x > width * (1f - LEVEL_SIDE) -> ScreenDrag.Volume

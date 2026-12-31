@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +52,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.oriel.core.model.Video
+import app.oriel.sources.ExternalStreams
+import app.oriel.sources.HomeSourceMixer
 import app.oriel.ui.LocalAppState
+import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.theme.CardPress
@@ -105,13 +109,24 @@ fun FeedCard(video: Video, size: CardSize, modifier: Modifier = Modifier) {
         Box(
             modifier
                 .longPressMenuClickable(
-                    onClick = { origin.record(); if (playFrom != null) playFrom(video) else app.openVideo(video, shortsFeed = shortsFeed) },
+                    onClick = {
+                        origin.record()
+                        when {
+                            HomeSourceMixer.isMixedId(video.id) -> HomeSourceMixer.openMixedVideo(app, video)
+                            playFrom != null -> playFrom(video)
+                            else -> app.openVideo(video, shortsFeed = shortsFeed)
+                        }
+                    },
                     onLongClick = { app.showMenu(video) },
-                    onPress = { app.press(video) },
+                    onPress = { if (!HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) app.press(video) },
                 )
                 // A card that stays on screen gets its stream resolved, so the tap plays at once. Lists keep
                 // cards made beyond the screen's edges, so being composed isn't being seen.
-                .onVisibilityChanged(minDurationMs = 700, minFractionVisible = 0.5f) { if (it) app.connection.warmAhead(video, pressed = false) }
+                .onVisibilityChanged(minDurationMs = 700, minFractionVisible = 0.5f) {
+                    if (it && !HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) {
+                        app.connection.warmAhead(video, pressed = false)
+                    }
+                }
                 .clip(CardShape)
                 .drawBehind { drawRect(tint.value) }
                 .border(1.dp, rim, CardShape),
@@ -215,7 +230,54 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
             }
         }
         RemoteImage(url, veiled, RectangleShape, border = false, onLoaded = onLoaded)
+        val app = LocalAppState.current
+        val showQuick by app.graph.settings.state.collectSlice { it.showThumbQuickActions }
+        val sourceBadge = remember(video.id) { HomeSourceMixer.badgeOf(video) }
+        if (sourceBadge != null) {
+            Box(
+                Modifier.align(Alignment.TopEnd)
+                    .padding(top = 7.dp, end = 7.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            ) {
+                Text(sourceBadge, color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.W600), maxLines = 1)
+            }
+        }
+        if (showQuick && !sideways && !HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) {
+            val haptics = rememberHaptics()
+            Column(
+                Modifier.align(Alignment.TopStart).padding(top = 7.dp, start = 7.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
+            ) {
+                ThumbQuickButton(OrielIcons.WatchLater, "Watch later") {
+                    haptics.play(Haptic.Tap)
+                    val saved = app.graph.actions.toggleWatchLater(video)
+                    app.notice(if (saved) "Saved to Watch later" else "Removed from Watch later")
+                }
+                ThumbQuickButton(OrielIcons.Queue, "Add to queue") {
+                    haptics.play(Haptic.Tap)
+                    app.connection.addToQueue(listOf(video))
+                    app.notice("Added to queue")
+                }
+            }
+        }
         LengthTag(video, Modifier.align(Alignment.BottomStart).padding(start = if (sideways) 9.dp else 11.dp, bottom = if (sideways) 9.dp else 8.dp))
+    }
+}
+
+@Composable
+private fun ThumbQuickButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(30.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.56f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            .clickable(null, GlyphPress, onClickLabel = label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp))
     }
 }
 

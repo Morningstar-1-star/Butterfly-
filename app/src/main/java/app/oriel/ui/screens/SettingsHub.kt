@@ -147,7 +147,7 @@ internal fun SettingsHub(s: SettingsState, recent: List<Video>, bells: String?, 
         }
         HubTile("Sources", 48.dp, Modifier.fillMaxWidth(), { open(SettingsSection.SOURCES) }) {
             Box(Modifier.align(Alignment.TopEnd).padding(horizontal = 14.dp).height(48.dp), contentAlignment = Alignment.Center) {
-                Quiet("yt-dlp · Vega · Sextb · Subs")
+                Quiet("14 Sources · Home mix · Server")
             }
         }
     }

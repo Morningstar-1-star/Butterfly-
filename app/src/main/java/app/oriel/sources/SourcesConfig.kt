@@ -10,7 +10,9 @@ data class SourcesPrefs(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val appKey: String = "",
     val sextbEnabled: Boolean = false,
-    val selectedProvider: String = "toonworld4all",
+    val selectedProvider: String = "olamovies",
+    /** Sources pinned to mix directly into the Home feed with source thumbnail badges. */
+    val homeFeedSources: Set<String> = emptySet(),
 ) {
     val cleanBaseUrl: String
         get() = serverUrl.trim().trimEnd('/').ifBlank { DEFAULT_SERVER_URL }
@@ -31,7 +33,8 @@ class SourcesConfig(context: Context) {
         serverUrl = prefs.getString(KEY_SERVER_URL, SourcesPrefs.DEFAULT_SERVER_URL) ?: SourcesPrefs.DEFAULT_SERVER_URL,
         appKey = prefs.getString(KEY_APP_KEY, "") ?: "",
         sextbEnabled = prefs.getBoolean(KEY_SEXTB, false),
-        selectedProvider = prefs.getString(KEY_PROVIDER, "toonworld4all") ?: "toonworld4all",
+        selectedProvider = prefs.getString(KEY_PROVIDER, "olamovies") ?: "olamovies",
+        homeFeedSources = prefs.getStringSet(KEY_HOME_SOURCES, emptySet())?.toSet().orEmpty(),
     )
 
     fun update(transform: (SourcesPrefs) -> SourcesPrefs) {
@@ -42,6 +45,7 @@ class SourcesConfig(context: Context) {
             putString(KEY_APP_KEY, next.appKey.trim())
             putBoolean(KEY_SEXTB, next.sextbEnabled)
             putString(KEY_PROVIDER, next.selectedProvider)
+            putStringSet(KEY_HOME_SOURCES, next.homeFeedSources)
         }
     }
 
@@ -50,5 +54,6 @@ class SourcesConfig(context: Context) {
         const val KEY_APP_KEY = "app_key"
         const val KEY_SEXTB = "sextb_enabled"
         const val KEY_PROVIDER = "selected_provider"
+        const val KEY_HOME_SOURCES = "home_feed_sources"
     }
 }

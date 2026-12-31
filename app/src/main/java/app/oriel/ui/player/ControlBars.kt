@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.media3.common.Player
 import app.oriel.core.model.Chapter
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.AppState
@@ -58,6 +59,7 @@ import app.oriel.ui.components.Glyphs
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.motion
 
@@ -213,6 +215,15 @@ internal fun BottomBar(
         ) {
             if (isLive) LiveBadge(connection, rowShown, Modifier.weight(1f))
             else TimeAndChapter(app, position, duration, chapters, rowShown, Modifier.weight(1f)) { does.keep(); does.onChapters() }
+            if (!isLive) {
+                val repeat by connection.repeat.collectAsState()
+                val looping = repeat == Player.REPEAT_MODE_ONE
+                OverlayButton(
+                    Glyphs.LoopOne, if (looping) "Loop on" else "Loop off",
+                    onClick = { connection.toggleLoop(); does.stay() },
+                    iconSize = 21.dp, enabled = rowShown, dimmed = !looping,
+                )
+            }
             if (!isLive) SpeedPill(ruler, rowShown, does.keep, setRail)
             if (space.fullscreen) OverlayButton(
                 OrielIcons.Playlist, "What's next", does.onNext,
@@ -228,7 +239,7 @@ internal fun BottomBar(
             rail && !isLive, Modifier.zIndex(2f).align(Alignment.BottomCenter).padding(bottom = space.barMiddle + 14.dp).widthIn(max = 460.dp),
             enter = enterMotion(fadeIn(tween(120)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.94f)), exit = exitMotion(fadeOut(tween(120))),
         ) { SpeedCapsule(ruler, Modifier.fillMaxWidth()) { ruler.goTo(1f) } }
-        if (!isLive) Scrubber(connection, position, scrub, duration, chapters, space, does, Modifier.align(Alignment.BottomStart))
+        if (!isLive) Scrubber(app, connection, position, scrub, duration, chapters, space, does, Modifier.align(Alignment.BottomStart))
     }
 }
 
@@ -255,6 +266,7 @@ private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modi
 /** The scrubber, in its own scope so the position's ticks recompose nothing around it. */
 @Composable
 private fun Scrubber(
+    app: AppState,
     connection: PlayerConnection,
     position: MutableLongState,
     scrub: Scrub,
@@ -267,6 +279,8 @@ private fun Scrubber(
     val haptics = rememberHaptics()
     val buffering by connection.buffering.collectAsState()
     val segments by connection.segments.collectAsState()
+    val seekColor by app.graph.settings.state.collectSlice { it.seekbarColor }
+    val thumbUri by app.graph.settings.state.collectSlice { it.seekbarThumbUri }
     val starts = remember(chapters) { chapters.map { it.startMs } }
     val loading by remember(buffering) { derivedStateOf { buffering && position.longValue == 0L } }
     val begin by rememberUpdatedState { if (!scrub.on) scrub.begin(connection.position(), duration, chapters) }
@@ -289,5 +303,7 @@ private fun Scrubber(
         activeHeight = if (space.fullscreen) 14.dp else 10.dp,
         touchHeight = if (space.fullscreen) 48.dp else 44.dp,
         middle = space.barMiddle,
+        fillColorArgb = seekColor,
+        thumbImageUri = thumbUri,
     )
 }

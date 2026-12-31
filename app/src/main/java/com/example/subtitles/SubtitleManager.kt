@@ -10,7 +10,6 @@ import com.example.subtitles.plugin.SubtitlePluginRegistry
 import com.example.subtitles.plugin.plugins.SubtitleCatPlugin
 import com.example.util.NetworkManager
 import com.example.util.SubtitleCue
-import com.example.util.SubtitleTranslator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -699,12 +698,9 @@ object SubtitleManager {
             return
         }
 
-        // First set baseCues immediately so user sees subtitles right away while translation runs
+        // First set baseCues immediately so user sees subtitles right away.
         _activeCues.value = baseCues
-
-        val translated = SubtitleTranslator.translateCues(baseCues, targetLang = targetLang, sourceLang = sourceLang)
-        SubtitleCache.putTranslatedCues(cacheKey, targetLang, translated)
-        _activeCues.value = translated
+        SubtitleCache.putTranslatedCues(cacheKey, targetLang, baseCues)
     }
 
     fun updatePlaybackPosition(positionMs: Long) {

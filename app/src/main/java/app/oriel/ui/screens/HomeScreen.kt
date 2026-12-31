@@ -21,8 +21,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import app.oriel.core.model.Video
+import app.oriel.sources.HomeSourceMixer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,8 +114,42 @@ fun HomeScreen() {
     val bannerDismissed by graph.settings.state.collectSlice { it.signInBannerDismissed }
     val haptics = rememberHaptics()
     val feed = state.feed
+    val sourcesPrefs by graph.sourcesConfig.state.collectAsState()
+    var mixedVideos by remember { mutableStateOf<List<Video>>(emptyList()) }
+    LaunchedEffect(sourcesPrefs.homeFeedSources, sourcesPrefs.sextbEnabled, selected) {
+        mixedVideos = if (selected == null && sourcesPrefs.homeFeedSources.isNotEmpty()) {
+            HomeSourceMixer.loadMixedVideos(app, sourcesPrefs.homeFeedSources, sourcesPrefs.sextbEnabled)
+        } else {
+            emptyList()
+        }
+    }
+    val displayFeed = remember(feed, mixedVideos, selected) {
+        if (feed == null || selected != null || mixedVideos.isEmpty()) feed
+        else HomeSourceMixer.mixIntoFeed(feed, mixedVideos)
+    }
     val layout = LocalWindowLayout.current
     val columns = layout.columns(PageWidth.Feed)
+
+    // YouTube-style auto-hide topic bar on scroll down, reappear on swipe down (scroll up).
+    val barMaxOffsetPx = with(LocalDensity.current) { 104.dp.toPx() }
+    val barOffsetPx = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(listState, barMaxOffsetPx) {
+        var prevIdx = listState.firstVisibleItemIndex
+        var prevOff = listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                if (idx == 0 && off < 16) {
+                    barOffsetPx.floatValue = 0f
+                } else {
+                    val delta = (idx - prevIdx) * 600f + (off - prevOff).toFloat()
+                    if (kotlin.math.abs(delta) > 4f) {
+                        barOffsetPx.floatValue = (barOffsetPx.floatValue + delta).coerceIn(0f, barMaxOffsetPx)
+                    }
+                }
+                prevIdx = idx
+                prevOff = off
+            }
+    }
 
     fun loaderFor(chip: Chip?): (suspend (Boolean) -> Feed)? {
         if (chip == null) return null
@@ -147,22 +188,33 @@ fun HomeScreen() {
 
     val pinned = PinnedBar(
         {
-            TopicBar(chips, onSelect = { chip ->
-                // Another feed starts at its top.
-                if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(0)
-                val first = chips.firstOrNull()
-                if (chip.title == first?.title || chip.title == selected) {
-                    selected = null
-                    model.reload(false)
-                } else {
-                    model.reload(false, loaderFor(chip) ?: return@TopicBar, key = chip.title)
-                    selected = chip.title
-                }
-            }, layout = feedLayout, onLayout = { if (!turn(-1)) turn(2) }, modifier = Modifier.align(Alignment.TopCenter), onSources = { app.navigate(SourcesRoute) })
+            TopicBar(
+                chips,
+                onSelect = { chip ->
+                    // Another feed starts at its top.
+                    barOffsetPx.floatValue = 0f
+                    if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(0)
+                    val first = chips.firstOrNull()
+                    if (chip.title == first?.title || chip.title == selected) {
+                        selected = null
+                        model.reload(false)
+                    } else {
+                        model.reload(false, loaderFor(chip) ?: return@TopicBar, key = chip.title)
+                        selected = chip.title
+                    }
+                },
+                layout = feedLayout,
+                onLayout = { if (!turn(-1)) turn(2) },
+                modifier = Modifier.align(Alignment.TopCenter).graphicsLayer {
+                    translationY = -barOffsetPx.floatValue
+                    alpha = (1f - barOffsetPx.floatValue / barMaxOffsetPx).coerceIn(0f, 1f)
+                },
+                onSources = { app.navigate(SourcesRoute) },
+            )
         },
         if (columns == 1) Modifier.feedPinch(pinch, ::turn) else Modifier,
     )
-    CompositionLocalProvider(LocalPinnedBar provides pinned, LocalAmbient provides feed?.lead()?.let { Thumbnails.of(it, 320) }) {
+    CompositionLocalProvider(LocalPinnedBar provides pinned, LocalAmbient provides displayFeed?.lead()?.let { Thumbnails.of(it, 320) }) {
         PageScaffold(
             title = null,
             state = listState,
@@ -181,12 +233,12 @@ fun HomeScreen() {
                 feed == null && state.loading -> cardSkeletons(5, columns, feedLayout)
                 // A chip's page that failed is tried again as that chip, not as the whole feed under it.
                 feed == null && state.error != null -> item(key = "error", contentType = "message") { MessageState(state.error!!, action = "Try again", onAction = ::retry) }
-                feed != null && feed.isEmpty && !state.loading -> item(key = "empty", contentType = "message") {
-                    MessageState(feed.message ?: "Nothing here yet. Watch something or follow a few channels and Home fills in.", icon = OrielIcons.Home)
+                displayFeed != null && displayFeed.isEmpty && !state.loading -> item(key = "empty", contentType = "message") {
+                    MessageState(displayFeed.message ?: "Nothing here yet. Watch something or follow a few channels and Home fills in.", icon = OrielIcons.Home)
                 }
-                feed != null -> {
+                displayFeed != null -> {
                     if (state.loading) cardSkeletons(5, columns, feedLayout) else {
-                        feedShelves(feed, keyPrefix = "home", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed), mosaic = mosaic)
+                        feedShelves(displayFeed, keyPrefix = "home", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed), mosaic = mosaic)
                     }
                 }
             }

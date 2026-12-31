@@ -69,7 +69,7 @@ object AppConfig {
     const val DEFAULT_MAGNETIO_ENABLED = true
     const val DEFAULT_DECRYPTOR_BASE_URL = "https://decryptor-nxsha.onrender.com"
     const val DEFAULT_DECRYPTOR_ENABLED = true
-    const val DEFAULT_OLAMOVIES_BASE_URL = "https://v6.olamovies.mov"
+    const val DEFAULT_OLAMOVIES_BASE_URL = "https://v8.olamovies.mov"
     const val DEFAULT_OLAMOVIES_WORKER_URL = "https://falling-wildflower-9a91.samdem612.workers.dev"
     const val DEFAULT_OLAMOVIES_WORKER_KEY = "kKRUiaCTetZ58DRFpFpTuVnYJjH6E7mg"
     val DEFAULT_PO_TOKEN_SERVER_URL: String get() = "http://127.0.0.1:4416"

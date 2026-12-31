@@ -62,7 +62,6 @@ import app.oriel.ui.theme.LocalIsDark
 import com.example.db.OfflineDownloadEntity
 import com.example.downloader.DownloadRepository
 import com.example.extractor.YtDlpResolver
-import com.example.subtitle.ModelManager
 import com.example.subtitles.SubtitleItem
 import com.example.subtitles.SubtitleSearchQuery
 import com.example.subtitles.plugin.SubtitlePluginRegistry
@@ -72,10 +71,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Unified Butterfly Sources hub styled natively with Oriel's liquid-glass chrome.
- * Combines ALL restored on-device v1 engines (yt-dlp, Vega, ToonWorld4All, OlaMovies,
- * Nuvio, VidSrc, TMDBEmbed, Sextb, 18+ providers, Bilibili, Twitch, Dailymotion, Vimeo,
- * Downloads, Subtitle plugins, Sherpa-ONNX Live AI subtitles) with Butterfly-MediaServer.
+ * Slim Butterfly Sources hub styled natively with Oriel's liquid-glass chrome.
+ * Supports Butterfly's 14 requested native extractors (5 normal + 8 adult + Hstream hentai),
+ * Home feed pinning with thumbnail badges, Downloads, Subtitle plugins, and Butterfly-MediaServer
+ * (which also hosts the latest yt-dlp binary — zero bundled Python bloat).
  */
 @Composable
 fun SourcesScreen() {
@@ -89,7 +88,7 @@ fun SourcesScreen() {
     val downloads by downloadsRepo.allDownloads.collectAsState(initial = emptyList())
 
     var tab by remember { mutableStateOf(SourceTab.ON_DEVICE) }
-    var selectedOnDevice by remember { mutableStateOf("toonworld4all") }
+    var selectedOnDevice by remember { mutableStateOf("dailymotion") }
     var query by remember { mutableStateOf("") }
     var serverProviders by remember { mutableStateOf(MediaServerClient.DEFAULT_PROVIDERS) }
     var items by remember { mutableStateOf<List<SourceMediaItem>>(emptyList()) }
@@ -100,12 +99,8 @@ fun SourcesScreen() {
     var showConfig by remember { mutableStateOf(false) }
     var ytdlpVersion by remember { mutableStateOf("Checking…") }
 
-    // Subtitles & Sherpa-ONNX AI state
     var subResults by remember { mutableStateOf<List<SubtitleItem>>(emptyList()) }
     var subLoading by remember { mutableStateOf(false) }
-    var asrInstalled by remember { mutableStateOf(ModelManager.areAsrModelsInstalled(context)) }
-    val asrState by ModelManager.downloadState.collectAsState()
-    var asrNote by remember { mutableStateOf<String?>(null) }
 
     fun runLoad(block: suspend () -> List<SourceMediaItem>) {
         scope.launch {
@@ -124,7 +119,7 @@ fun SourcesScreen() {
             serverProviders = runCatching { client.fetchProviders() }.getOrDefault(MediaServerClient.DEFAULT_PROVIDERS)
         }
         scope.launch {
-            ytdlpVersion = runCatching { YtDlpResolver.getEngineVersion(context) }.getOrDefault("Unavailable")
+            ytdlpVersion = runCatching { YtDlpResolver.getEngineVersion(context) }.getOrDefault("Server offline")
         }
         runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
     }
@@ -138,12 +133,9 @@ fun SourcesScreen() {
             }
             SourceTab.YTDLP -> if (q.isNotEmpty()) {
                 if (q.startsWith("http://") || q.startsWith("https://")) {
-                    selectedItem = SourceMediaItem("ytdlp:$q", "ondevice:ytdlp_local", q, link = q, type = "video")
+                    selectedItem = SourceMediaItem("ytdlp:$q", "ytdlp", q, link = q, type = "video")
                 } else {
-                    runLoad {
-                        val local = runCatching { OnDeviceSources.ytdlpSearch(context, q) }.getOrDefault(emptyList())
-                        if (local.isNotEmpty()) local else client.ytdlpSearch(q)
-                    }
+                    runLoad { client.ytdlpSearch(q) }
                 }
             }
             SourceTab.TRENDING -> runLoad { if (q.isEmpty()) client.tmdbTrending() else client.tmdbSearch(q) }
@@ -239,6 +231,33 @@ fun SourcesScreen() {
                     }
                 }
             }
+            item(key = "pin-home") {
+                val pinned = selectedOnDevice in prefs.homeFeedSources
+                val label = OnDeviceSources.labelOf(selectedOnDevice)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        if (pinned) "$label is mixed into your Home feed" else "Mix $label videos into Home feed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = quietInk(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionPill(
+                        if (pinned) "Pinned" else "Pin to Home",
+                        if (pinned) OrielIcons.Check else OrielIcons.Add,
+                        onClick = {
+                            graph.sourcesConfig.update {
+                                val next = if (pinned) it.homeFeedSources - selectedOnDevice else it.homeFeedSources + selectedOnDevice
+                                it.copy(homeFeedSources = next)
+                            }
+                            app.notice(if (pinned) "Removed $label from Home" else "Pinned $label to Home")
+                        },
+                    )
+                }
+            }
         }
         if (tab == SourceTab.PROVIDERS) {
             item(key = "server-chips") {
@@ -258,8 +277,8 @@ fun SourcesScreen() {
         if (tab != SourceTab.DOWNLOADS) {
             item(key = "search") {
                 val hint = when (tab) {
-                    SourceTab.ON_DEVICE -> "Search $selectedOnDevice (on-device)"
-                    SourceTab.YTDLP -> "Search or paste any URL (on-device yt-dlp)"
+                    SourceTab.ON_DEVICE -> "Search ${OnDeviceSources.labelOf(selectedOnDevice)}"
+                    SourceTab.YTDLP -> "Search or paste URL (latest server yt-dlp)"
                     SourceTab.TRENDING -> "Search movies & shows (TMDB)"
                     SourceTab.PROVIDERS -> "Search ${prefs.selectedProvider} (MediaServer)"
                     SourceTab.SUBTITLES -> "Movie / show / JAV code for subtitles"
@@ -288,7 +307,7 @@ fun SourcesScreen() {
                 if (downloads.isEmpty()) {
                     item(key = "dl-empty") {
                         Text(
-                            "No downloads yet. Open any stream in Sources and tap Download.",
+                            "No downloads yet. Open any stream in Sources and tap Save.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = quietInk(),
                             modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
@@ -319,43 +338,9 @@ fun SourcesScreen() {
                 }
             }
             SourceTab.SUBTITLES -> {
-                item(key = "sherpa-card") {
+                item(key = "sub-info") {
                     val plugins = remember { SubtitlePluginRegistry.getAllPluginDescriptors(context) }
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
-                            .clip(RoundedCornerShape(CARD_CORNER))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("Live AI Subtitles (Sherpa-ONNX)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                        Text(
-                            asrNote ?: when (val st = asrState) {
-                                is ModelManager.DownloadState.NotInstalled -> "Models not downloaded yet."
-                                is ModelManager.DownloadState.Downloading -> "${st.statusText} (${(st.progressFraction * 100).toInt()}%)"
-                                is ModelManager.DownloadState.Installed -> "SenseVoice + Silero VAD installed (${st.totalBytesOnDisk / (1024 * 1024)} MB)."
-                                else -> st.toString()
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = quietInk(),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionPill(if (asrInstalled) "Re-download" else "Download AI Models", null, onClick = {
-                                ModelManager.startDownloadAllModels(context, includeHindiPack = true)
-                                asrNote = "Downloading Sherpa-ONNX models…"
-                            })
-                            if (asrInstalled) {
-                                ActionPill("Delete", null, onClick = {
-                                    ModelManager.deleteAllModels(context) {
-                                        asrInstalled = false
-                                        asrNote = "Deleted."
-                                    }
-                                })
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text("Subtitle Plugins (${plugins.size}): ${plugins.joinToString { it.name }}", style = MaterialTheme.typography.bodySmall, color = quietInk())
-                    }
+                    SheetNote("Subtitle Plugins (${plugins.size}): ${plugins.joinToString { it.name }}. Offline Sherpa-ONNX / ML Kit removed to keep Butterfly ~7 MB.")
                 }
                 if (subLoading) {
                     item(key = "sub-loading") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() } }
@@ -384,7 +369,7 @@ fun SourcesScreen() {
                 } else if (items.isEmpty()) {
                     item(key = "empty") {
                         Text(
-                            "Enter a query or pick a provider above.",
+                            "No items returned yet. Try another query, check 18+ toggle in Server settings, or retry.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = quietInk(),
                             modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 20.dp),
@@ -505,10 +490,7 @@ private fun ColumnScope.SourceItemSheet(
                 when {
                     item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, link)
                     item.provider == "unified" -> client.resolveUnified(item)
-                    item.provider == "ytdlp" -> {
-                        val local = runCatching { OnDeviceSources.ytdlpExtract(context, link) }.getOrDefault(emptyList())
-                        if (local.isNotEmpty()) local else client.ytdlpExtract(link)
-                    }
+                    item.provider == "ytdlp" -> client.ytdlpExtract(link)
                     item.provider == "sextb" -> {
                         val local = runCatching { OnDeviceSources.resolve(context, "sextb", link) }.getOrDefault(emptyList())
                         if (local.isNotEmpty()) local else client.resolveSextb(link)
@@ -544,16 +526,23 @@ private fun ColumnScope.SourceItemSheet(
         error != null -> SheetNote(error.orEmpty())
         streams.isEmpty() -> SheetNote("No playable streams returned.")
         else -> {
-            SheetLabel("Playable streams")
+            SheetLabel("Playable streams (tap Play or row)")
             streams.forEachIndexed { idx, st ->
                 val detail = if (st.isHls) "${st.quality} · HLS" else st.quality
-                SheetRow(
-                    title = st.server,
-                    onClick = { onPlay(st) },
-                    detail = detail,
-                    line = idx > 0,
-                    trailing = { ActionPill("Save", OrielIcons.Download, onClick = { onDownload(st) }) },
-                )
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { onPlay(st) }
+                        .padding(horizontal = SHEET_GUTTER, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(st.server, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1)
+                    }
+                    ActionPill("Play", OrielIcons.Play, filled = true, onClick = { onPlay(st) })
+                    ActionPill("", OrielIcons.Download, onClick = { onDownload(st) })
+                }
             }
         }
     }
@@ -603,7 +592,7 @@ internal fun ColumnScope.SourcesSettingsPane(
                     statusText = if (res.online) {
                         "Online · ${res.providerCount} providers · yt-dlp=${res.ytdlpReady} · TMDB=${res.tmdbReady}"
                     } else {
-                        res.message
+                        "${res.message} (DoH fallback enabled automatically)"
                     }
                     checking = false
                 }
@@ -613,11 +602,26 @@ internal fun ColumnScope.SourcesSettingsPane(
     }
     Spacer(Modifier.height(8.dp))
     SheetSwitch(
-        title = "Show 18+ sources (Sextb, JAV, etc.)",
+        title = "Show 18+ sources (Sextb, Hstream, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Enables on-device 18+ extractors and /sextb/* MediaServer routes",
+        detail = "Enables Sextb, Pornhub, Eporner, xHamster, NoodleMag, SpankBang, Beeg, Rule34 & Hstream",
     )
-    SheetNote("All multi-source calls use a cookie-free client. YouTube cookies never leave YouTube.")
+    SheetLabel("Mix sources into Home feed")
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OnDeviceSources.catalog(includeAdult = prefs.sextbEnabled).forEach { entry ->
+            val on = entry.id in prefs.homeFeedSources
+            ChoiceChip(entry.label, selected = on, multi = true) {
+                config.update {
+                    val next = if (on) it.homeFeedSources - entry.id else it.homeFeedSources + entry.id
+                    it.copy(homeFeedSources = next)
+                }
+            }
+        }
+    }
+    SheetNote("All multi-source calls use a cookie-free DoH client. YouTube cookies never leave YouTube.")
     SheetRow("Done", onClose, line = true)
 }

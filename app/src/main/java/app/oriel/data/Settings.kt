@@ -111,10 +111,16 @@ data class SettingsState(
     val captionColor: CaptionColor = CaptionColor.WHITE,
     val resumePlayback: Boolean = true,
     val doubleTapSeekSec: Int = 10,
-    // Off: the whole of the fullscreen picture then swipes up to what's next and down to leave.
-    val sideSwipes: Boolean = false,
+    // On by default: left side brightness, right side volume, top band playback speed.
+    val sideSwipes: Boolean = true,
     // Start videos in the language they were made in, not YouTube's dub (often a machine one) in the app's language.
     val preferOriginalAudio: Boolean = true,
+    // Butterfly / Morphe-inspired player & thumbnail customizations
+    val showThumbQuickActions: Boolean = true,
+    val danmakuEnabled: Boolean = false,
+    val danmakuOpacity: Float = 0.85f,
+    val seekbarColor: Long = 0L,
+    val seekbarThumbUri: String? = null,
     // Community extras
     val sponsorBlock: Boolean = true,
     val sponsorCategories: Set<String> = SponsorBlock.DEFAULT_CATEGORIES,

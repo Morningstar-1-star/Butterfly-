@@ -308,15 +308,13 @@ class MediaServerClient(
 
     companion object {
         val DEFAULT_PROVIDERS = listOf(
-            SourceProvider("toonworld4all", "ToonWorld4All", "Anime"),
             SourceProvider("olamovies", "OlaMovies", "Movies/TV"),
-            SourceProvider("hdhub4u", "HDHub4u", "Movies/TV"),
-            SourceProvider("4khdhub", "4KHDHub", "4K UHD"),
-            SourceProvider("vega", "Vega Movies", "Movies/TV"),
-            SourceProvider("drive", "MoviesDrive", "Movies/TV"),
-            SourceProvider("mod", "MoviesMod", "Movies/TV"),
-            SourceProvider("uhd", "UHDMovies", "4K UHD"),
-            SourceProvider("autoEmbed", "AutoEmbed", "Multi-Server"),
+            SourceProvider("dailymotion", "Dailymotion", "Video"),
+            SourceProvider("bilibili", "Bilibili", "Video"),
+            SourceProvider("tencent", "Tencent", "Video"),
+            SourceProvider("archiveorg", "Archive.org", "Video"),
+            SourceProvider("sextb", "Sextb", "18+"),
+            SourceProvider("hstream", "Hstream", "Hentai"),
         )
     }
 }

@@ -225,15 +225,15 @@ dependencies {
     implementation("androidx.media3:media3-database:1.11.1")
     implementation("androidx.media3:media3-ui-compose:1.11.1")
 
-    // Restored Butterfly v1 engines (yt-dlp, NewPipeExtractor, Jsoup, DoH, WorkManager, Sherpa-ONNX)
+    // Slim native Butterfly engines (NewPipeExtractor, Jsoup, DoH, WorkManager)
+    // Removed heavy native bloat: yt-dlp-android (~18.3 MB comp, outdated 2024-12-13),
+    // sherpa-onnx (~9.8 MB comp), and mlkit:translate (~6.5 MB comp).
+    // yt-dlp now runs latest version on Butterfly-MediaServer.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.4")
     implementation("org.jsoup:jsoup:1.19.1")
-    implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
-    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.0")
     implementation("androidx.work:work-runtime-ktx:2.11.1")
-    implementation("com.google.mlkit:translate:17.0.3")
 
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")

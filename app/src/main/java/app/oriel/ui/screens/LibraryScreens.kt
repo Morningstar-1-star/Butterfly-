@@ -1,7 +1,14 @@
 package app.oriel.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import app.oriel.sources.ExternalStreams
+import app.oriel.sources.HomeSourceMixer
+import app.oriel.ui.components.ChoiceChip
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -109,7 +116,61 @@ private fun VideoListScreen(title: String, videos: List<Video>, empty: String, e
 @Composable
 fun WatchLaterScreen() {
     val videos by LocalAppState.current.graph.library.state.collectSlice { it.watchLater }
-    VideoListScreen("Watch later", videos, "Videos you save for later appear here.", OrielIcons.WatchLater)
+    var selectedTag by rememberSaveable { mutableStateOf("All") }
+    val tags = remember(videos) {
+        buildList {
+            add("All")
+            if (videos.any { it.isShort }) add("Shorts")
+            if (videos.any { it.isLive }) add("Live")
+            if (videos.any { ExternalStreams.isExternalId(it.id) || HomeSourceMixer.isMixedId(it.id) }) add("Sources")
+            val channels = videos.mapNotNull { it.channel?.name?.takeIf { n -> n.isNotBlank() } }
+                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(6).map { it.key }
+            addAll(channels)
+        }.distinct()
+    }
+    val filtered = remember(videos, selectedTag) {
+        when (selectedTag) {
+            "All" -> videos
+            "Shorts" -> videos.filter { it.isShort }
+            "Live" -> videos.filter { it.isLive }
+            "Sources" -> videos.filter { ExternalStreams.isExternalId(it.id) || HomeSourceMixer.isMixedId(it.id) }
+            else -> videos.filter { it.channel?.name == selectedTag }
+        }
+    }
+    val app = LocalAppState.current
+    val context = remember { QueueContext(title = "Watch later") }
+    val shown = remember(filtered) { filtered.distinctBy { it.id } }
+    val mosaic = rememberMosaic("Watch later")
+    val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
+    ListPage(shown.firstOrNull(), { v -> app.playPlaylist(shown, shown.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context) }) {
+        PageScaffold(title = "Watch later", state = rememberPageState(), onBack = app::back, actions = { FeedLayoutAction() }) {
+            if (videos.isNotEmpty()) {
+                item(key = "wl-tags", contentType = "tags") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        tags.forEach { tag ->
+                            ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                        }
+                    }
+                }
+            }
+            if (shown.isEmpty()) {
+                item(key = "empty", contentType = "message") {
+                    MessageState(if (videos.isEmpty()) "Videos you save for later appear here." else "No videos match \"$selectedTag\".", icon = OrielIcons.WatchLater)
+                }
+                return@PageScaffold
+            }
+            item(key = "head", contentType = "head") {
+                ListHead(listLength(shown), listOf(
+                    HeadAction("Shuffle", OrielIcons.Shuffle) { app.playPlaylist(shown, 0, context, shuffle = true) },
+                    HeadAction("Play all", OrielIcons.Play, filled = true) { app.playPlaylist(shown, 0, context) },
+                ))
+            }
+            videoCards("list", shown, mosaic, columns)
+        }
+    }
 }
 
 @Composable
@@ -324,6 +385,24 @@ fun PlaylistsScreen() {
     val remote: FeedModel? = if (signedIn) viewModel(key = "playlists-remote:${profile.id}") { FeedModel(graph, "playlists", load = { fresh -> graph.yt.browse(YouTube.PLAYLISTS, fresh = fresh) }, maxAgeMs = 5 * 60_000L) } else null
     val remoteState = remote?.state?.collectAsState()?.value
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed).coerceAtLeast(2)
+    var plTag by rememberSaveable { mutableStateOf("All") }
+    val localIds = remember(localPlaylists) { localPlaylists.map { "local:${it.id}" }.toSet() }
+    val plTags = remember(shown, localIds) {
+        buildList {
+            add("All")
+            if (shown.any { it.playlist.id in localIds }) add("Local")
+            if (shown.any { it.playlist.id !in localIds }) add("Saved")
+            if (signedIn) add("YouTube")
+        }
+    }
+    val filteredShown = remember(shown, plTag, localIds) {
+        when (plTag) {
+            "Local" -> shown.filter { it.playlist.id in localIds }
+            "Saved" -> shown.filter { it.playlist.id !in localIds }
+            "YouTube" -> emptyList()
+            else -> shown
+        }
+    }
     CompositionLocalProvider(LocalAmbient provides shown.firstOrNull()?.playlist?.thumbnail) {
         PageScaffold(
             title = "Playlists", state = rememberPageState(),
@@ -334,10 +413,22 @@ fun PlaylistsScreen() {
             onShown = { atTop -> remote?.refreshIfStale(atTop) },
             onAtTop = { remote?.readerAt(it) },
         ) {
+            if (plTags.size > 1) {
+                item(key = "pl-tags", contentType = "tags") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        plTags.forEach { tag -> ChoiceChip(tag, selected = plTag == tag) { plTag = tag } }
+                    }
+                }
+            }
             item(key = "head", contentType = "head") {
                 ListHead(if (shown.isEmpty()) "" else Plurals.count(shown.size, "playlist"), listOf(HeadAction("New", OrielIcons.Add) { creating = true }))
             }
-            gridItems(shown, columns, key = { it.playlist.id }, contentType = { "playlist" }) { PlaylistTile(it.playlist, Modifier.fillMaxWidth(), it.more) }
+            if (filteredShown.isNotEmpty()) {
+                gridItems(filteredShown, columns, key = { it.playlist.id }, contentType = { "playlist" }) { PlaylistTile(it.playlist, Modifier.fillMaxWidth(), it.more) }
+            }
             if (remoteState != null) {
                 item(key = "remote-h", contentType = "header") { SectionHeader("On YouTube") }
                 val lists = remoteState.feed?.items?.filterIsInstance<Playlist>()?.distinctBy { it.id }

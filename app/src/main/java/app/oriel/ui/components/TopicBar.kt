@@ -84,6 +84,12 @@ fun TopicBar(chips: List<Chip>, onSelect: (Chip) -> Unit, layout: FeedLayout, on
         if (reduce) scroll.scrollTo(middle) else scroll.animateScrollTo(middle)
     }
     Row(modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = FEED_GAP, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(FEED_GAP)) {
+        onSources?.let {
+            GlassCircleButton(
+                OrielIcons.Stream,
+                "Sources", it, iconSize = 20.dp,
+            )
+        }
         val shape = RoundedCornerShape(50)
         Box(Modifier.weight(1f).height(BAR_HEIGHT).then(if (chips.isEmpty()) Modifier else Modifier.glassSurface(shape, lens = place).clip(shape))) {
             Row(
@@ -98,12 +104,6 @@ fun TopicBar(chips: List<Chip>, onSelect: (Chip) -> Unit, layout: FeedLayout, on
             ) {
                 chips.forEachIndexed { i, chip -> Topic(chip, ink, Modifier.padding(vertical = 4.dp).onPlaced { blob.report(i, it) }) { haptics.play(Haptic.Select); blob.go(i); onSelect(chip) } }
             }
-        }
-        onSources?.let {
-            GlassCircleButton(
-                OrielIcons.Stream,
-                "Sources", it, iconSize = 20.dp,
-            )
         }
         GlassCircleButton(
             layoutIcon(layout),

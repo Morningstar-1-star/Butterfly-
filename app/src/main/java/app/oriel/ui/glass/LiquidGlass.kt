@@ -52,10 +52,10 @@ private class Glass(val bend: Dp, val bezel: Dp, val frost: Dp, private val tint
     fun color(dark: Boolean) = if (dark) Color(0xFF0E0E10).copy(alpha = tint) else Color(0xFFF9F9F9).copy(alpha = lightTint)
 }
 
-private val BAR_GLASS = Glass(bend = 26.dp, bezel = 19.dp, frost = 4.dp, tint = 0.42f, lightTint = 0.64f)
-private val CIRCLE_GLASS = Glass(bend = 18.dp, bezel = 14.dp, frost = 3.dp, tint = 0.34f, lightTint = 0.56f)
+private val BAR_GLASS = Glass(bend = 22.dp, bezel = 17.dp, frost = 2.8.dp, tint = 0.34f, lightTint = 0.52f)
+private val CIRCLE_GLASS = Glass(bend = 15.dp, bezel = 12.dp, frost = 2.0.dp, tint = 0.27f, lightTint = 0.45f)
 /** Read from rather than tapped: what's behind still colours it without competing with the words. */
-private val PANEL_GLASS = Glass(bend = 34.dp, bezel = 26.dp, frost = 18.dp, tint = 0.68f, lightTint = 0.8f)
+private val PANEL_GLASS = Glass(bend = 28.dp, bezel = 22.dp, frost = 12.dp, tint = 0.56f, lightTint = 0.66f)
 
 /** The backdrop is recorded and processed at a third of the resolution; the blur hides the upscale. */
 private const val GLASS_RESOLUTION_SCALE = 0.33f
@@ -79,9 +79,9 @@ fun glassContentColor(): Color = if (MaterialTheme.colorScheme.surface.luminance
 fun glassFallbackColor(): Color = MaterialTheme.colorScheme.surface.copy(alpha = if (LocalReduceBlur.current) 1f else 0.94f)
 
 /** The frosted material that stands in for glass when it's off: a deep blur under the surface colour, as BitChord's bar has it. */
-private const val FROST_BLUR_DP = 24f
-private const val FROST_LIGHT_ALPHA = 0.73f
-private const val FROST_DARK_ALPHA = 0.8f
+private const val FROST_BLUR_DP = 16f
+private const val FROST_LIGHT_ALPHA = 0.60f
+private const val FROST_DARK_ALPHA = 0.66f
 
 /**
  * Whether pages record a backdrop for floating surfaces to sample: for liquid

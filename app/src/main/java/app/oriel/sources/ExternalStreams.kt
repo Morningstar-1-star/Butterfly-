@@ -69,11 +69,24 @@ object ExternalStreams {
     }
 
     fun looksLikeHls(url: String): Boolean {
-        val lower = url.substringBefore('?').lowercase()
-        return lower.endsWith(".m3u8") || lower.contains("/hls-proxy") || lower.contains(".m3u8")
+        val lower = url.lowercase()
+        val path = lower.substringBefore('?')
+        return path.endsWith(".m3u8") ||
+            path.endsWith(".m3u") ||
+            path.contains("/hls-proxy") ||
+            path.contains("/hls/") ||
+            path.endsWith("/playlist.txt") ||
+            path.endsWith("/index.txt") ||
+            lower.contains(".m3u8") ||
+            lower.contains("type=hls")
     }
 
+    /**
+     * Cookie-free client with DoH fallback so DNS-sinkholed hosts
+     * (onrender.com, workers.dev, ol-am.top, adult CDNs) connect cleanly.
+     */
     fun newCookieFreeClient(): OkHttpClient = OkHttpClient.Builder()
+        .dns(com.example.util.SecureDnsManager.appDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)

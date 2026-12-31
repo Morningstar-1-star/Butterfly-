@@ -305,25 +305,11 @@ object SourceTagHelper {
 
             // Catalogs & Archives
             pid == "archive_org" || pid == "archive" -> "Archive"
-            pid.startsWith("tmdb_") && pid != "tmdb_embed" -> {
-                val sub = pid.removePrefix("tmdb_")
-                val src = com.example.extractor.tmdbembed.TMDBEmbedSource.fromId(sub)
-                src?.displayName ?: sub.replaceFirstChar { it.uppercase() }
-            }
-            pid.startsWith("nuvio_") -> {
-                val sub = pid.removePrefix("nuvio_")
-                val item = com.example.extractor.nuvio.NuvioProviderRepository.ALL_OFFICIAL_PROVIDERS.find { it.id.equals(sub, ignoreCase = true) }
-                item?.name ?: sub.replaceFirstChar { it.uppercase() }
-            }
+            pid.startsWith("tmdb_") && pid != "tmdb_embed" -> pid.removePrefix("tmdb_").replaceFirstChar { it.uppercase() }
+            pid.startsWith("nuvio_") -> pid.removePrefix("nuvio_").replaceFirstChar { it.uppercase() }
             pid == "nuvio" -> "Nuvio"
-            pid == "tmdb_embed" || pid == "tmdb" || pid == "tmdb_movies" -> {
-                val matching = com.example.extractor.tmdbembed.TMDBEmbedSource.allSources.firstOrNull { s ->
-                    uploader.contains(s.displayName, ignoreCase = true) ||
-                    uploader.contains(s.id, ignoreCase = true) ||
-                    vid.startsWith("tmdb_${s.id}:")
-                }
-                matching?.displayName ?: com.example.extractor.tmdbembed.TMDBEmbedConfig.cachedDefaultSourceName
-            }
+            pid == "tmdb_embed" || pid == "tmdb" || pid == "tmdb_movies" -> "TMDB"
+            pid == "hstream" -> "Hstream"
             pid == "anilist" -> "AniList"
             pid == "jikan" || pid == "jikan_anime" -> "Jikan"
 
@@ -373,12 +359,8 @@ object SourceTagHelper {
             vid.startsWith("1337x_") -> "1337x"
             vid.startsWith("torrent:") || vid.startsWith("magnet:") -> "Torrent"
             vid.startsWith("archive_") || vid.contains("archive.org") -> "Archive"
-            vid.startsWith("tmdb_") -> {
-                val matching = com.example.extractor.tmdbembed.TMDBEmbedSource.allSources.firstOrNull { s ->
-                    vid.startsWith("tmdb_${s.id}:")
-                }
-                matching?.displayName ?: com.example.extractor.tmdbembed.TMDBEmbedConfig.cachedDefaultSourceName
-            }
+            vid.startsWith("tmdb_") -> "TMDB"
+            vid.contains("hstream.moe") -> "Hstream"
             vid.startsWith("anilist_") -> "AniList"
             vid.startsWith("eporner:") || vid.contains("eporner.com") -> "Eporner"
             vid.startsWith("spankbang:") || vid.contains("spankbang.com") -> "SpankBang"

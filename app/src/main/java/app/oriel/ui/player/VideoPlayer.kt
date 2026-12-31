@@ -24,7 +24,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -129,6 +134,12 @@ fun VideoControls(
     val speed by connection.speed.collectAsState()
     val captions by app.watch.captions.collectAsState()
     val watch by app.watch.state.collectAsState()
+    val talk by app.watch.talk.state.collectAsState()
+    val danmakuOn by app.graph.settings.state.collectSlice { it.danmakuEnabled }
+    val danmakuOpacity by app.graph.settings.state.collectSlice { it.danmakuOpacity }
+    LaunchedEffect(danmakuOn, watch.page?.commentsToken) {
+        if (danmakuOn && watch.page?.commentsToken != null) app.watch.openComments()
+    }
     val chapters = watch.page?.chapters.orEmpty()
     val exploring by rememberTouchExploration(app.activity)
 
@@ -188,25 +199,45 @@ fun VideoControls(
     val inFullscreen by rememberUpdatedState(fullscreen)
     val levels = remember { ScreenLevels(app.activity) }
     val sideSwipes by app.graph.settings.state.collectSlice { it.sideSwipes }
+    var speedDragStart by remember { mutableStateOf<Float?>(null) }
+    var speedDragNow by remember { mutableStateOf<Float?>(null) }
     if (fullscreen) DisposableEffect(Unit) { onDispose { levels.letGo() } }
     val density = LocalDensity.current
     val onScreenDrag by rememberUpdatedState { drag: ScreenDrag, moved: Offset, size: IntSize ->
-        if (drag == ScreenDrag.Seek) {
-            if (!scrub.on) { scrub.begin(connection.position(), duration, chapters); rail = false; visible = true; hideJob?.cancel(); haptics.play(Haptic.Tick) }
-            // The magnet's reach is the finger's way, which goes less far here than on the bar.
-            val reach = density.magnetReach(size.width.toFloat()) * seekSpan(scrub.of) / scrub.of.coerceAtLeast(1)
-            if (scrub.move(magnet(dragSeek(scrub.fromMs, moved.x / size.width, scrub.of), scrub.points, reach))) haptics.play(Haptic.Tick)
-        } else {
-            if (levels.showing == null) { levels.begin(drag); haptics.play(Haptic.Tick) }
-            levels.move(-moved.y / size.height)
+        when (drag) {
+            ScreenDrag.Seek -> {
+                if (!scrub.on) { scrub.begin(connection.position(), duration, chapters); rail = false; visible = true; hideJob?.cancel(); haptics.play(Haptic.Tick) }
+                // The magnet's reach is the finger's way, which goes less far here than on the bar.
+                val reach = density.magnetReach(size.width.toFloat()) * seekSpan(scrub.of) / scrub.of.coerceAtLeast(1)
+                if (scrub.move(magnet(dragSeek(scrub.fromMs, moved.x / size.width, scrub.of), scrub.points, reach))) haptics.play(Haptic.Tick)
+            }
+            ScreenDrag.Speed -> {
+                val base = speedDragStart ?: connection.speed.value.also { speedDragStart = it; haptics.play(Haptic.Tick) }
+                val raw = (base + (moved.x / size.width.coerceAtLeast(1)) * 2.5f).coerceIn(0.25f, 3.0f)
+                val snapped = (kotlin.math.round(raw * 20f) / 20f)
+                speedDragNow = snapped
+                connection.setSpeed(snapped, remember = false)
+            }
+            ScreenDrag.Brightness, ScreenDrag.Volume -> {
+                if (levels.showing == null) { levels.begin(drag); haptics.play(Haptic.Tick) }
+                levels.move(-moved.y / size.height)
+            }
         }
     }
     val onScreenDragEnd by rememberUpdatedState { drag: ScreenDrag, cancelled: Boolean ->
-        if (drag == ScreenDrag.Seek) {
-            val to = scrub.end(duration)
-            if (!cancelled && to != null) { position.longValue = to; connection.seekTo(to); haptics.play(Haptic.Select) }
-            scheduleHide()
-        } else levels.end()
+        when (drag) {
+            ScreenDrag.Seek -> {
+                val to = scrub.end(duration)
+                if (!cancelled && to != null) { position.longValue = to; connection.seekTo(to); haptics.play(Haptic.Select) }
+                scheduleHide()
+            }
+            ScreenDrag.Speed -> {
+                speedDragNow?.let { if (!cancelled) connection.setSpeed(it) }
+                speedDragStart = null
+                speedDragNow = null
+            }
+            ScreenDrag.Brightness, ScreenDrag.Volume -> levels.end()
+        }
     }
     val seekable by rememberUpdatedState(!isLive && duration > 0 && error == null)
 
@@ -270,7 +301,7 @@ fun VideoControls(
             // Always there, and only picking a drag in fullscreen: added or removed, it would restart the handler below it.
             .pointerInput(Unit) {
                 detectScreenDrag(
-                    pick = { moved, from -> if (!inFullscreen || scrub.on) null else screenDrag(moved, from.x, size.width.toFloat(), seekable, sideSwipes) },
+                    pick = { moved, from -> if (!inFullscreen || scrub.on) null else screenDrag(moved, from.x, from.y, size.width.toFloat(), size.height.toFloat(), seekable, sideSwipes) },
                     onDrag = { drag, moved -> onScreenDrag(drag, moved, size) },
                     onEnd = { drag, cancelled -> onScreenDragEnd(drag, cancelled) },
                 )
@@ -357,6 +388,12 @@ fun VideoControls(
         // Captions sit above the bottom row when the controls show, near the bottom when they don't.
         val cueBottom = if (shown) space.overBars + 2.dp else 14.dp
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            DanmakuOverlay(
+                comments = talk.comments,
+                enabled = danmakuOn && !isLive,
+                opacity = danmakuOpacity,
+                playing = playing && !buffering,
+            )
             CaptionsOverlay(captions, position, Modifier.align(Alignment.BottomCenter).padding(bottom = cueBottom, start = 24.dp, end = 24.dp), large = fullscreen)
         }
 
@@ -413,6 +450,17 @@ fun VideoControls(
         levels.showing?.let { kind ->
             // Across from the hand, which would cover it.
             LevelGauge(kind, { levels.level }, Modifier.align(if (kind == ScreenDrag.Volume) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 56.dp).popIn())
+        }
+        speedDragNow?.let { s ->
+            Box(
+                Modifier.align(Alignment.TopCenter)
+                    .padding(top = if (fullscreen) 26.dp else 14.dp)
+                    .clip(CircleShape)
+                    .playerGlass(CircleShape, 0.55f)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+            ) {
+                Text("${"%.2f".format(s)}×", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+            }
         }
 
         if (locked) LockLayer { locked = false; visible = true; scheduleHide() }

@@ -1,6 +1,9 @@
 package app.oriel.ui.screens
 
+import android.content.Intent
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -101,7 +104,10 @@ internal fun PlaybackSettings(p: SettingsPage) {
     SheetSwitch("Autoplay next", s.autoplay, { v -> p.set { it.copy(autoplay = v) } }, line = false)
     SheetSwitch("Resume where I left off", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } })
     SheetChoice("Double tap skips", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
-    SheetSwitch("Swipe the sides in full screen", s.sideSwipes, { v -> p.set { it.copy(sideSwipes = v) } }, detail = "Brightness on the left, volume on the right")
+    SheetSwitch("Swipe gestures in full screen", s.sideSwipes, { v -> p.set { it.copy(sideSwipes = v) } }, detail = "Left: brightness · Right: volume · Top: speed")
+    SheetSwitch("Watch later & Queue on thumbnails", s.showThumbQuickActions, { v -> p.set { it.copy(showThumbQuickActions = v) } }, detail = "Quick icons at top-left of feed cards")
+    SheetSwitch("Scrolling comments (NicoNico)", s.danmakuEnabled, { v -> p.set { it.copy(danmakuEnabled = v) } }, detail = "Overlay YouTube comments sliding across the video")
+    SeekbarCustomization(p)
     // Changing it outranks a track picked in the player earlier this session.
     SheetSwitch("Original sound over dubs", s.preferOriginalAudio, { v -> p.graph.sessionAudio = null; p.set { it.copy(preferOriginalAudio = v) } })
     SheetSwitch("Captions", s.captions, { v -> p.set { it.copy(captions = v) } })
@@ -113,6 +119,52 @@ internal fun PlaybackSettings(p: SettingsPage) {
         detail = "A small window instead of a bar on the dock",
     )
     SheetSwitch("Ready the next video", s.prefetchNext, { v -> p.set { it.copy(prefetchNext = v) } }, detail = "It starts at once, for a little more data")
+}
+
+private val SEEKBAR_COLORS = listOf(
+    "White" to 0L,
+    "Red" to 0xFFFF2D55L,
+    "Cyan" to 0xFF00E5FFL,
+    "Gold" to 0xFFFFD60AL,
+    "Mint" to 0xFF34C759L,
+    "Pink" to 0xFFFF66C4L,
+    "Purple" to 0xFFBF5AF2L,
+)
+
+@Composable
+private fun SeekbarCustomization(p: SettingsPage) {
+    val s = p.s
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            p.set { it.copy(seekbarThumbUri = uri.toString()) }
+        }
+    }
+    Column(Modifier.rowLine().fillMaxWidth().padding(horizontal = SHEET_GUTTER, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Seekbar colour", style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SEEKBAR_COLORS.forEach { (label, argb) ->
+                val c = if (argb == 0L) Color.White else Color(argb)
+                val selected = s.seekbarColor == argb
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape)
+                        .background(c)
+                        .border(if (selected) 2.5.dp else 1.dp, if (selected) accent() else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        .selectable(selected, role = Role.RadioButton) { p.set { it.copy(seekbarColor = argb) } }
+                        .semantics { contentDescription = label },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceChip(if (s.seekbarThumbUri == null) "Pick thumb image" else "Change thumb image", s.seekbarThumbUri != null) {
+                picker.launch(arrayOf("image/*"))
+            }
+            if (s.seekbarThumbUri != null) {
+                ChoiceChip("Reset thumb", false) { p.set { it.copy(seekbarThumbUri = null) } }
+            }
+        }
+    }
 }
 
 @Composable
