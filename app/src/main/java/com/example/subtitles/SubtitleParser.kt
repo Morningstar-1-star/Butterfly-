@@ -10,6 +10,24 @@ import java.util.regex.Pattern
 object SubtitleParser {
     private const val TAG = "SubtitleParser"
 
+    private fun parseBilibiliSubtitleJson(jsonStr: String): List<SubtitleCue> = runCatching {
+        val body = org.json.JSONObject(jsonStr).optJSONArray("body") ?: return emptyList()
+        buildList {
+            for (i in 0 until body.length()) {
+                val o = body.optJSONObject(i) ?: continue
+                val content = o.optString("content", "").trim()
+                if (content.isBlank()) continue
+                add(
+                    SubtitleCue(
+                        fromSeconds = o.optDouble("from", 0.0).toFloat(),
+                        toSeconds = o.optDouble("to", 0.0).toFloat(),
+                        text = content,
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
     fun parse(content: String, format: SubtitleFormat = SubtitleFormat.UNKNOWN): List<SubtitleCue> {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return emptyList()
@@ -18,9 +36,9 @@ object SubtitleParser {
             trimmed.startsWith("{") && (trimmed.contains("\"events\"") || trimmed.contains("\"body\"") || trimmed.contains("\"transcript\"")) -> {
                 if (trimmed.contains("\"events\"")) {
                     val j3 = parseJson3(trimmed)
-                    if (j3.isNotEmpty()) j3 else com.example.util.SubtitleTranslator.parseBilibiliSubtitleJson(trimmed)
+                    if (j3.isNotEmpty()) j3 else parseBilibiliSubtitleJson(trimmed)
                 } else {
-                    com.example.util.SubtitleTranslator.parseBilibiliSubtitleJson(trimmed)
+                    parseBilibiliSubtitleJson(trimmed)
                 }
             }
             trimmed.startsWith("<") && (trimmed.contains("<text") || trimmed.contains("<p") || trimmed.contains("<transcript") || trimmed.contains("<tt") || trimmed.contains("<timedtext")) -> {
@@ -36,7 +54,7 @@ object SubtitleParser {
             }
             format == SubtitleFormat.JSON -> {
                 val j3 = parseJson3(trimmed)
-                if (j3.isNotEmpty()) j3 else com.example.util.SubtitleTranslator.parseBilibiliSubtitleJson(trimmed)
+                if (j3.isNotEmpty()) j3 else parseBilibiliSubtitleJson(trimmed)
             }
             format == SubtitleFormat.VTT -> {
                 val cues = parseWebVtt(trimmed)
