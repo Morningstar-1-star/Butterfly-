@@ -2,10 +2,6 @@ package com.example.subtitles.plugin
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.example.subtitles.plugin.plugins.GestdownPlugin
-import com.example.subtitles.plugin.plugins.OpenSubtitlesPlugin
-import com.example.subtitles.plugin.plugins.PodnapisiPlugin
-import com.example.subtitles.plugin.plugins.SubDlPlugin
 import com.example.subtitles.plugin.plugins.SubtitleCatPlugin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,93 +20,24 @@ object SubtitlePluginRegistry {
     private const val PREF_PREFIX_INSTALLED = "installed_"
     private const val PREF_PREFIX_API_KEY = "apikey_"
 
-    // Known default plugin factories - instantiates lazily on demand
+    // SubtitleCat-only plugin factory (lightweight, zero-config, auto-attached for Sextb & movies/series)
     private val pluginFactories = mapOf<String, (context: Context) -> SubtitlePlugin>(
-        "subdl" to { ctx ->
-            SubDlPlugin(customApiKeyProvider = { getPluginApiKey(ctx, "subdl") })
-        },
-        "opensubtitles" to { ctx ->
-            OpenSubtitlesPlugin(customApiKeyProvider = { getPluginApiKey(ctx, "opensubtitles") })
-        },
-        "subtitlecat" to { _ ->
-            SubtitleCatPlugin()
-        },
-        "gestdown" to { _ ->
-            GestdownPlugin()
-        },
-        "podnapisi" to { _ ->
-            PodnapisiPlugin()
-        }
+        "subtitlecat" to { _ -> SubtitleCatPlugin() }
     )
 
-    // Base descriptors with default enable/install states
     private val defaultDescriptors = listOf(
-        SubtitlePluginInfo(
-            id = "subdl",
-            name = "SubDL",
-            description = "Official SubDL REST API v1. Rapid subtitle indexer with automated ZIP unpacking.",
-            author = "SubDL Team",
-            version = "1.4.5",
-            requiresApiKey = false,
-            apiKeyHelpUrl = "https://subdl.com",
-            isInstalled = true,
-            isEnabled = true,
-            supportsFps = true,
-            supportsHi = true,
-            websiteUrl = "https://subdl.com"
-        ),
-        SubtitlePluginInfo(
-            id = "opensubtitles",
-            name = "OpenSubtitles.com",
-            description = "World's largest multi-language subtitle database. Full support for FPS, HI, and moviehash.",
-            author = "OpenSubtitles Org",
-            version = "2.1.0",
-            requiresApiKey = false,
-            apiKeyHelpUrl = "https://www.opensubtitles.com",
-            isInstalled = true,
-            isEnabled = true,
-            supportsFps = true,
-            supportsHi = true,
-            websiteUrl = "https://www.opensubtitles.com"
-        ),
         SubtitlePluginInfo(
             id = "subtitlecat",
             name = "SubtitleCat",
-            description = "Public multi-language subtitle library. Zero-config, supports 100+ languages without API keys.",
+            description = "Public multi-language subtitle library with auto-matching by release code or title (zero API key).",
             author = "SubtitleCat Community",
-            version = "1.2.0",
+            version = "2.0.0",
             requiresApiKey = false,
             isInstalled = true,
             isEnabled = true,
             supportsFps = false,
             supportsHi = false,
             websiteUrl = "https://www.subtitlecat.com"
-        ),
-        SubtitlePluginInfo(
-            id = "gestdown",
-            name = "Gestdown (Bazarr Addic7ed)",
-            description = "Addic7ed TV series subtitle engine from Bazarr catalog. Precise episode & season sync.",
-            author = "Bazarr / Addic7ed Community",
-            version = "1.3.0",
-            requiresApiKey = false,
-            isInstalled = true,
-            isEnabled = true,
-            supportsFps = false,
-            supportsHi = true,
-            websiteUrl = "https://api.gestdown.info"
-        ),
-        SubtitlePluginInfo(
-            id = "podnapisi",
-            name = "Podnapisi",
-            description = "Community subtitle catalog from Bazarr. Broad multi-language coverage & HI flags.",
-            author = "Bazarr / Podnapisi Community",
-            version = "1.1.0",
-            requiresApiKey = false,
-            isInstalled = true,
-            isEnabled = false, // disabled by default as community scraper backup
-            supportsFps = true,
-            supportsHi = true,
-            websiteUrl = "https://www.podnapisi.net"
         )
     )
 

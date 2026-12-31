@@ -247,6 +247,14 @@ internal fun BottomBar(
 @Composable
 private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modifier: Modifier, width: Dp) {
     val storyboard by app.watch.storyboard.collectAsState()
+    val watch by app.watch.state.collectAsState()
+    val duration by app.connection.duration.collectAsState()
+    val extEntry = remember(watch.video?.id) {
+        val vid = watch.video?.id
+        if (app.oriel.sources.ExternalStreams.isExternalId(vid)) {
+            app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(vid!!))
+        } else null
+    }
     Column(
         modifier.fillMaxWidth().layout { m, c ->
             val p = m.measure(c.copy(minWidth = 0))
@@ -255,7 +263,16 @@ private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modi
         },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ScrubPreview(storyboard, { scrub.moment() }, { chapterAt(chapters, scrub.moment())?.title }, width)
+        ScrubPreview(
+            storyboard = storyboard,
+            positionMs = { scrub.moment() },
+            chapter = { chapterAt(chapters, scrub.moment())?.title },
+            width = width,
+            previewThumbnails = extEntry?.previewThumbnails.orEmpty(),
+            fallbackThumbnail = extEntry?.thumbnail ?: watch.video?.thumbnail,
+            durationMs = duration.coerceAtLeast(0L),
+            originMs = scrub.fromMs,
+        )
         if (scrub.fine) Text(
             "Fine", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black,
             modifier = Modifier.padding(top = 3.dp).clip(CircleShape).background(Color.White).padding(horizontal = 9.dp, vertical = 1.dp),

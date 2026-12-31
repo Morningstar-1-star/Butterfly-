@@ -339,7 +339,6 @@ class MediaServerClient(
             SourceProvider("xhamster", "xHamster", "18+"),
             SourceProvider("eporner", "Eporner", "18+"),
             SourceProvider("beeg", "Beeg", "18+"),
-            SourceProvider("spankbang", "SpankBang", "18+"),
         )
     }
 }

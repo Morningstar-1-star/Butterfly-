@@ -702,27 +702,6 @@ object XHamsterProvider {
             Log.e(TAG, "Exception extracting xHamster stream: ${e.message}", e)
         }
 
-        // 2. YtDlp extraction
-        if (context != null) {
-            try {
-                val ytdlResult = withTimeoutOrNull(10_000L) {
-                    YtDlpResolver.extractStreamInfo(context, targetUrl)
-                }
-                if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    val fallbackHeaders = mapOf(
-                        "User-Agent" to DEFAULT_UA,
-                        "Referer" to "https://xhamster.com/"
-                    )
-                    return@withContext ytdlResult.streamData.copy(
-                        providerId = PROVIDER_ID,
-                        headers = ytdlResult.streamData.headers.ifEmpty { fallbackHeaders }
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "YtDlp extraction error for xHamster: ${e.message}")
-            }
-        }
-
         return@withContext null
     }
 }

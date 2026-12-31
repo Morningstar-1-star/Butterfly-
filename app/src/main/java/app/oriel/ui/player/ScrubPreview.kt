@@ -4,12 +4,18 @@ import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,59 +49,137 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Size
 import coil3.toBitmap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The frame under the finger while scrubbing, cut from YouTube's storyboard
- * sprite sheets, with the chapter and time beneath it, as YouTube shows it.
- * Without a storyboard (live, or not loaded yet) only the time shows.
- *
- * The position and chapter are read here, as lambdas, so a drag recomposes this alone and
- * not the controls around it.
+ * The frame under the finger while scrubbing, supporting:
+ *  1. YouTube storyboard sprite sheets
+ *  2. External source `previewThumbnails` frame sequences (with last-frame hold so drags never flash)
+ *  3. Video poster thumbnail fallback with sleek liquid-glass timestamp + jump delta pill (`+1:05` / `-0:42`).
  */
 @Composable
-fun ScrubPreview(storyboard: Storyboard?, positionMs: () -> Long, chapter: () -> String?, width: Dp, modifier: Modifier = Modifier) {
+fun ScrubPreview(
+    storyboard: Storyboard?,
+    positionMs: () -> Long,
+    chapter: () -> String?,
+    width: Dp,
+    modifier: Modifier = Modifier,
+    previewThumbnails: List<String> = emptyList(),
+    fallbackThumbnail: String? = null,
+    durationMs: Long = 0L,
+    originMs: Long = 0L,
+) {
     val ms = positionMs()
     val title = chapter()
     val frame = storyboard?.frameAt(ms)
     val shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f)
+    val shape = RoundedCornerShape(12.dp)
+    val deltaMs = ms - originMs
+
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (storyboard != null && frame != null) {
-            PrefetchSheets(storyboard)
-            val sheet = rememberSheet(frame.url)
-            val lastCell = remember { arrayOfNulls<Triple<ImageBitmap, IntOffset, IntSize>>(1) }
-            val level = storyboard.best
-            val shape = RoundedCornerShape(10.dp)
-            Canvas(
-                Modifier
-                    .width(width)
-                    .aspectRatio(frame.width.toFloat() / frame.height)
-                    .clip(shape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), shape),
-            ) {
-                // Crossing into a sheet not decoded yet, the last frame drawn holds rather than
-                // the preview going blank for a moment.
-                val cell = sheet?.let { image ->
-                    // The sheet as decoded may not be at its native size; map the cell by scale.
-                    val sx = image.width.toFloat() / (level.columns * level.width)
-                    val sy = image.height.toFloat() / (level.rows * level.height)
-                    Triple(image, IntOffset((frame.x * sx).roundToInt(), (frame.y * sy).roundToInt()), IntSize((frame.width * sx).roundToInt(), (frame.height * sy).roundToInt()))
-                }?.also { lastCell[0] = it } ?: lastCell[0] ?: return@Canvas
-                drawImage(
-                    cell.first,
-                    srcOffset = cell.second,
-                    srcSize = cell.third,
-                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                    filterQuality = FilterQuality.Medium,
-                )
+        when {
+            storyboard != null && frame != null -> {
+                PrefetchSheets(storyboard)
+                val sheet = rememberSheet(frame.url)
+                val lastCell = remember { arrayOfNulls<Triple<ImageBitmap, IntOffset, IntSize>>(1) }
+                val level = storyboard.best
+                Canvas(
+                    Modifier
+                        .width(width)
+                        .aspectRatio(frame.width.toFloat() / frame.height)
+                        .clip(shape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.2.dp, Color.White.copy(alpha = 0.85f), shape),
+                ) {
+                    val cell = sheet?.let { image ->
+                        val sx = image.width.toFloat() / (level.columns * level.width)
+                        val sy = image.height.toFloat() / (level.rows * level.height)
+                        Triple(
+                            image,
+                            IntOffset((frame.x * sx).roundToInt(), (frame.y * sy).roundToInt()),
+                            IntSize((frame.width * sx).roundToInt(), (frame.height * sy).roundToInt()),
+                        )
+                    }?.also { lastCell[0] = it } ?: lastCell[0] ?: return@Canvas
+                    drawImage(
+                        cell.first,
+                        srcOffset = cell.second,
+                        srcSize = cell.third,
+                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        filterQuality = FilterQuality.Medium,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(6.dp))
+            previewThumbnails.isNotEmpty() || !fallbackThumbnail.isNullOrBlank() -> {
+                val frameUrl = remember(previewThumbnails, fallbackThumbnail, ms, durationMs) {
+                    if (previewThumbnails.isNotEmpty() && durationMs > 0L) {
+                        val frac = (ms.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.9999f)
+                        previewThumbnails[(frac * previewThumbnails.size).toInt().coerceIn(0, previewThumbnails.lastIndex)]
+                    } else previewThumbnails.firstOrNull() ?: fallbackThumbnail
+                }
+                if (!frameUrl.isNullOrBlank()) {
+                    val bmp = rememberSheet(frameUrl)
+                    val lastBmp = remember { arrayOfNulls<ImageBitmap>(1) }
+                    val showBmp = bmp?.also { lastBmp[0] = it } ?: lastBmp[0]
+                    Box(
+                        Modifier
+                            .width(width)
+                            .aspectRatio(16f / 9f)
+                            .clip(shape)
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .border(1.2.dp, Color.White.copy(alpha = 0.78f), shape),
+                    ) {
+                        if (showBmp != null) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawImage(
+                                    showBmp,
+                                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                    filterQuality = FilterQuality.Medium,
+                                )
+                            }
+                        }
+                        if (previewThumbnails.isEmpty()) {
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
         }
         if (title != null) {
-            Text(title, style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = width))
+            Text(
+                title,
+                style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = width),
+            )
         }
-        Text(Format.durationMs(ms), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.W700, shadow = shadow), color = Color.White)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.62f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+        ) {
+            Text(
+                Format.durationMs(ms),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.W700, shadow = shadow),
+                color = Color.White,
+            )
+            if (abs(deltaMs) >= 1_000L) {
+                val sign = if (deltaMs > 0) "+" else "−"
+                Text(
+                    "$sign${Format.durationMs(abs(deltaMs))}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.W600),
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
+        }
     }
 }
 

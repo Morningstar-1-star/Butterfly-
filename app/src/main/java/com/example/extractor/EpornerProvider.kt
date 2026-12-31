@@ -655,24 +655,6 @@ object EpornerProvider {
             Log.e(TAG, "Fast native Eporner extraction failed: ${e.message}", e)
         }
 
-        if (context != null) {
-            try {
-                val targetUrl = if (urlOrId.startsWith("http")) urlOrId else "https://www.eporner.com/video-$videoId/"
-                Log.i(TAG, "Attempting YtDlp fallback for Eporner: $targetUrl")
-                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                    YtDlpResolver.extractStreamInfo(context, targetUrl)
-                }
-                if (res is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    return@withContext res.streamData.copy(
-                        videoId = canonicalVideoId,
-                        providerId = PROVIDER_ID
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "YtDlp fallback failed: ${e.message}")
-            }
-        }
-
         null
     }
 

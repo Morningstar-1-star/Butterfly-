@@ -103,34 +103,12 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         talk.clear()
         chat.clear()
         if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
-            _captions.value = CaptionsState(known = true)
+            captionsJob?.cancel()
+            _captions.value = CaptionsState(known = false)
             _storyboard.value = null
             val token = app.oriel.sources.ExternalStreams.tokenOf(video.id)
             val entry = app.oriel.sources.ExternalStreams.lookup(token)
-            val initialPage = entry?.let { e ->
-                WatchPage(
-                    video = video.copy(
-                        channel = app.oriel.core.model.ChannelRef(e.channelName ?: e.sourceName, avatar = e.channelAvatar),
-                        viewsText = e.viewsText ?: video.viewsText,
-                        publishedText = e.publishedText ?: video.publishedText,
-                        durationSec = e.durationSec ?: video.durationSec,
-                    ),
-                    viewCountShort = e.viewsText,
-                    relativeDate = e.publishedText,
-                    likeCount = e.likesText,
-                    description = buildString {
-                        e.description?.takeIf { it.isNotBlank() }?.let { append(it) }
-                        if (e.tags.isNotEmpty()) {
-                            if (isNotEmpty()) append("\n\n")
-                            append("Tags: ").append(e.tags.joinToString(", "))
-                        }
-                    }.ifBlank { null },
-                    subscribersText = e.sourceName,
-                    commentsCount = e.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
-                    commentTeaser = e.comments.firstOrNull()?.text,
-                    commentTeaserAvatar = e.comments.firstOrNull()?.authorAvatar,
-                )
-            }
+            val initialPage = entry?.let { e -> buildExternalWatchPage(video, e) }
             if (entry != null && entry.comments.isNotEmpty()) {
                 talk.clear(
                     CommentsState(
@@ -144,6 +122,13 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             }
             _state.value = WatchState(video = initialPage?.video ?: video, page = initialPage, loading = true)
             val pid = entry?.providerId?.takeIf { it.isNotBlank() }
+            val shouldAutoSub = pid in setOf("sextb", "moviesmod", "olamovies") ||
+                com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(video.title) != null
+            if (shouldAutoSub) {
+                loadExternalSubtitles(video.id, video.title)
+            } else {
+                _captions.value = CaptionsState(known = true)
+            }
             loadJob = scope.launch {
                 val enriched = if (entry != null) {
                     withContext(Dispatchers.IO) {
@@ -165,29 +150,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                             comments = if (enriched.comments.isNotEmpty()) enriched.comments else cur.comments,
                         )
                     } ?: entry
-                    val mergedVid = video.copy(
-                        channel = app.oriel.core.model.ChannelRef(updated.channelName ?: updated.sourceName, avatar = updated.channelAvatar),
-                        viewsText = updated.viewsText ?: video.viewsText,
-                        publishedText = updated.publishedText ?: video.publishedText,
-                        durationSec = updated.durationSec ?: video.durationSec,
-                    )
-                    val fullPage = WatchPage(
-                        video = mergedVid,
-                        viewCountShort = updated.viewsText,
-                        relativeDate = updated.publishedText,
-                        likeCount = updated.likesText,
-                        description = buildString {
-                            updated.description?.takeIf { it.isNotBlank() }?.let { append(it) }
-                            if (updated.tags.isNotEmpty()) {
-                                if (isNotEmpty()) append("\n\n")
-                                append("Tags: ").append(updated.tags.joinToString(", "))
-                            }
-                        }.ifBlank { null },
-                        subscribersText = updated.sourceName,
-                        commentsCount = updated.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
-                        commentTeaser = updated.comments.firstOrNull()?.text,
-                        commentTeaserAvatar = updated.comments.firstOrNull()?.authorAvatar,
-                    )
+                    val fullPage = buildExternalWatchPage(video, updated)
                     if (updated.comments.isNotEmpty()) {
                         talk.clear(
                             CommentsState(
@@ -199,7 +162,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                             ),
                         )
                     }
-                    _state.update { it.copy(video = mergedVid, page = fullPage) }
+                    _state.update { it.copy(video = fullPage.video, page = fullPage) }
                 }
                 if (pid != null) {
                     val items = withContext(Dispatchers.IO) {
@@ -322,11 +285,92 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         return matching.firstOrNull { !it.isAuto } ?: matching.firstOrNull() ?: tracks.firstOrNull { !it.isAuto } ?: tracks.firstOrNull()
     }
 
+    private fun buildExternalWatchPage(video: Video, e: app.oriel.sources.ExternalStreams.Entry): WatchPage {
+        val mergedVid = video.copy(
+            channel = app.oriel.core.model.ChannelRef(e.channelName ?: e.sourceName, avatar = e.channelAvatar),
+            viewsText = e.viewsText ?: video.viewsText,
+            publishedText = e.publishedText ?: video.publishedText,
+            durationSec = e.durationSec ?: video.durationSec,
+        )
+        return WatchPage(
+            video = mergedVid,
+            viewCountShort = e.viewsText,
+            relativeDate = e.publishedText,
+            likeCount = e.likesText,
+            description = e.description?.takeIf { it.isNotBlank() },
+            subscribersText = e.sourceName,
+            commentsCount = e.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
+            commentTeaser = e.comments.firstOrNull()?.text,
+            commentTeaserAvatar = e.comments.firstOrNull()?.authorAvatar,
+        )
+    }
+
+    /** Automatically fetches and attaches English SubtitleCat captions for Sextb and movie/series sources. */
+    private fun loadExternalSubtitles(videoId: String, title: String) {
+        captionsJob?.cancel()
+        captionsJob = scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val plugin = com.example.subtitles.plugin.plugins.SubtitleCatPlugin()
+                    val code = com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(title)
+                    val query = com.example.subtitles.SubtitleSearchQuery(
+                        title = code ?: title,
+                        languageCode = "en",
+                        releaseName = title,
+                    )
+                    val results = plugin.search(query)
+                    val best = results.firstOrNull { it.languageCode.startsWith("en", ignoreCase = true) }
+                        ?: results.firstOrNull()
+                        ?: return@runCatching null
+                    val content = plugin.fetchContent(best).getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: return@runCatching null
+                    val cues = com.example.subtitles.SubtitleParser.parse(content, best.format)
+                        .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                    if (cues.isEmpty()) return@runCatching null
+                    val track = CaptionTrack(
+                        languageCode = best.languageCode.ifBlank { "en" },
+                        name = "SubtitleCat · ${best.languageName.ifBlank { "English" }}",
+                        isAuto = false,
+                        url = best.downloadUrl,
+                    )
+                    track to cues
+                }.getOrNull()
+            }
+            if (_state.value.video?.id != videoId) return@launch
+            if (loaded != null) {
+                _captions.value = CaptionsState(
+                    tracks = listOf(loaded.first),
+                    selected = loaded.first,
+                    cues = loaded.second,
+                    known = true,
+                )
+            } else {
+                _captions.value = CaptionsState(known = true)
+            }
+        }
+    }
+
     fun selectCaptions(track: CaptionTrack?, translateTo: String? = null) {
         _captions.update { it.copy(selected = track, translateTo = translateTo, cues = emptyList()) }
         if (track == null) return
         scope.launch {
-            val cues = withContext(Dispatchers.IO) { runCatching { graph.yt.captionCues(track, translateTo) }.getOrDefault(emptyList()) }
+            val cues = withContext(Dispatchers.IO) {
+                if (track.name.startsWith("SubtitleCat")) {
+                    runCatching {
+                        val req = okhttp3.Request.Builder()
+                            .url(track.url)
+                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                            .build()
+                        graph.sourcesHttp.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) emptyList()
+                            else com.example.subtitles.SubtitleParser.parse(resp.body.string())
+                                .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                        }
+                    }.getOrDefault(emptyList())
+                } else {
+                    runCatching { graph.yt.captionCues(track, translateTo) }.getOrDefault(emptyList())
+                }
+            }
             _captions.update { if (it.selected == track && it.translateTo == translateTo) it.copy(cues = cues) else it }
         }
     }

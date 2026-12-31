@@ -59,6 +59,9 @@ object ExternalStreams {
         val durationSec: Int? = null,
         val tags: List<String> = emptyList(),
         val comments: List<Comment> = emptyList(),
+        val cast: List<String> = emptyList(),
+        val dislikesText: String? = null,
+        val previewThumbnails: List<String> = emptyList(),
     )
 
     private const val MAX_ENTRIES = 128
@@ -102,6 +105,9 @@ object ExternalStreams {
         durationSec: Int? = null,
         tags: List<String> = emptyList(),
         comments: List<Comment> = emptyList(),
+        cast: List<String> = emptyList(),
+        dislikesText: String? = null,
+        previewThumbnails: List<String> = emptyList(),
     ): Video {
         val tlsMode = headers.entries.firstOrNull { it.key.equals(TLS_MODE_HEADER, ignoreCase = true) }?.value?.lowercase()
         val cleanHeaders = headers.filterKeys { !it.equals(TLS_MODE_HEADER, ignoreCase = true) }
@@ -126,6 +132,9 @@ object ExternalStreams {
             durationSec = durationSec,
             tags = tags,
             comments = comments,
+            cast = cast,
+            dislikesText = dislikesText,
+            previewThumbnails = previewThumbnails,
         )
         rememberHostContext(url, cleanHeaders, tlsMode)
         audioUrl?.let { rememberHostContext(it, cleanHeaders, tlsMode) }

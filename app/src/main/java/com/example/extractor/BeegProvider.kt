@@ -546,26 +546,6 @@ object BeegProvider {
             Log.e(TAG, "Beeg stream extraction error: ${e.message}", e)
         }
 
-        // Fallback to YtDlpResolver if native extraction failed
-        if (context != null) {
-            try {
-                val targetUrl = "https://beeg.com/$fileId"
-                val ytDlpRes = withTimeoutOrNull(9_000L) {
-                    YtDlpResolver.extractStreamInfo(context, targetUrl)
-                }
-                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    val data = ytDlpRes.streamData.copy(
-                        providerId = PROVIDER_ID,
-                        headers = beegHeaders
-                    )
-                    streamCache[fileId] = System.currentTimeMillis() to data
-                    return@withContext data
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "YtDlpResolver Beeg fallback failed: ${e.message}")
-            }
-        }
-
         null
     }
 }

@@ -117,54 +117,35 @@ object MoviesModProvider {
         }.getOrDefault(emptyList())
     }
 
-    private fun resolveViaMediaServerUnified(target: String, context: Context?): StreamData? {
+    private suspend fun resolveViaMediaServerUnified(target: String, context: Context?): StreamData? {
         val parts = target.removePrefix("mmtmdb:").split(":", limit = 3)
         val mt = parts.getOrNull(0).orEmpty().ifBlank { "movie" }
         val tmdbId = parts.getOrNull(1).orEmpty()
         val title = runCatching { java.net.URLDecoder.decode(parts.getOrNull(2).orEmpty(), "UTF-8") }.getOrDefault("Movie")
         if (tmdbId.isBlank()) return null
-        val base = context?.let {
-            runCatching { app.oriel.sources.SourcesConfig(it).current.cleanBaseUrl }.getOrNull()
-        }?.takeIf { it.startsWith("http") } ?: app.oriel.sources.SourcesPrefs.DEFAULT_SERVER_URL
-        val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8.toString()) }
-        val extra = if (mt == "tv") "&season=1&episode=1" else ""
-        val url = "$base/unified?tmdbId=${enc(tmdbId)}&type=$mt&title=${enc(title)}$extra"
-        return runCatching {
-            val req = Request.Builder().url(url).header("Accept", "application/json").build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val arr = org.json.JSONObject(resp.body.string()).optJSONArray("streams") ?: return@use null
-                val opts = ArrayList<PlayableStreamOption>()
-                for (i in 0 until arr.length()) {
-                    val s = arr.optJSONObject(i) ?: continue
-                    val link = s.optString("link").ifBlank { s.optString("url") }
-                    if (!link.startsWith("http")) continue
-                    val server = s.optString("server").ifBlank { "MediaServer" }
-                    val q = s.optString("quality").ifBlank { "HD" }
-                    val fmt = s.optString("type").ifBlank { if (link.contains(".m3u8", true)) "m3u8" else if (link.contains(".mkv", true)) "mkv" else "mp4" }
-                    opts += PlayableStreamOption(
-                        qualityLabel = q,
-                        format = fmt,
-                        isMuxed = true,
-                        videoUrl = link,
-                        providerType = ProviderType.DIRECT,
-                        sourceName = "MoviesMod ($server)",
-                    )
-                }
-                if (opts.isEmpty()) return@use null
-                val best = opts.first()
-                StreamData(
-                    videoId = target,
-                    videoUrl = best.videoUrl.orEmpty(),
-                    title = title,
-                    channelName = "MoviesMod",
-                    availableStreamOptions = opts,
-                    selectedStreamOption = best,
-                    providerId = PROVIDER_ID,
-                    providerType = ProviderType.DIRECT,
-                )
-            }
-        }.getOrNull()
+        val opts = app.oriel.sources.MovieStreamFallback.resolvePlayableOptions(
+            context = context,
+            tmdbId = tmdbId,
+            title = title,
+            isSeries = mt == "tv",
+            season = 1,
+            episode = 1,
+            sourceLabel = "MoviesMod",
+        )
+        if (opts.isEmpty()) return null
+        val best = opts.first()
+        return StreamData(
+            videoId = target,
+            videoUrl = best.videoUrl.orEmpty(),
+            title = title,
+            channelName = "MoviesMod",
+            availableStreamOptions = opts,
+            selectedStreamOption = best,
+            hlsUrl = if (best.videoUrl?.contains(".m3u8", true) == true) best.videoUrl else null,
+            providerId = PROVIDER_ID,
+            providerType = ProviderType.DIRECT,
+            headers = best.headers,
+        )
     }
 
     private fun fetchHtml(url: String, referer: String? = null): Pair<String, String>? {
@@ -323,7 +304,25 @@ object MoviesModProvider {
             if (options.size >= 5) break
         }
         if (options.isEmpty()) {
-            Log.w(TAG, "No direct stream links resolved for $url")
+            Log.w(TAG, "Direct MoviesMod hosters empty for $url — trying verified TMDB fallback")
+            val isSeries = pageTitle.contains("season", true) || url.contains("season", true)
+            val year = Regex("""\b(19|20)\d{2}\b""").find(pageTitle)?.value?.toIntOrNull()
+            val tmdbId = app.oriel.sources.MovieStreamFallback.findTmdbId(context, pageTitle, isSeries, year)
+            if (!tmdbId.isNullOrBlank()) {
+                val fallbackOpts = app.oriel.sources.MovieStreamFallback.resolvePlayableOptions(
+                    context = context,
+                    tmdbId = tmdbId,
+                    title = pageTitle,
+                    isSeries = isSeries,
+                    season = 1,
+                    episode = 1,
+                    sourceLabel = "MoviesMod",
+                )
+                options.addAll(fallbackOpts)
+            }
+        }
+        if (options.isEmpty()) {
+            Log.w(TAG, "No playable stream links resolved for $url")
             return@withContext null
         }
         val best = options.first()
@@ -335,6 +334,7 @@ object MoviesModProvider {
             thumbnailUrl = poster,
             availableStreamOptions = options,
             selectedStreamOption = best,
+            hlsUrl = if (best.videoUrl?.contains(".m3u8", true) == true) best.videoUrl else null,
             providerId = PROVIDER_ID,
             providerType = ProviderType.SCRAPER,
             headers = best.headers,

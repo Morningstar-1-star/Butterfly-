@@ -222,17 +222,6 @@ object ArchiveOrgProvider {
             }
         }
 
-        // If no direct video options were found in metadata, fallback to YtDlpResolver
-        if (options.isEmpty() && context != null) {
-            val archiveUrl = if (idOrUrl.startsWith("http")) idOrUrl else "https://archive.org/details/$identifier"
-            val ytdlResult = withTimeoutOrNull(12_000L) {
-                YtDlpResolver.extractStreamInfo(context, archiveUrl)
-            }
-            if (ytdlResult is YouTubeExtractorHelper.ExtractionResult.Success) {
-                return@withContext ytdlResult.streamData.copy(providerId = PROVIDER_ID)
-            }
-        }
-
         if (options.isEmpty()) {
             return@withContext null
         }

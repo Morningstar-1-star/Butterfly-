@@ -361,20 +361,6 @@ object BilibiliProvider {
                 return@withContext standardStream
             }
 
-            if (context != null) {
-                try {
-                    val fullBiliUrl = if (targetUrl.startsWith("http")) targetUrl else "https://www.bilibili.com/video/$targetUrl"
-                    val ytRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
-                    }
-                    if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success && ytRes.streamData.availableStreamOptions.isNotEmpty()) {
-                        return@withContext ytRes.streamData.copy(providerId = PROVIDER_ID)
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "YtDlpResolver Bilibili attempt failed: ${e.message}")
-                }
-            }
-
             Log.w(TAG, "Standard extraction did not match for: $cleanInput")
             null
         } catch (e: Exception) {
@@ -423,26 +409,6 @@ object BilibiliProvider {
         val nativeData = fetchVideoStreamData(bvid = bvid, aid = aid, context = context)
         if (nativeData != null && nativeData.availableStreamOptions.isNotEmpty()) {
             return@withContext nativeData
-        }
-
-        // STEP 2: Fallback to yt-dlp if native API returned empty or restricted
-        if (context != null) {
-            try {
-                val fullBiliUrl = if (targetUrl.startsWith("http", ignoreCase = true)) {
-                    targetUrl
-                } else {
-                    "https://www.bilibili.com/video/${bvid.ifBlank { "av$aid" }}"
-                }
-                val ytRes = withTimeoutOrNull(12_000L) {
-                    YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
-                }
-                if (ytRes is YouTubeExtractorHelper.ExtractionResult.Success &&
-                    ytRes.streamData.availableStreamOptions.isNotEmpty()) {
-                    return@withContext ytRes.streamData.copy(providerId = PROVIDER_ID)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "yt-dlp Bilibili extraction fallback failed: ${e.message}")
-            }
         }
 
         null
@@ -601,25 +567,7 @@ object BilibiliProvider {
         }
 
         if (cid == 0L && streamOptions.isEmpty()) {
-            Log.w(TAG, "Could not determine CID directly for $resolvedBvid, attempting YtDlpResolver fallback")
-            if (context != null) {
-                try {
-                    val fullBiliUrl = "https://www.bilibili.com/video/${resolvedBvid.ifBlank { "av$resolvedAid" }}"
-                    val ytDlpRes = withTimeoutOrNull(12_000L) {
-                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
-                    }
-                    if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success && ytDlpRes.streamData.availableStreamOptions.isNotEmpty()) {
-                        return@withContext ytDlpRes.streamData.copy(
-                            providerId = PROVIDER_ID,
-                            title = if (ytDlpRes.streamData.title != "Video") ytDlpRes.streamData.title else title,
-                            channelName = if (ytDlpRes.streamData.channelName != "Bilibili") ytDlpRes.streamData.channelName else uploader,
-                            thumbnailUrl = if (!ytDlpRes.streamData.thumbnailUrl.isNullOrBlank()) ytDlpRes.streamData.thumbnailUrl else pic
-                        )
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "YtDlpResolver fallback (no CID) failed: ${e.message}")
-                }
-            }
+            Log.w(TAG, "Could not determine CID directly for $resolvedBvid")
             return@withContext null
         }
 
@@ -654,25 +602,6 @@ object BilibiliProvider {
         }
 
         if (streamOptions.isEmpty()) {
-            if (context != null) {
-                try {
-                    Log.i(TAG, "Falling back to YtDlpResolver for Bilibili video: $resolvedBvid")
-                    val fullBiliUrl = "https://www.bilibili.com/video/$resolvedBvid"
-                    val ytDlpRes = withTimeoutOrNull(12_000L) {
-                        YtDlpResolver.extractStreamInfo(context, fullBiliUrl)
-                    }
-                    if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success && ytDlpRes.streamData.availableStreamOptions.isNotEmpty()) {
-                        return@withContext ytDlpRes.streamData.copy(
-                            providerId = PROVIDER_ID,
-                            title = if (ytDlpRes.streamData.title != "Video") ytDlpRes.streamData.title else title,
-                            channelName = if (ytDlpRes.streamData.channelName != "Bilibili") ytDlpRes.streamData.channelName else uploader,
-                            thumbnailUrl = if (!ytDlpRes.streamData.thumbnailUrl.isNullOrBlank()) ytDlpRes.streamData.thumbnailUrl else pic
-                        )
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "YtDlpResolver Bilibili fallback failed: ${e.message}")
-                }
-            }
             Log.w(TAG, "No playable streams extracted directly for Bilibili $resolvedBvid")
             return@withContext null
         }

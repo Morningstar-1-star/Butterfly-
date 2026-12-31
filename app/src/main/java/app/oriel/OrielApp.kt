@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import app.oriel.util.CrashLog
 import app.oriel.util.Thumbnails
+import com.example.util.NetworkManager.applySelectiveEpornerBypass
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -40,6 +41,7 @@ open class OrielApp : Application(), SingletonImageLoader.Factory {
     private val imageOkHttp: okhttp3.OkHttpClient by lazy {
         graph.okHttp.newBuilder()
             .dns(com.example.util.SecureDnsManager.appDns)
+            .applySelectiveEpornerBypass()
             .addInterceptor { chain ->
                 val req = chain.request()
                 val host = req.url.host.lowercase()
@@ -51,7 +53,6 @@ open class OrielApp : Application(), SingletonImageLoader.Factory {
                     host.contains("phncdn.") || host.contains("pornhub.") -> "https://www.pornhub.com/"
                     host.contains("xhcdn.") || host.contains("xhamster.") -> "https://xhamster.com/"
                     host.contains("eporner.") -> "https://www.eporner.com/"
-                    host.contains("sb-cd.") || host.contains("spankcdn") || host.contains("spankbang.") -> "https://spankbang.com/"
                     host.contains("externulls.") || host.contains("beeg.") -> "https://beeg.com/"
                     host.contains("dmcdn.") || host.contains("dailymotion.") -> "https://www.dailymotion.com/"
                     else -> null

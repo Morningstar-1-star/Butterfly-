@@ -1817,79 +1817,27 @@ object OlaMoviesProvider {
         releaseTitle: String,
         outList: MutableList<PlayableStreamOption>
     ) = coroutineScope {
-        val baseUrl = context?.let {
-            runCatching { app.oriel.sources.SourcesConfig(it).current.cleanBaseUrl }.getOrNull()
-        }?.takeIf { it.startsWith("http") } ?: app.oriel.sources.SourcesPrefs.DEFAULT_SERVER_URL
-        val appKey = context?.let {
-            runCatching { app.oriel.sources.SourcesConfig(it).current.appKey.trim() }.getOrNull()
-        }.orEmpty()
-
-        val client = app.oriel.sources.ExternalStreams.newCookieFreeClient().newBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
-            .build()
-
-        val type = if (isSeries) "tv" else "movie"
         val primaryTitle = searchTitles.firstOrNull().orEmpty()
-        if (tmdbId.isBlank() && primaryTitle.isBlank()) return@coroutineScope
-
-        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
-        val candidates = buildList {
-            if (tmdbId.isNotBlank()) {
-                val extra = if (isSeries) "&season=$season&episode=$episode" else ""
-                add("$baseUrl/unified?tmdbId=${enc(tmdbId)}&type=$type&title=${enc(primaryTitle)}$extra")
-                add("$baseUrl/nuvio/resolve?tmdbId=${enc(tmdbId)}&type=$type$extra")
-            }
+        val resolvedTmdb = tmdbId.ifBlank {
+            app.oriel.sources.MovieStreamFallback.findTmdbId(context, primaryTitle, isSeries, year).orEmpty()
         }
+        if (resolvedTmdb.isBlank()) return@coroutineScope
+        val options = app.oriel.sources.MovieStreamFallback.resolvePlayableOptions(
+            context = context,
+            tmdbId = resolvedTmdb,
+            title = primaryTitle.ifBlank { releaseTitle },
+            isSeries = isSeries,
+            season = season,
+            episode = episode,
+            sourceLabel = "OlaMovies",
+        )
         val prefix = qualityPrefix?.takeIf { it.isNotBlank() }
-        for (url in candidates) {
-            runCatching {
-                val req = Request.Builder().url(url).apply {
-                    if (appKey.isNotBlank()) header("x-app-key", appKey)
-                    header("Accept", "application/json")
-                }.build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val body = resp.body.string()
-                    val obj = JSONObject(body)
-                    val arr = obj.optJSONArray("streams") ?: return@use
-                    for (i in 0 until arr.length()) {
-                        val s = arr.optJSONObject(i) ?: continue
-                        val link = s.optString("link").ifBlank { s.optString("url") }
-                        if (!link.startsWith("http")) continue
-                        val server = s.optString("server").ifBlank { s.optString("provider").ifBlank { "MediaServer" } }
-                        val q = s.optString("quality").ifBlank { "HD" }
-                        val fmt = s.optString("type").ifBlank {
-                            when {
-                                link.contains(".m3u8", true) -> "m3u8"
-                                link.contains(".mkv", true) -> "mkv"
-                                else -> "mp4"
-                            }
-                        }.lowercase(java.util.Locale.US)
-                        val hdrs = mutableMapOf<String, String>()
-                        s.optJSONObject("headers")?.let { ho ->
-                            val it = ho.keys()
-                            while (it.hasNext()) {
-                                val k = it.next()
-                                val v = ho.optString(k)
-                                if (v.isNotBlank()) hdrs[k] = v
-                            }
-                        }
-                        val opt = PlayableStreamOption(
-                            qualityLabel = if (prefix != null) "$prefix • $q • $server" else "$q • $server",
-                            format = fmt,
-                            isMuxed = true,
-                            videoUrl = link,
-                            providerType = ProviderType.DIRECT,
-                            headers = hdrs,
-                            sourceName = "OlaMovies ($server)",
-                            releaseTitle = releaseTitle,
-                        )
-                        if (!isKnownUnplayableCandidate(opt)) outList.add(opt)
-                    }
-                }
-            }
-            if (outList.isNotEmpty()) break
+        for (opt in options) {
+            val formatted = opt.copy(
+                qualityLabel = if (prefix != null) "$prefix • ${opt.qualityLabel}" else opt.qualityLabel,
+                releaseTitle = releaseTitle,
+            )
+            if (!isKnownUnplayableCandidate(formatted)) outList.add(formatted)
         }
     }
 
@@ -2397,7 +2345,10 @@ object OlaMoviesProvider {
             if (displayLinks.isNotEmpty()) {
                 append("Available Releases (${displayLinks.size}):\n")
                 displayLinks.forEach { dl ->
-                    append("• [${dl.quality}] ${dl.title} — ${dl.groupTitle}\n")
+                    val grp = dl.groupTitle.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                    append("• [${dl.quality}] ${dl.title}")
+                    if (grp != null) append(" — $grp")
+                    append("\n")
                 }
             }
         }

@@ -1000,25 +1000,6 @@ object PornhubProvider {
             }
         }
 
-        // Fallback to YtDlpResolver (bounded)
-        if (context != null) {
-            try {
-                val targetUrl = if (isExternalHttpUrl) urlOrId else "https://www.pornhub.com/view_video.php?viewkey=$vk"
-                Log.i(TAG, "Resolving Pornhub video via YtDlpResolver: $vk ($targetUrl)")
-                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                    YtDlpResolver.extractStreamInfo(context, targetUrl)
-                }
-                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success) {
-                    return@withContext ytDlpRes.streamData.copy(
-                        providerId = PROVIDER_ID,
-                        headers = defaultHeaders
-                    )
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "YtDlpResolver Pornhub fallback failed: ${e.message}")
-            }
-        }
-
         null
     }
 }

@@ -47,6 +47,9 @@ data class SourceStreamOption(
     val publishedText: String? = null,
     val durationSec: Int? = null,
     val tags: List<String> = emptyList(),
+    val cast: List<String> = emptyList(),
+    val dislikesText: String? = null,
+    val previewThumbnails: List<String> = emptyList(),
 )
 
 data class ServerStatus(
@@ -61,10 +64,7 @@ data class ServerStatus(
 
 enum class SourceTab(val label: String) {
     ON_DEVICE("On-Device"),
-    YTDLP("yt-dlp"),
-    TRENDING("TMDB"),
-    PROVIDERS("Server"),
-    DOWNLOADS("Downloads"),
-    SUBTITLES("Subs & AI"),
     SEXTB("Sextb"),
+    DOWNLOADS("Downloads"),
+    SUBTITLES("Subtitles"),
 }

@@ -42,8 +42,6 @@ data class SearchSourceChoice(val id: String, val label: String)
 
 fun searchSourceChoices(includeAdult: Boolean): List<SearchSourceChoice> = buildList {
     add(SearchSourceChoice("youtube", "YouTube"))
-    add(SearchSourceChoice("tmdb", "TMDB"))
-    add(SearchSourceChoice("ytdlp", "yt-dlp"))
     OnDeviceSources.catalog(includeAdult).forEach { entry ->
         add(SearchSourceChoice("od:${entry.id}", entry.label))
     }

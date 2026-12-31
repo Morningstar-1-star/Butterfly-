@@ -190,6 +190,9 @@ object HomeSourceMixer {
                     publishedText = best.publishedText,
                     durationSec = best.durationSec,
                     tags = best.tags,
+                    cast = best.cast,
+                    dislikesText = best.dislikesText,
+                    previewThumbnails = best.previewThumbnails,
                 )
                 app.openVideo(extVideo)
             }

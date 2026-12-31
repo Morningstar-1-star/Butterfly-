@@ -110,6 +110,11 @@ private fun WatchPage.blurb(): Blurb = blurb(description.orEmpty(), chapters = c
 internal fun AboutPanel(app: AppState, video: Video, page: WatchPage, list: LazyListState, onTranscript: () -> Unit) {
     LaunchedEffect(video.id) { app.watch.wantExtras() }
     val captions by app.watch.captions.collectAsState()
+    val extEntry = remember(video.id) {
+        if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
+            app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(video.id))
+        } else null
+    }
     val parts = remember(page.description, page.chapters.isEmpty()) { page.blurb() }
     val taps = remember(app) { TextTaps(onTime = { app.connection.seekTo(it) }, onLink = { if (!app.openLink(it)) app.openExternally(it) }) }
     val chapters = remember(page.chapters) { page.chapters.distinctBy { it.startMs } }
@@ -119,10 +124,36 @@ internal fun AboutPanel(app: AppState, video: Video, page: WatchPage, list: Lazy
     val gutter = Modifier.padding(horizontal = SHEET_GUTTER)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 6.dp, bottom = 32.dp)) {
         item(key = "title") { Text(video.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = gutter) }
-        item(key = "figures") { Figures(video, page) }
+        item(key = "figures") { Figures(video, page, extEntry?.dislikesText) }
         item(key = "ask-ai") { AskAboutVideoCard(app, video, page, gutter) }
         if (captions.tracks.isNotEmpty()) item(key = "transcript") { TranscriptTile(gutter.padding(bottom = 10.dp).animateItem(), onTranscript) }
         if (parts.body.isNotEmpty()) item(key = "body") { LinkedText(parts.body, taps, gutter.padding(top = 4.dp, bottom = 8.dp), style = reading) }
+        if (extEntry != null && extEntry.cast.isNotEmpty()) {
+            item(key = "ext-cast") {
+                AboutHeading("Cast")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    extEntry.cast.forEach { person ->
+                        ChoiceChip(person, selected = false) {}
+                    }
+                }
+            }
+        }
+        if (extEntry != null && extEntry.tags.isNotEmpty()) {
+            item(key = "ext-tags") {
+                AboutHeading("Tags")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    extEntry.tags.take(24).forEach { tag ->
+                        ChoiceChip("#$tag", selected = false) {}
+                    }
+                }
+            }
+        }
         if (chapters.isNotEmpty()) {
             item(key = "chapters") { AboutHeading("Chapters") }
             itemsIndexed(chapters, key = { _, ch -> "ch${ch.startMs}" }, contentType = { _, _ -> "chapter" }) { i, ch ->
@@ -137,7 +168,7 @@ internal fun AboutPanel(app: AppState, video: Video, page: WatchPage, list: Lazy
             AboutHeading("Also")
             LinkedText(parts.smallPrint, taps, gutter, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp))
         }
-        if (page.description.isNullOrBlank()) item(key = "none") { Text("No description.", style = MaterialTheme.typography.bodyLarge, color = quietInk(), modifier = gutter.padding(top = 4.dp)) }
+        if (page.description.isNullOrBlank() && extEntry?.cast.isNullOrEmpty() && extEntry?.tags.isNullOrEmpty()) item(key = "none") { Text("No description.", style = MaterialTheme.typography.bodyLarge, color = quietInk(), modifier = gutter.padding(top = 4.dp)) }
     }
 }
 
@@ -149,10 +180,11 @@ private fun AboutHeading(text: String) = Text(
 
 /** The numbers side by side, then the exact ones under them. */
 @Composable
-private fun Figures(video: Video, page: WatchPage) {
+private fun Figures(video: Video, page: WatchPage, dislikes: String? = null) {
     val figures = buildList {
         (page.viewCountShort ?: video.viewsText)?.let { add(it.substringBefore(' ') to if (video.isLive) "watching" else "views") }
         page.likeCount?.let { add(it to "likes") }
+        dislikes?.takeIf { it.isNotBlank() }?.let { add(it to "dislikes") }
         shortAge(page.relativeDate)?.let { add(it to "ago") }
     }
     val exact = listOfNotNull(page.viewCount, page.date).joinToString("  ·  ")

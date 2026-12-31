@@ -61,7 +61,6 @@ import app.oriel.ui.screens.rememberPageState
 import app.oriel.ui.theme.LocalIsDark
 import com.example.db.OfflineDownloadEntity
 import com.example.downloader.DownloadRepository
-import com.example.extractor.YtDlpResolver
 import com.example.subtitles.SubtitleItem
 import com.example.subtitles.SubtitleSearchQuery
 import com.example.subtitles.plugin.SubtitlePluginRegistry
@@ -72,9 +71,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Slim Butterfly Sources hub styled natively with liquid-glass chrome.
- * Supports Butterfly's exact 12 curated native extractors (6 normal + 6 adult),
+ * Supports Butterfly's 11 curated native extractors (6 normal + 5 18+),
  * paginated Load More browsing, Home feed pinning with thumbnail badges, Downloads,
- * Subtitle plugins, and Butterfly-MediaServer (always-latest yt-dlp — zero bundled Python bloat).
+ * and SubtitleCat auto-captions.
  */
 @Composable
 fun SourcesScreen() {
@@ -93,14 +92,12 @@ fun SourcesScreen() {
     var loadingMore by remember { mutableStateOf(false) }
     var canLoadMore by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
-    var serverProviders by remember { mutableStateOf(MediaServerClient.DEFAULT_PROVIDERS) }
     var items by remember { mutableStateOf<List<SourceMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<ServerStatus?>(null) }
     var selectedItem by remember { mutableStateOf<SourceMediaItem?>(null) }
     var showConfig by remember { mutableStateOf(false) }
-    var ytdlpVersion by remember { mutableStateOf("Checking…") }
 
     var subResults by remember { mutableStateOf<List<SubtitleItem>>(emptyList()) }
     var subLoading by remember { mutableStateOf(false) }
@@ -145,13 +142,7 @@ fun SourcesScreen() {
     }
 
     LaunchedEffect(Unit) {
-        scope.launch {
-            status = client.checkStatus()
-            serverProviders = runCatching { client.fetchProviders() }.getOrDefault(MediaServerClient.DEFAULT_PROVIDERS)
-        }
-        scope.launch {
-            ytdlpVersion = runCatching { YtDlpResolver.getEngineVersion(context) }.getOrDefault("Server offline")
-        }
+        scope.launch { status = client.checkStatus() }
         runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
     }
 
@@ -162,15 +153,6 @@ fun SourcesScreen() {
                 if (q.isEmpty()) OnDeviceSources.loadHome(context, selectedOnDevice)
                 else OnDeviceSources.search(context, selectedOnDevice, q)
             }
-            SourceTab.YTDLP -> if (q.isNotEmpty()) {
-                if (q.startsWith("http://") || q.startsWith("https://")) {
-                    selectedItem = SourceMediaItem("ytdlp:$q", "ytdlp", q, link = q, type = "video")
-                } else {
-                    runLoad { client.ytdlpSearch(q) }
-                }
-            }
-            SourceTab.TRENDING -> runLoad { if (q.isEmpty()) client.tmdbTrending() else client.tmdbSearch(q) }
-            SourceTab.PROVIDERS -> if (q.isNotEmpty()) runLoad { client.searchProvider(prefs.selectedProvider, q) }
             SourceTab.SEXTB -> runLoad {
                 if (q.isEmpty()) {
                     val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
@@ -215,13 +197,10 @@ fun SourcesScreen() {
         },
     ) {
         item(key = "status") {
+            val activeCount = onDeviceList.size
             val s = status
-            val serverLabel = when {
-                s == null -> "Server checking…"
-                s.online -> "Server online (${s.providerCount})"
-                else -> "Server offline (on-device ready)"
-            }
-            SheetNote("$serverLabel · yt-dlp: $ytdlpVersion")
+            val helperLabel = if (s?.online == true) "movie fallback online" else "on-device ready"
+            SheetNote("$activeCount On-Device Sources · $helperLabel · SubtitleCat auto-CC")
         }
         item(key = "tabs") {
             Row(
@@ -234,9 +213,6 @@ fun SourcesScreen() {
                         error = null
                         when (t) {
                             SourceTab.ON_DEVICE -> runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
-                            SourceTab.YTDLP -> runLoad { client.ytdlpSearch(query.trim().ifBlank { "trending" }) }
-                            SourceTab.TRENDING -> runLoad { client.tmdbTrending() }
-                            SourceTab.PROVIDERS -> if (query.isNotBlank()) runLoad { client.searchProvider(prefs.selectedProvider, query.trim()) } else runLoad { client.tmdbTrending() }
                             SourceTab.SEXTB -> runLoad {
                                 val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
                                 if (local.isNotEmpty()) local else client.sextbFeed()
@@ -292,38 +268,12 @@ fun SourcesScreen() {
                 }
             }
         }
-        if (tab == SourceTab.PROVIDERS) {
-            item(key = "server-chips") {
-                val orderedProviders = remember(serverProviders) {
-                    val priority = listOf("4khdhub", "hdhub4u", "olamovies", "mod", "vega", "drive")
-                    serverProviders.sortedWith(compareBy({ val idx = priority.indexOf(it.id.lowercase()); if (idx >= 0) idx else 99 }, { it.name.lowercase() }))
-                }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    orderedProviders.forEach { p ->
-                        ChoiceChip(p.name, selected = prefs.selectedProvider == p.id) {
-                            graph.sourcesConfig.update { it.copy(selectedProvider = p.id) }
-                            if (query.isNotBlank()) runLoad { client.searchProvider(p.id, query.trim()) }
-                            else {
-                                items = emptyList()
-                                error = null
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if (tab != SourceTab.DOWNLOADS) {
             item(key = "search") {
                 val hint = when (tab) {
                     SourceTab.ON_DEVICE -> "Search ${OnDeviceSources.labelOf(selectedOnDevice)}"
-                    SourceTab.YTDLP -> "Search or paste URL (latest server yt-dlp)"
-                    SourceTab.TRENDING -> "Search movies & shows (TMDB)"
-                    SourceTab.PROVIDERS -> "Search ${prefs.selectedProvider} (MediaServer)"
-                    SourceTab.SUBTITLES -> "Movie / show / JAV code for subtitles"
-                    SourceTab.SEXTB -> "Search Sextb (on-device + server)"
+                    SourceTab.SUBTITLES -> "Movie, series, or release code (SubtitleCat)"
+                    SourceTab.SEXTB -> "Search Sextb"
                     SourceTab.DOWNLOADS -> ""
                 }
                 Row(
@@ -380,8 +330,7 @@ fun SourcesScreen() {
             }
             SourceTab.SUBTITLES -> {
                 item(key = "sub-info") {
-                    val plugins = remember { SubtitlePluginRegistry.getAllPluginDescriptors(context) }
-                    SheetNote("Subtitle Plugins (${plugins.size}): ${plugins.joinToString { it.name }}. Offline Sherpa-ONNX / ML Kit removed to keep Butterfly ~7 MB.")
+                    SheetNote("SubtitleCat only — English subtitles auto-load in the player when opening Sextb, MoviesMod, or OlaMovies videos.")
                 }
                 if (subLoading) {
                     item(key = "sub-loading") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { ActivityIndicator() } }
@@ -462,6 +411,9 @@ fun SourcesScreen() {
                         publishedText = stream.publishedText,
                         durationSec = stream.durationSec,
                         tags = stream.tags,
+                        cast = stream.cast,
+                        dislikesText = stream.dislikesText,
+                        previewThumbnails = stream.previewThumbnails,
                     )
                     app.openVideo(video)
                 },
@@ -553,8 +505,6 @@ internal fun ColumnScope.SourceItemSheet(
             runCatching {
                 when {
                     item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, link)
-                    item.provider == "unified" -> client.resolveUnified(item)
-                    item.provider == "ytdlp" -> client.ytdlpExtract(link)
                     item.provider == "sextb" -> {
                         val local = runCatching { OnDeviceSources.resolve(context, "sextb", link) }.getOrDefault(emptyList())
                         if (local.isNotEmpty()) local else client.resolveSextb(link)
@@ -568,7 +518,7 @@ internal fun ColumnScope.SourceItemSheet(
     }
 
     LaunchedEffect(item.id) {
-        if (!item.provider.startsWith("ondevice:") && item.provider !in setOf("unified", "ytdlp", "sextb") && item.type == "series") {
+        if (!item.provider.startsWith("ondevice:") && item.provider != "sextb" && item.type == "series") {
             episodes = runCatching { client.fetchEpisodes(item.provider, item.link) }.getOrDefault(emptyList())
         }
         if (episodes.isEmpty()) loadStreams(item.link, item.type) else loading = false
@@ -669,7 +619,7 @@ internal fun ColumnScope.SourcesSettingsPane(
         title = "Show 18+ sources (Sextb, Pornhub, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Enables Sextb, Pornhub, xHamster, Eporner, Beeg & SpankBang",
+        detail = "Enables Sextb, Pornhub, xHamster, Eporner & Beeg",
     )
     SheetLabel("Mix sources into Home feed")
     Row(

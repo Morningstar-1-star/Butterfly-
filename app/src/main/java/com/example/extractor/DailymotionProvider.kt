@@ -500,31 +500,6 @@ object DailymotionProvider {
             )
         }
 
-        // 4. Reliable YtDlpResolver fallback (handles geo/token/embed changes)
-        if (context != null) {
-            try {
-                Log.i(TAG, "Falling back to YtDlpResolver for Dailymotion video ID: $videoId")
-                val targetUrl = "https://www.dailymotion.com/video/$videoId"
-                val ytDlpRes = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                    YtDlpResolver.extractStreamInfo(context, targetUrl)
-                }
-                if (ytDlpRes is YouTubeExtractorHelper.ExtractionResult.Success &&
-                    ytDlpRes.streamData.availableStreamOptions.isNotEmpty()
-                ) {
-                    val data = ytDlpRes.streamData
-                    val primary = data.selectedStreamOption ?: data.availableStreamOptions.first()
-                    return@withContext data.copy(
-                        videoId = requestedId,
-                        videoUrl = primary.videoUrl ?: data.videoUrl,
-                        providerId = PROVIDER_ID,
-                        headers = if (primary.headers.isNotEmpty()) primary.headers else dmHeaders
-                    )
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "YtDlpResolver Dailymotion fallback failed: ${e.message}")
-            }
-        }
-
         null
     }
 

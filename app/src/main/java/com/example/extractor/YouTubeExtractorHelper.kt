@@ -522,28 +522,6 @@ object YouTubeExtractorHelper {
             )
         }
 
-        val isSpankBang = providerId == "spankbang" || urlOrId.contains("spankbang.", ignoreCase = true) ||
-                urlOrId.startsWith("spankbang:", ignoreCase = true)
-        if (isSpankBang) {
-            val sbData = SpankBangProvider.getStreamData(urlOrId, context)
-            if (sbData != null) {
-                Log.i(TAG, "Resolved via SpankBangProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(sbData)
-            } else if (context != null) {
-                Log.i(TAG, "Routing SpankBang to YtDlpResolver fallback for $urlOrId")
-                val fullUrl = if (urlOrId.startsWith("http")) urlOrId else {
-                    val id = urlOrId.substringAfter(":").trim('/')
-                    if (id.contains("/video/")) "https://spankbang.com/$id" else "https://spankbang.com/$id/video/"
-                }
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(
-                        ytdlResult.streamData.copy(providerId = SpankBangProvider.PROVIDER_ID)
-                    )
-                }
-            }
-        }
-
         val isTencent = providerId == "tencent" || providerId == "vqq" || providerId == "qq" || providerId == "wetv" ||
                 urlOrId.contains("v.qq.com") || urlOrId.contains("video.qq.com") ||
                 urlOrId.startsWith("tencent:", ignoreCase = true) || urlOrId.startsWith("vqq:", ignoreCase = true) ||

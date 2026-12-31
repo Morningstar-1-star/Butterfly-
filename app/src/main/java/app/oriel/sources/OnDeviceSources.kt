@@ -11,20 +11,17 @@ import com.example.extractor.MultiSourceProvider
 import com.example.extractor.OlaMoviesProvider
 import com.example.extractor.PornhubProvider
 import com.example.extractor.SextbProvider
-import com.example.extractor.SpankBangProvider
 import com.example.extractor.TencentProvider
 import com.example.extractor.XHamsterProvider
-import com.example.extractor.YtDlpResolver
-import com.example.extractor.YouTubeExtractorHelper
 import com.example.model.StreamData
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Clean bridge over Butterfly's exact 12 curated native Kotlin extractors:
+ * Clean bridge over Butterfly's 11 curated native Kotlin extractors:
  * Normal (6): MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Tencent
- * Adult (6): Sextb, Pornhub, xHamster, Eporner, Beeg, SpankBang
+ * 18+ (5): Sextb, Pornhub, xHamster, Eporner, Beeg
  */
 object OnDeviceSources {
 
@@ -48,7 +45,6 @@ object OnDeviceSources {
         CatalogEntry("xhamster", "xHamster", adult = true),
         CatalogEntry("eporner", "Eporner", adult = true),
         CatalogEntry("beeg", "Beeg", adult = true),
-        CatalogEntry("spankbang", "SpankBang", adult = true),
     )
 
     fun labelOf(providerId: String): String {
@@ -71,24 +67,9 @@ object OnDeviceSources {
                 .map { it.toSourceItem(providerId) }
         }
 
-    suspend fun ytdlpSearch(context: Context, query: String): List<SourceMediaItem> = withContext(Dispatchers.IO) {
-        YtDlpResolver.search(context, query, limit = 30, providerId = "youtube")
-            .map { it.toSourceItem("ytdlp_server") }
-    }
-
-    suspend fun ytdlpExtract(context: Context, url: String): List<SourceStreamOption> = withContext(Dispatchers.IO) {
-        when (val res = YtDlpResolver.extractStreamInfo(context, url)) {
-            is YouTubeExtractorHelper.ExtractionResult.Success -> res.streamData.toStreamOptions("yt-dlp")
-            is YouTubeExtractorHelper.ExtractionResult.Error -> emptyList()
-        }
-    }
-
     suspend fun resolve(context: Context, providerRaw: String, link: String): List<SourceStreamOption> =
         withContext(Dispatchers.IO) {
             val pid = providerRaw.removePrefix("ondevice:").lowercase()
-            if (pid == "ytdlp_server" || pid == "ytdlp_local" || pid == "ytdlp") {
-                return@withContext ytdlpExtract(context, link)
-            }
             if (pid == "sextb" && link.startsWith("http")) {
                 val slug = link.substringBefore('?').trimEnd('/').substringAfterLast('/')
                 SextbProvider.registerPageUrl(slug, link)
@@ -105,14 +86,12 @@ object OnDeviceSources {
                     "pornhub" -> PornhubProvider.getStreamData(link, context)
                     "eporner" -> EpornerProvider.getStreamData(link, context)
                     "xhamster" -> XHamsterProvider.getStreamData(link, context)
-                    "spankbang" -> SpankBangProvider.getStreamData(link, context)
                     "beeg" -> BeegProvider.getStreamData(link, context)
                     else -> null
                 }
             }.getOrNull()
 
-            val options = sd?.toStreamOptions(labelOf(pid)).orEmpty()
-            if (options.isNotEmpty()) options else ytdlpExtract(context, link)
+            sd?.toStreamOptions(labelOf(pid)).orEmpty()
         }
 
     private fun VideoItem.toSourceItem(providerId: String): SourceMediaItem {
@@ -124,7 +103,7 @@ object OnDeviceSources {
                 uploaderUrl
             }
             !uploaderUrl.isNullOrBlank() && uploaderUrl.startsWith("http") &&
-                pid in setOf("moviesmod", "olamovies", "eporner", "pornhub", "xhamster", "spankbang", "beeg", "archiveorg") ->
+                pid in setOf("moviesmod", "olamovies", "eporner", "pornhub", "xhamster", "beeg", "archiveorg") ->
                 uploaderUrl
             else -> id
         }
@@ -151,9 +130,12 @@ object OnDeviceSources {
         val desc = description?.takeIf { it.isNotBlank() }
         val views = viewCount.takeIf { it > 0L }?.let { "${app.oriel.util.Format.compact(it)} views" }
         val likes = likeCount.takeIf { it > 0L }?.let(app.oriel.util.Format::compact)
+        val dislikes = dislikeCount.takeIf { it > 0L }?.let(app.oriel.util.Format::compact)
         val chName = channelName.takeIf { it.isNotBlank() }
         val chAvatar = channelAvatarUrl?.takeIf { it.startsWith("http") }
         val pubDate = uploadDate?.takeIf { it.isNotBlank() }
+        val castNames = cast.map { it.name.trim() }.filter { it.isNotBlank() }.distinct()
+        val thumbs = previewThumbnails.filter { it.startsWith("http") }.distinct()
         // Prefer muxed streams first so external playback starts instantly without needing a second stream.
         availableStreamOptions.sortedByDescending { it.isMuxed }.forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
@@ -173,6 +155,9 @@ object OnDeviceSources {
                     likesText = likes,
                     publishedText = pubDate,
                     tags = tags,
+                    cast = castNames,
+                    dislikesText = dislikes,
+                    previewThumbnails = thumbs,
                 )
             }
         }
@@ -182,6 +167,7 @@ object OnDeviceSources {
                     "$defaultServer (HLS)", u, "HLS", true, headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
                     viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
+                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
                 )
             }
         }
@@ -196,6 +182,7 @@ object OnDeviceSources {
                     headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
                     viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
+                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
                 )
             }
         }
@@ -205,6 +192,7 @@ object OnDeviceSources {
                     defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
                     viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
+                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
                 )
             }
         }

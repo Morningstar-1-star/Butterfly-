@@ -158,8 +158,6 @@ fun SearchScreen(initial: String?) {
             extError = null
             runCatching {
                 when {
-                    sourceId == "tmdb" -> graph.mediaServer.tmdbSearch(clean)
-                    sourceId == "ytdlp" -> graph.mediaServer.ytdlpSearch(clean)
                     sourceId.startsWith("od:") -> OnDeviceSources.search(context, sourceId.removePrefix("od:"), clean)
                     else -> emptyList()
                 }
@@ -311,6 +309,9 @@ fun SearchScreen(initial: String?) {
                         publishedText = stream.publishedText,
                         durationSec = stream.durationSec,
                         tags = stream.tags,
+                        cast = stream.cast,
+                        dislikesText = stream.dislikesText,
+                        previewThumbnails = stream.previewThumbnails,
                     )
                     app.openVideo(video)
                 },
