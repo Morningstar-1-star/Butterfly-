@@ -2,7 +2,7 @@ package app.oriel.sources
 
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
-import androidx.media3.common.TransferListener
+import androidx.media3.datasource.TransferListener
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec

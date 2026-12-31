@@ -153,7 +153,7 @@ object OnDeviceSources {
         val likes = likeCount.takeIf { it > 0L }?.let(app.oriel.util.Format::compact)
         val chName = channelName.takeIf { it.isNotBlank() }
         val chAvatar = channelAvatarUrl?.takeIf { it.startsWith("http") }
-        val dur = durationSeconds.takeIf { it > 0L }?.toInt()
+        val pubDate = uploadDate?.takeIf { it.isNotBlank() }
         // Prefer muxed streams first so external playback starts instantly without needing a second stream.
         availableStreamOptions.sortedByDescending { it.isMuxed }.forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
@@ -171,7 +171,7 @@ object OnDeviceSources {
                     description = desc,
                     viewsText = views,
                     likesText = likes,
-                    durationSec = dur,
+                    publishedText = pubDate,
                     tags = tags,
                 )
             }
@@ -181,7 +181,7 @@ object OnDeviceSources {
                 out += SourceStreamOption(
                     "$defaultServer (HLS)", u, "HLS", true, headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
-                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
+                    viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
                 )
             }
         }
@@ -195,7 +195,7 @@ object OnDeviceSources {
                     ExternalStreams.looksLikeHls(u),
                     headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
-                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
+                    viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
                 )
             }
         }
@@ -204,7 +204,7 @@ object OnDeviceSources {
                 out += SourceStreamOption(
                     defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
-                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
+                    viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
                 )
             }
         }
