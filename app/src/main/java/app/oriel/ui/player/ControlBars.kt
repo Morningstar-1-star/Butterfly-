@@ -273,6 +273,8 @@ private fun ScrubRise(app: AppState, scrub: Scrub, chapters: List<Chapter>, modi
             fallbackThumbnail = extEntry?.thumbnail ?: watch.video?.thumbnail,
             durationMs = duration.coerceAtLeast(0L),
             originMs = scrub.fromMs,
+            streamUrl = extEntry?.url,
+            streamHeaders = extEntry?.headers.orEmpty(),
         )
         if (scrub.fine) Text(
             "Fine", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.Black,

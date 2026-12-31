@@ -6,8 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Slim router covering Butterfly's 11 curated sources:
- * Normal (6): MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Tencent
+ * Slim router covering Butterfly's 10 curated sources:
+ * Normal (5): MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies
  * 18+ (5): Sextb, Pornhub, xHamster, Eporner, Beeg
  */
 object MultiSourceProvider {
@@ -20,7 +20,6 @@ object MultiSourceProvider {
                     "dailymotion" -> DailymotionProvider.getHome(limit, page)
                     "bilibili" -> BilibiliProvider.getHomeVideos(page, limit)
                     "olamovies", "ola" -> OlaMoviesProvider.getHome(page, limit, context)
-                    "tencent", "vqq", "qq", "wetv" -> TencentProvider.getHome(page, limit)
                     "archiveorg", "archive" -> ArchiveOrgProvider.getHome(page).take(limit)
                     "sextb" -> SextbProvider.getHome(limit, page, context)
                     "pornhub" -> PornhubProvider.getHome(limit, page)
@@ -41,7 +40,6 @@ object MultiSourceProvider {
                     "dailymotion" -> DailymotionProvider.search(query, limit, page)
                     "bilibili" -> BilibiliProvider.searchBilibili(query, page, limit)
                     "olamovies", "ola" -> OlaMoviesProvider.search(query, limit, page, context)
-                    "tencent", "vqq", "qq", "wetv" -> TencentProvider.search(query, limit, page)
                     "archiveorg", "archive" -> ArchiveOrgProvider.search(query, page).take(limit)
                     "sextb" -> SextbProvider.search(query, limit, page, context)
                     "pornhub" -> PornhubProvider.search(query, limit, page)

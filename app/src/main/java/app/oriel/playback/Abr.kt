@@ -115,7 +115,7 @@ class Abr(context: Context, val throughput: Throughput = Throughput()) {
     }
 }
 
-private const val START_MS = 500
+private const val START_MS = 300
 private const val START_US = START_MS * 1_000L
 
 /**
@@ -125,7 +125,7 @@ private const val START_US = START_MS * 1_000L
 @UnstableApi
 private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    30_000, 30_000, 60_000, 60_000, START_MS, START_MS, 1_500, 1_500, C.LENGTH_UNSET, false, false, 10_000, true,
+    15_000, 15_000, 45_000, 45_000, START_MS, START_MS, 650, 650, C.LENGTH_UNSET, false, false, 10_000, true,
 ) {
     private val refill = Refill()
     private val opening = Opening()
@@ -155,7 +155,7 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
         val enough = super.shouldStartPlayback(parameters)
         if (parameters.targetLiveOffsetUs != C.TIME_UNSET) return enough
         val item = item(parameters)
-        if (MediaItems.kind(item) == MediaItems.KIND_HLS) return enough
+        if (MediaItems.kind(item) == MediaItems.KIND_HLS) return parameters.bufferedDurationUs >= START_US || enough
         if (!parameters.rebuffering) return start(parameters, enough, item)
         if (getAllocator(parameters.playerId).totalBytesAllocated >= targetBytes) return true
         val need = refill.needUs(parameters.lastRebufferRealtimeMs, SystemClock.elapsedRealtime(), parameters.bufferedDurationUs, parameters.playbackSpeed)
@@ -342,6 +342,6 @@ internal class Refill {
         const val SUSTAINABLE = 1.25f
         const val RECOVERED_US = 1_500_000L
         const val QUICK_US = 1_000_000L
-        val NEED_US = longArrayOf(1_500_000, 3_500_000, 6_000_000)
+        val NEED_US = longArrayOf(750_000, 2_000_000, 4_000_000)
     }
 }

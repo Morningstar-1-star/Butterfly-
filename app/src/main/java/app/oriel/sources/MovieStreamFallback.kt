@@ -37,15 +37,15 @@ object MovieStreamFallback {
 
     private val apiClient: OkHttpClient by lazy {
         ExternalStreams.newCookieFreeClient().newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .build()
     }
 
     private val probeClient: OkHttpClient by lazy {
         ExternalStreams.newCookieFreeClient().newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -112,11 +112,14 @@ object MovieStreamFallback {
         if (cleanId.isBlank()) return@withContext emptyList()
         val (base, key) = serverBaseAndKey(context)
         val type = if (isSeries) "tv" else "movie"
-        val tvSuffix = if (isSeries) "&season=$season&episode=$episode" else ""
+        val epMatch = Regex("""(?i)\bS(\d{1,2})\s*E(\d{1,2})\b""").find(title)
+        val effSeason = epMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: season
+        val effEpisode = epMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: episode
+        val tvSuffix = if (isSeries) "&season=$effSeason&episode=$effEpisode" else ""
 
         val candidates = coroutineScope {
             val hdhub = async {
-                withTimeoutOrNull(14_000L) {
+                withTimeoutOrNull(20_000L) {
                     fetchStreams(
                         url = "$base/nuvio/resolve?tmdbId=${enc(cleanId)}&type=$type&providers=hdhub4u$tvSuffix",
                         appKey = key,
@@ -126,7 +129,7 @@ object MovieStreamFallback {
                 }.orEmpty()
             }
             val oneFlex = async {
-                withTimeoutOrNull(14_000L) {
+                withTimeoutOrNull(20_000L) {
                     val playLink = "https://www.1flow.st/play?id=$cleanId&type=$type$tvSuffix"
                     fetchStreams(
                         url = "$base/resolve/1flex?link=${enc(playLink)}&tryAll=true",
@@ -137,7 +140,7 @@ object MovieStreamFallback {
                 }.orEmpty()
             }
             val unified = async {
-                withTimeoutOrNull(10_000L) {
+                withTimeoutOrNull(16_000L) {
                     fetchStreams(
                         url = "$base/unified?tmdbId=${enc(cleanId)}&type=$type&title=${enc(title)}$tvSuffix",
                         appKey = key,
@@ -162,8 +165,8 @@ object MovieStreamFallback {
 
         if (ranked.isEmpty()) return@withContext emptyList()
 
-        // Fast parallel range probe over top 6 candidates so 403/dead streams never reach ExoPlayer.
-        val topSlice = ranked.take(6)
+        // Fast parallel range probe over top 10 candidates so 403/dead streams never reach ExoPlayer.
+        val topSlice = ranked.take(10)
         val probeResults = coroutineScope {
             topSlice.map { opt ->
                 async {
@@ -174,11 +177,11 @@ object MovieStreamFallback {
         }
         val verified = probeResults.filter { it.second }.map { it.first }
         if (verified.isNotEmpty()) {
-            val rest = ranked.drop(6).filterNot { r -> verified.any { it.videoUrl == r.videoUrl } }
+            val rest = ranked.drop(10).filterNot { r -> verified.any { it.videoUrl == r.videoUrl } }
             Log.i(TAG, "Verified ${verified.size}/${topSlice.size} live streams for tmdb=$cleanId ($sourceLabel)")
             return@withContext verified + rest
         }
-        // If probe couldn't verify from this network (e.g. strict ICMP/DoH), return best non-blacklisted candidates.
+        // If probe couldn't verify from this network (e.g. strict DNS), return best non-blacklisted candidates.
         ranked.take(6)
     }
 
@@ -227,8 +230,10 @@ object MovieStreamFallback {
                 if (defaultReferer != null && hdrs.keys.none { it.equals("Referer", ignoreCase = true) }) {
                     hdrs["Referer"] = defaultReferer
                 }
-                // ngcloud.app (1Flex Dcloud) requires vidzee referer even when returned via /unified.
-                if (link.contains("ngcloud.app", true) && hdrs.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                // ngcloud.app / planetaryodyssey.xyz (1Flex Dcloud / Peak) require vidzee referer even via /unified.
+                if ((link.contains("ngcloud.app", true) || link.contains("planetaryodyssey.xyz", true)) &&
+                    hdrs.keys.none { it.equals("Referer", ignoreCase = true) }
+                ) {
                     hdrs["Referer"] = "https://player.vidzee.wtf/"
                 }
                 out += PlayableStreamOption(
@@ -258,11 +263,12 @@ object MovieStreamFallback {
         var score = 0
         when {
             u.contains("video-downloads.googleusercontent.com") -> score += 200
-            u.contains("ngcloud.app") || meta.contains("dcloud") -> score += 185
-            u.contains("pixeldrain.dev/api/file/") || u.contains("pixeldrain.com/api/file/") -> score += 170
-            u.contains("googleusercontent.com") -> score += 150
+            u.contains("ngcloud.app") || meta.contains("dcloud") -> score += 190
+            u.contains("planetaryodyssey.xyz") || meta.contains("peak") -> score += 178
+            u.contains("pixeldrain.dev/api/file/") || u.contains("pixeldrain.com/api/file/") -> score += 172
+            u.contains("googleusercontent.com") -> score += 155
             u.contains(".m3u8") -> score += 80
-            u.contains(".workers.dev") -> score -= 120
+            u.contains(".workers.dev") -> score -= 140
         }
         when {
             meta.contains("1080") -> score += 45

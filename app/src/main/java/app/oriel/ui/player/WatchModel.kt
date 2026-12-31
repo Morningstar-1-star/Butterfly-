@@ -122,10 +122,13 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             }
             _state.value = WatchState(video = initialPage?.video ?: video, page = initialPage, loading = true)
             val pid = entry?.providerId?.takeIf { it.isNotBlank() }
+            val subHintText = listOfNotNull(video.title, entry?.description, entry?.sourceLink)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
             val shouldAutoSub = pid in setOf("sextb", "moviesmod", "olamovies") ||
-                com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(video.title) != null
+                com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(subHintText) != null
             if (shouldAutoSub) {
-                loadExternalSubtitles(video.id, video.title)
+                loadExternalSubtitles(video.id, video.title, subHintText)
             } else {
                 _captions.value = CaptionsState(known = true)
             }
@@ -163,6 +166,14 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                         )
                     }
                     _state.update { it.copy(video = fullPage.video, page = fullPage) }
+                    if (_captions.value.tracks.isEmpty()) {
+                        val enrichedHint = listOfNotNull(video.title, updated.description, updated.sourceLink)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        if (com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(enrichedHint) != null) {
+                            loadExternalSubtitles(video.id, video.title, enrichedHint)
+                        }
+                    }
                 }
                 if (pid != null) {
                     val items = withContext(Dispatchers.IO) {
@@ -305,18 +316,18 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         )
     }
 
-    /** Automatically fetches and attaches English SubtitleCat captions for Sextb and movie/series sources. */
-    private fun loadExternalSubtitles(videoId: String, title: String) {
+    /** Automatically fetches and attaches English SubtitleCat captions using title, description & source URL. */
+    private fun loadExternalSubtitles(videoId: String, title: String, hintText: String = title) {
         captionsJob?.cancel()
         captionsJob = scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     val plugin = com.example.subtitles.plugin.plugins.SubtitleCatPlugin()
-                    val code = com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(title)
+                    val code = com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(hintText)
                     val query = com.example.subtitles.SubtitleSearchQuery(
                         title = code ?: title,
                         languageCode = "en",
-                        releaseName = title,
+                        releaseName = code ?: title,
                     )
                     val results = plugin.search(query)
                     val best = results.firstOrNull { it.languageCode.startsWith("en", ignoreCase = true) }

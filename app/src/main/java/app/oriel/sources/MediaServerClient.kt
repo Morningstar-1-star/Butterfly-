@@ -333,7 +333,6 @@ class MediaServerClient(
             SourceProvider("bilibili", "Bilibili", "Video"),
             SourceProvider("dailymotion", "Dailymotion", "Video"),
             SourceProvider("archiveorg", "Archive.org", "Video"),
-            SourceProvider("tencent", "Tencent", "Video"),
             SourceProvider("sextb", "Sextb", "18+"),
             SourceProvider("pornhub", "Pornhub", "18+"),
             SourceProvider("xhamster", "xHamster", "18+"),

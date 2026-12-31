@@ -1,5 +1,7 @@
 package app.oriel.ui.player
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -51,12 +53,17 @@ import coil3.size.Size
 import coil3.toBitmap
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * The frame under the finger while scrubbing, supporting:
  *  1. YouTube storyboard sprite sheets
  *  2. External source `previewThumbnails` frame sequences (with last-frame hold so drags never flash)
- *  3. Video poster thumbnail fallback with sleek liquid-glass timestamp + jump delta pill (`+1:05` / `-0:42`).
+ *  3. Real video frame extraction via throttled `MediaMetadataRetriever` for external HTTP streams
+ *     (cached per 3s bucket so drags stay buttery; safely skips incompatible hosts)
+ *  4. Poster thumbnail fallback while the frame decodes, with liquid-glass timestamp + jump delta pill.
  */
 @Composable
 fun ScrubPreview(
@@ -69,6 +76,8 @@ fun ScrubPreview(
     fallbackThumbnail: String? = null,
     durationMs: Long = 0L,
     originMs: Long = 0L,
+    streamUrl: String? = null,
+    streamHeaders: Map<String, String> = emptyMap(),
 ) {
     val ms = positionMs()
     val title = chapter()
@@ -90,7 +99,7 @@ fun ScrubPreview(
                         .aspectRatio(frame.width.toFloat() / frame.height)
                         .clip(shape)
                         .background(Color.Black.copy(alpha = 0.55f))
-                        .border(1.2.dp, Color.White.copy(alpha = 0.85f), shape),
+                        .border(1.1.dp, Color.White.copy(alpha = 0.78f), shape),
                 ) {
                     val cell = sheet?.let { image ->
                         val sx = image.width.toFloat() / (level.columns * level.width)
@@ -111,40 +120,63 @@ fun ScrubPreview(
                 }
                 Spacer(Modifier.height(6.dp))
             }
-            previewThumbnails.isNotEmpty() || !fallbackThumbnail.isNullOrBlank() -> {
-                val frameUrl = remember(previewThumbnails, fallbackThumbnail, ms, durationMs) {
-                    if (previewThumbnails.isNotEmpty() && durationMs > 0L) {
+            previewThumbnails.size > 1 -> {
+                val frameUrl = remember(previewThumbnails, ms, durationMs) {
+                    if (durationMs > 0L) {
                         val frac = (ms.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.9999f)
                         previewThumbnails[(frac * previewThumbnails.size).toInt().coerceIn(0, previewThumbnails.lastIndex)]
-                    } else previewThumbnails.firstOrNull() ?: fallbackThumbnail
+                    } else previewThumbnails.first()
                 }
-                if (!frameUrl.isNullOrBlank()) {
-                    val bmp = rememberSheet(frameUrl)
-                    val lastBmp = remember { arrayOfNulls<ImageBitmap>(1) }
-                    val showBmp = bmp?.also { lastBmp[0] = it } ?: lastBmp[0]
-                    Box(
-                        Modifier
-                            .width(width)
-                            .aspectRatio(16f / 9f)
-                            .clip(shape)
-                            .background(Color.Black.copy(alpha = 0.6f))
-                            .border(1.2.dp, Color.White.copy(alpha = 0.78f), shape),
-                    ) {
-                        if (showBmp != null) {
-                            Canvas(Modifier.fillMaxSize()) {
-                                drawImage(
-                                    showBmp,
-                                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                                    filterQuality = FilterQuality.Medium,
-                                )
-                            }
-                        }
-                        if (previewThumbnails.isEmpty()) {
-                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                val bmp = rememberSheet(frameUrl)
+                val lastBmp = remember { arrayOfNulls<ImageBitmap>(1) }
+                val showBmp = bmp?.also { lastBmp[0] = it } ?: lastBmp[0]
+                Box(
+                    Modifier
+                        .width(width)
+                        .aspectRatio(16f / 9f)
+                        .clip(shape)
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .border(1.1.dp, Color.White.copy(alpha = 0.76f), shape),
+                ) {
+                    if (showBmp != null) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawImage(
+                                showBmp,
+                                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                filterQuality = FilterQuality.Medium,
+                            )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
                 }
+                Spacer(Modifier.height(6.dp))
+            }
+            !streamUrl.isNullOrBlank() || !fallbackThumbnail.isNullOrBlank() -> {
+                val liveFrame = rememberVideoFrame(streamUrl, streamHeaders, ms)
+                val fallbackBmp = fallbackThumbnail?.takeIf { it.isNotBlank() }?.let { rememberSheet(it) }
+                val lastLive = remember(streamUrl) { arrayOfNulls<ImageBitmap>(1) }
+                val showBmp = liveFrame?.also { lastLive[0] = it } ?: lastLive[0] ?: fallbackBmp
+                Box(
+                    Modifier
+                        .width(width)
+                        .aspectRatio(16f / 9f)
+                        .clip(shape)
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .border(1.1.dp, Color.White.copy(alpha = 0.76f), shape),
+                ) {
+                    if (showBmp != null) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawImage(
+                                showBmp,
+                                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                filterQuality = FilterQuality.Medium,
+                            )
+                        }
+                    }
+                    if (liveFrame == null && lastLive[0] == null && fallbackBmp != null) {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
             }
         }
         if (title != null) {
@@ -162,8 +194,8 @@ fun ScrubPreview(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.62f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                .background(Color.Black.copy(alpha = 0.52f))
+                .border(0.65.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                 .padding(horizontal = 10.dp, vertical = 2.dp),
         ) {
             Text(
@@ -176,7 +208,7 @@ fun ScrubPreview(
                 Text(
                     "$sign${Format.durationMs(abs(deltaMs))}",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.W600),
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
                 )
             }
         }
@@ -184,7 +216,48 @@ fun ScrubPreview(
 }
 
 /** Decoded sheets, kept few: one is ~1.4 MB as pixels, and a scrub rarely spans more than a handful. */
-private val sheets = LruCache<String, ImageBitmap>(8)
+private val sheets = LruCache<String, ImageBitmap>(12)
+/** Cached extracted video frames keyed by `url|bucketMs` (3s granularity). */
+private val liveFrames = LruCache<String, ImageBitmap>(24)
+
+@Composable
+private fun rememberVideoFrame(url: String?, headers: Map<String, String>, ms: Long): ImageBitmap? {
+    val cleanUrl = url?.takeIf { it.startsWith("http") && !it.contains("hv-h.phncdn.com", ignoreCase = true) } ?: return null
+    val bucketMs = (ms / 3_000L) * 3_000L
+    val key = "$cleanUrl|$bucketMs"
+    var bmp by remember(cleanUrl) { mutableStateOf(liveFrames.get(key)) }
+    LaunchedEffect(key) {
+        liveFrames.get(key)?.let {
+            bmp = it
+            return@LaunchedEffect
+        }
+        // Throttle fast drags so we only open one MediaMetadataRetriever when the finger settles briefly.
+        delay(110L)
+        val extracted = withContext(Dispatchers.IO) {
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(cleanUrl, headers.filterKeys { !it.equals("Range", ignoreCase = true) })
+                val raw = mmr.getFrameAtTime(bucketMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: mmr.getFrameAtTime(ms * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return@withContext null
+                val scaled = if (raw.width > 240) {
+                    val h = (raw.height * (240f / raw.width)).roundToInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(raw, 240, h, true).also { if (it !== raw) raw.recycle() }
+                } else raw
+                scaled.asImageBitmap()
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { mmr.release() }
+            }
+        }
+        if (extracted != null) {
+            liveFrames.put(key, extracted)
+            bmp = extracted
+        }
+    }
+    return bmp
+}
 
 @Composable
 private fun rememberSheet(url: String): ImageBitmap? {

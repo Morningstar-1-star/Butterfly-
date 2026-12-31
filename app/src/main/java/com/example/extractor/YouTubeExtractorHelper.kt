@@ -522,20 +522,6 @@ object YouTubeExtractorHelper {
             )
         }
 
-        val isTencent = providerId == "tencent" || providerId == "vqq" || providerId == "qq" || providerId == "wetv" ||
-                urlOrId.contains("v.qq.com") || urlOrId.contains("video.qq.com") ||
-                urlOrId.startsWith("tencent:", ignoreCase = true) || urlOrId.startsWith("vqq:", ignoreCase = true) ||
-                urlOrId.contains("wetv.vip")
-        if (isTencent) {
-            val tencentData = TencentProvider.getStreamData(urlOrId, context)
-            if (tencentData != null && tencentData.availableStreamOptions.isNotEmpty()) {
-                cacheStream(providerId, urlOrId, tencentData)
-                cacheStream(TencentProvider.PROVIDER_ID, urlOrId, tencentData)
-                Log.i(TAG, "Resolved via TencentProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(tencentData)
-            }
-        }
-
         val isOlaMovies = providerId == "olamovies" || providerId == "ola" ||
                 urlOrId.startsWith("olamovies::") || urlOrId.startsWith("olamovies_resolve::") ||
                 urlOrId.startsWith("olamovies_ep::") ||

@@ -71,7 +71,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Slim Butterfly Sources hub styled natively with liquid-glass chrome.
- * Supports Butterfly's 11 curated native extractors (6 normal + 5 18+),
+ * Supports Butterfly's curated native extractors (5 normal + Mixed 18+ + Sextb),
  * paginated Load More browsing, Home feed pinning with thumbnail badges, Downloads,
  * and SubtitleCat auto-captions.
  */
@@ -619,7 +619,7 @@ internal fun ColumnScope.SourcesSettingsPane(
         title = "Show 18+ sources (Sextb, Pornhub, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Enables Sextb, Pornhub, xHamster, Eporner & Beeg",
+        detail = "Enables Mixed 18+ (Pornhub, Beeg, xHamster, Eporner) & Sextb",
     )
     SheetLabel("Mix sources into Home feed")
     Row(

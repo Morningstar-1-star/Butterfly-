@@ -238,14 +238,22 @@ object ExternalStreams {
         chain.proceed(b.build())
     }
 
+    private val sharedPool = okhttp3.ConnectionPool(16, 2, TimeUnit.MINUTES)
+    private val sharedDispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 48
+        maxRequestsPerHost = 12
+    }
+
     /**
-     * Cookie-free client with DoH fallback + selective No-SNI TLS bypass so DPI-blocked hosts
-     * (eporner.com, pornhub.com, xhamster.com, workers.dev, adult CDNs) connect cleanly.
+     * Cookie-free client with shared warm TLS pool + DoH fallback + selective No-SNI bypass so
+     * non-YouTube segments start without redundant handshakes and DPI-blocked hosts connect cleanly.
      */
     fun newCookieFreeClient(): OkHttpClient = OkHttpClient.Builder()
         .dns(com.example.util.SecureDnsManager.appDns)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(sharedPool)
+        .dispatcher(sharedDispatcher)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)

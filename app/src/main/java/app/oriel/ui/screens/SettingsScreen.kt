@@ -152,7 +152,7 @@ private fun ColumnScope.SettingsSheet(section: SettingsSection, page: SettingsPa
             SheetRow(
                 "Browse Sources",
                 { close(); page.app.navigate(SourcesRoute) },
-                detail = "MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Tencent, Sextb…",
+                detail = "MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Mixed 18+, Sextb",
                 line = false,
             )
             SourcesSettingsPane(page.graph.sourcesConfig, page.graph.mediaServer, onClose = close)

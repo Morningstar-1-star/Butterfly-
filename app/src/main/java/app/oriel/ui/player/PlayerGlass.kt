@@ -29,8 +29,10 @@ internal fun rememberPlayerTint(videoId: String?, dark: Boolean = true): State<C
 
 /** A control's surface over the video: tinted, clear enough to see the picture move under it, or solid under Reduce transparency. */
 @Composable
-internal fun Modifier.playerGlass(shape: Shape, alpha: Float = 0.74f): Modifier {
+internal fun Modifier.playerGlass(shape: Shape, alpha: Float = 0.42f): Modifier {
     val tint = LocalPlayerTint.current
     val solid = LocalReduceBlur.current
-    return clip(shape).drawBehind { drawRect(tint.value, alpha = if (solid) 1f else alpha) }.border(0.8.dp, Color.White.copy(alpha = if (solid) 0.3f else 0.16f), shape)
+    return clip(shape)
+        .drawBehind { drawRect(tint.value, alpha = if (solid) 1f else alpha) }
+        .border(0.6.dp, Color.White.copy(alpha = if (solid) 0.30f else 0.26f), shape)
 }

@@ -49,9 +49,9 @@ object MoviesModProvider {
     private var remoteDomains: List<String> = emptyList()
 
     private val httpClient: OkHttpClient by lazy {
-        com.example.util.NetworkManager.scraperClient.newBuilder()
+        app.oriel.sources.ExternalStreams.newCookieFreeClient().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -229,6 +229,9 @@ object MoviesModProvider {
     }
 
     suspend fun getHome(page: Int = 1, limit: Int = 40, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
+        // moviesmod.ceo is behind a Cloudflare anti-bot challenge; use the live TMDB catalog directly for instant loading.
+        val serverItems = mediaServerFallbackList(context, null, limit)
+        if (serverItems.isNotEmpty()) return@withContext serverItems
         val domain = resolveWorkingDomain()
         if (domain != null) {
             val url = if (page <= 1) "$domain/" else "$domain/page/$page/"
@@ -238,23 +241,25 @@ object MoviesModProvider {
                 if (parsed.isNotEmpty()) return@withContext parsed
             }
         }
-        mediaServerFallbackList(context, null, limit)
+        emptyList()
     }
 
     suspend fun search(query: String, limit: Int = 40, page: Int = 1, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext getHome(page, limit, context)
+        val serverItems = mediaServerFallbackList(context, clean, limit)
+        if (serverItems.isNotEmpty()) return@withContext serverItems
         val domain = resolveWorkingDomain()
         if (domain != null) {
             val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8.toString())
-            val url = if (page <= 1) "$domain/?s=$encoded" else "$domain/page/$page/?s=$encoded"
+            val url = if (page <= 1) "$domain/search/$encoded" else "$domain/page/$page/?s=$encoded"
             val res = fetchHtml(url, domain)
             if (res != null) {
                 val parsed = parseListing(res.second, res.first, limit)
                 if (parsed.isNotEmpty()) return@withContext parsed
             }
         }
-        mediaServerFallbackList(context, clean, limit)
+        emptyList()
     }
 
     suspend fun getStreamData(targetUrl: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
