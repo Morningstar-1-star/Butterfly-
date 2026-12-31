@@ -58,6 +58,8 @@ import app.oriel.core.model.Video
 import app.oriel.data.AccountManager
 import app.oriel.data.LibraryState
 import app.oriel.data.Profile
+import app.oriel.core.YouTube
+import app.oriel.core.model.Playlist
 import app.oriel.ui.AppState
 import app.oriel.ui.LocalAppState
 import app.oriel.ui.LocalWindowLayout
@@ -126,11 +128,11 @@ fun YouScreen() {
             return@LaunchedEffect
         }
         val fetched = withContext(Dispatchers.IO) {
-            val primary = runCatching { graph.yt.browse(app.oriel.core.YouTube.PLAYLISTS, fresh = false) }.getOrNull()
-            val primaryLists = primary?.shelves?.flatMap { it.items }?.filterIsInstance<app.oriel.core.model.Playlist>().orEmpty()
+            val primary = runCatching { graph.yt.browse(YouTube.PLAYLISTS, fresh = false) }.getOrNull()
+            val primaryLists = primary?.shelves?.flatMap { it.items }?.filterIsInstance<Playlist>().orEmpty()
             val resolved = if (primaryLists.isNotEmpty()) primaryLists else {
-                runCatching { graph.yt.browse(app.oriel.core.YouTube.LIBRARY, fresh = false) }.getOrNull()
-                    ?.shelves?.flatMap { it.items }?.filterIsInstance<app.oriel.core.model.Playlist>().orEmpty()
+                runCatching { graph.yt.browse(YouTube.LIBRARY, fresh = false) }.getOrNull()
+                    ?.shelves?.flatMap { it.items }?.filterIsInstance<Playlist>().orEmpty()
             }
             resolved.distinctBy { it.id }
         }

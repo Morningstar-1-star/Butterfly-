@@ -288,7 +288,7 @@ fun SearchScreen(initial: String?) {
             SourceItemSheet(
                 item = item,
                 client = graph.mediaServer,
-                onPlay = { stream ->
+                onPlay = { stream, all ->
                     extSelected = null
                     val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
                     val video = ExternalStreams.register(
@@ -312,6 +312,8 @@ fun SearchScreen(initial: String?) {
                         cast = stream.cast,
                         dislikesText = stream.dislikesText,
                         previewThumbnails = stream.previewThumbnails,
+                        rawTitle = item.rawTitle ?: item.title,
+                        altStreams = all,
                     )
                     app.openVideo(video)
                 },
