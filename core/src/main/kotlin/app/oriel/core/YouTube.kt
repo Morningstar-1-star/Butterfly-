@@ -2,6 +2,7 @@ package app.oriel.core
 
 import app.oriel.core.json.arr
 import app.oriel.core.json.at
+import app.oriel.core.json.findAll
 import app.oriel.core.json.findFirst
 import app.oriel.core.json.get
 import app.oriel.core.json.int
@@ -424,6 +425,51 @@ class YouTube(
     suspend fun relatedMore(token: String): Feed = Pages.continuation(post("next") { put("continuation", token) })
 
     suspend fun comments(token: String): CommentsPage = CommentPages.comments(post("next") { put("continuation", token) })
+
+    /** Resolves a community post's comments continuation token on demand when the feed card omitted it. */
+    suspend fun postCommentsToken(postId: String): String? = cache.get("post-comments:$postId", ttlMs = 10 * MINUTE) {
+        val url = "https://www.youtube.com/post/$postId"
+        val resolved = runCatching {
+            val endpoint = post("navigation/resolve_url") { put("url", url) }["endpoint"]
+            val browse = endpoint["browseEndpoint"]
+            val browseId = browse["browseId"].string
+            val params = browse["params"].string
+            if (browseId != null) {
+                val page = browseJson(browseId, params)
+                extractPostCommentsToken(page)
+            } else null
+        }.getOrNull()
+        if (!resolved.isNullOrBlank()) return@get resolved
+
+        val htmlFallback = runCatching {
+            val html = http.get(url) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.Cookie, "SOCS=CAI")
+            }.bodyAsText()
+            val marker = Regex("""var\s+ytInitialData\s*=\s*(\{.+?\});\s*</script>""", RegexOption.DOT_MATCHES_ALL)
+                .find(html)?.groupValues?.getOrNull(1)
+                ?: Regex("""ytInitialData"\s*:\s*(\{.+?\})\s*,""", RegexOption.DOT_MATCHES_ALL)
+                    .find(html)?.groupValues?.getOrNull(1)
+            if (marker != null) extractPostCommentsToken(Json.parseToJsonElement(marker)) else null
+        }.getOrNull()
+        htmlFallback
+    }
+
+    private fun extractPostCommentsToken(root: JsonElement): String? {
+        root.findFirst("commentsEntryPointHeaderRenderer")
+            ?.findFirst("continuationCommand")?.get("token")?.string
+            ?.let { return it }
+        val sections = root.findAll("itemSectionRenderer")
+        for (sec in sections) {
+            val secId = sec["sectionIdentifier"].string.orEmpty()
+            if (secId.contains("comment", ignoreCase = true)) {
+                sec.findFirst("continuationCommand")?.get("token")?.string?.let { return it }
+            }
+        }
+        return root.findFirst("commentSectionRenderer")?.findFirst("continuationCommand")?.get("token")?.string
+            ?: root.findAll("continuationCommand")
+                .firstNotNullOfOrNull { it["token"].string?.takeIf { t -> t.length > 24 } }
+    }
 
     // ---- channels & playlists ------------------------------------------------------------
 

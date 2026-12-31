@@ -40,7 +40,7 @@ internal fun ConnectionNotices(app: AppState) {
             val text = when (s) {
                 Connection.State.OFFLINE -> "You're offline. What's saved is still here."
                 Connection.State.RECONNECTING -> if (told == Connection.State.OFFLINE) null else "Weak connection. Still trying."
-                Connection.State.ONLINE -> "Back online"
+                Connection.State.ONLINE -> null
             }
             told = s
             text?.let { app.notice(it) }

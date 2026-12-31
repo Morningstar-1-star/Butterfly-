@@ -931,8 +931,11 @@ object PornhubProvider {
                 }
 
                 if (streamOptions.isNotEmpty()) {
+                    // Prefer MP4 (ev.phncdn.com with video-page cookies) over HLS, and avoid hv-h.phncdn.com
+                    // (which returns HTTP 410 whenever Range is sent) unless no other option exists.
                     val sortedOptions = streamOptions.distinctBy { it.videoUrl ?: "" }.sortedWith(
-                        compareByDescending<PlayableStreamOption> { it.format == "m3u8" }
+                        compareByDescending<PlayableStreamOption> { it.format == "mp4" }
+                            .thenBy { (it.videoUrl ?: "").contains("hv-h.phncdn.com", ignoreCase = true) }
                             .thenByDescending {
                                 val num = Regex("""\d+""").find(it.qualityLabel)?.value?.toIntOrNull() ?: 0
                                 num
@@ -940,8 +943,10 @@ object PornhubProvider {
                     )
 
                     Log.i(TAG, "Successfully extracted ${sortedOptions.size} Pornhub stream options for $vk")
-                    val firstUrl = sortedOptions.firstOrNull()?.videoUrl ?: ""
+                    val firstOption = sortedOptions.firstOrNull()
+                    val firstUrl = firstOption?.videoUrl ?: ""
                     val hlsUrl = sortedOptions.firstOrNull { it.format == "m3u8" }?.videoUrl
+                    val effectiveHeaders = firstOption?.headers?.takeIf { it.isNotEmpty() } ?: defaultHeaders
 
                     if (heatmapData == null) {
                         heatmapData = com.example.util.HeatmapHelper.extractFromHtml(html, durationSeconds * 1000L)
@@ -982,7 +987,7 @@ object PornhubProvider {
                         relatedVideos = emptyList(),
                         providerId = PROVIDER_ID,
                         providerType = ProviderType.DIRECT,
-                        headers = defaultHeaders,
+                        headers = effectiveHeaders,
                         heatmap = heatmapData,
                         cast = meta.pornstars,
                         tags = meta.tags

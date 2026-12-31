@@ -27,27 +27,144 @@ object MoviesModProvider {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private val DOMAINS = listOf(
+        "https://moviesmod.chat",
+        "https://moviesmod.ceo",
         "https://moviesmod.bot",
         "https://moviesmod.day",
-        "https://moviesmod.chat",
         "https://moviesmod.zip",
         "https://moviesmod.info",
         "https://moviesmod.plus",
         "https://moviesmod.town",
+        "https://moviesmod.red",
+        "https://moviesmod.kids",
     )
 
     @Volatile
     private var activeDomain: String? = null
 
+    @Volatile
+    private var remoteDomainsFetched = false
+
+    @Volatile
+    private var remoteDomains: List<String> = emptyList()
+
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(SecureDnsManager.appDns)
+        com.example.util.NetworkManager.scraperClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(14, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    private fun refreshRemoteDomain(): String? {
+        if (remoteDomainsFetched) return remoteDomains.firstOrNull()
+        remoteDomainsFetched = true
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://raw.githubusercontent.com/Zenda-Cross/vega-providers/refs/heads/main/urls.json")
+                .header("User-Agent", UA)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val json = org.json.JSONObject(resp.body.string())
+                val u = json.optJSONObject("Moviesmod")?.optString("url")?.trim()?.trimEnd('/')
+                if (!u.isNullOrBlank() && u.startsWith("http")) {
+                    remoteDomains = listOf(u)
+                    u
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun mediaServerFallbackList(context: Context?, query: String?, limit: Int): List<VideoItem> {
+        val base = context?.let {
+            runCatching { app.oriel.sources.SourcesConfig(it).current.cleanBaseUrl }.getOrNull()
+        }?.takeIf { it.startsWith("http") } ?: app.oriel.sources.SourcesPrefs.DEFAULT_SERVER_URL
+        val q = query?.trim().orEmpty()
+        val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8.toString()) }
+        val url = if (q.isNotBlank()) "$base/tmdb/search/multi?query=${enc(q)}" else "$base/tmdb/trending/all/week"
+        return runCatching {
+            val req = Request.Builder().url(url).header("Accept", "application/json").build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val arr = org.json.JSONObject(resp.body.string()).optJSONArray("results") ?: return@use emptyList()
+                val out = ArrayList<VideoItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val mt = o.optString("media_type").ifBlank { if (o.has("first_air_date")) "tv" else "movie" }
+                    if (mt == "person") continue
+                    val tmdbId = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val title = o.optString("title").ifBlank { o.optString("name") }.takeIf { it.isNotBlank() } ?: continue
+                    val year = o.optString("release_date").ifBlank { o.optString("first_air_date") }.take(4)
+                    val imgPath = o.optString("backdrop_path").ifBlank { o.optString("poster_path") }
+                    val thumb = if (imgPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$imgPath" else null
+                    val desc = o.optString("overview").takeIf { it.isNotBlank() }
+                    out += VideoItem(
+                        id = "mmtmdb:$mt:$tmdbId:${enc(title)}",
+                        title = if (year.isNotBlank()) "$title ($year)" else title,
+                        uploaderName = "MoviesMod · ${if (mt == "tv") "Series" else "Movie"}",
+                        uploaderUrl = "mmtmdb:$mt:$tmdbId:${enc(title)}",
+                        thumbnailUrl = thumb,
+                        description = desc,
+                        providerId = PROVIDER_ID,
+                    )
+                    if (out.size >= limit) break
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun resolveViaMediaServerUnified(target: String, context: Context?): StreamData? {
+        val parts = target.removePrefix("mmtmdb:").split(":", limit = 3)
+        val mt = parts.getOrNull(0).orEmpty().ifBlank { "movie" }
+        val tmdbId = parts.getOrNull(1).orEmpty()
+        val title = runCatching { java.net.URLDecoder.decode(parts.getOrNull(2).orEmpty(), "UTF-8") }.getOrDefault("Movie")
+        if (tmdbId.isBlank()) return null
+        val base = context?.let {
+            runCatching { app.oriel.sources.SourcesConfig(it).current.cleanBaseUrl }.getOrNull()
+        }?.takeIf { it.startsWith("http") } ?: app.oriel.sources.SourcesPrefs.DEFAULT_SERVER_URL
+        val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8.toString()) }
+        val extra = if (mt == "tv") "&season=1&episode=1" else ""
+        val url = "$base/unified?tmdbId=${enc(tmdbId)}&type=$mt&title=${enc(title)}$extra"
+        return runCatching {
+            val req = Request.Builder().url(url).header("Accept", "application/json").build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val arr = org.json.JSONObject(resp.body.string()).optJSONArray("streams") ?: return@use null
+                val opts = ArrayList<PlayableStreamOption>()
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val link = s.optString("link").ifBlank { s.optString("url") }
+                    if (!link.startsWith("http")) continue
+                    val server = s.optString("server").ifBlank { "MediaServer" }
+                    val q = s.optString("quality").ifBlank { "HD" }
+                    val fmt = s.optString("type").ifBlank { if (link.contains(".m3u8", true)) "m3u8" else if (link.contains(".mkv", true)) "mkv" else "mp4" }
+                    opts += PlayableStreamOption(
+                        qualityLabel = q,
+                        format = fmt,
+                        isMuxed = true,
+                        videoUrl = link,
+                        providerType = ProviderType.DIRECT,
+                        sourceName = "MoviesMod ($server)",
+                    )
+                }
+                if (opts.isEmpty()) return@use null
+                val best = opts.first()
+                StreamData(
+                    videoId = target,
+                    videoUrl = best.videoUrl.orEmpty(),
+                    title = title,
+                    channelName = "MoviesMod",
+                    availableStreamOptions = opts,
+                    selectedStreamOption = best,
+                    providerId = PROVIDER_ID,
+                    providerType = ProviderType.DIRECT,
+                )
+            }
+        }.getOrNull()
     }
 
     private fun fetchHtml(url: String, referer: String? = null): Pair<String, String>? {
@@ -72,7 +189,11 @@ object MoviesModProvider {
         activeDomain?.let { cached ->
             if (fetchHtml(cached) != null) return cached
         }
-        for (domain in DOMAINS) {
+        val allDomains = buildList {
+            refreshRemoteDomain()?.let(::add)
+            addAll(DOMAINS)
+        }.distinct()
+        for (domain in allDomains) {
             val res = fetchHtml(domain)
             if (res != null) {
                 val base = runCatching {
@@ -126,25 +247,40 @@ object MoviesModProvider {
         return out
     }
 
-    suspend fun getHome(page: Int = 1, limit: Int = 40): List<VideoItem> = withContext(Dispatchers.IO) {
-        val domain = resolveWorkingDomain() ?: return@withContext emptyList()
-        val url = if (page <= 1) "$domain/" else "$domain/page/$page/"
-        val res = fetchHtml(url, domain) ?: return@withContext emptyList()
-        parseListing(res.second, res.first, limit)
+    suspend fun getHome(page: Int = 1, limit: Int = 40, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
+        val domain = resolveWorkingDomain()
+        if (domain != null) {
+            val url = if (page <= 1) "$domain/" else "$domain/page/$page/"
+            val res = fetchHtml(url, domain)
+            if (res != null) {
+                val parsed = parseListing(res.second, res.first, limit)
+                if (parsed.isNotEmpty()) return@withContext parsed
+            }
+        }
+        mediaServerFallbackList(context, null, limit)
     }
 
-    suspend fun search(query: String, limit: Int = 40, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, limit: Int = 40, page: Int = 1, context: Context? = null): List<VideoItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
-        if (clean.isEmpty()) return@withContext getHome(page, limit)
-        val domain = resolveWorkingDomain() ?: return@withContext emptyList()
-        val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8.toString())
-        val url = if (page <= 1) "$domain/?s=$encoded" else "$domain/page/$page/?s=$encoded"
-        val res = fetchHtml(url, domain) ?: return@withContext emptyList()
-        parseListing(res.second, res.first, limit)
+        if (clean.isEmpty()) return@withContext getHome(page, limit, context)
+        val domain = resolveWorkingDomain()
+        if (domain != null) {
+            val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8.toString())
+            val url = if (page <= 1) "$domain/?s=$encoded" else "$domain/page/$page/?s=$encoded"
+            val res = fetchHtml(url, domain)
+            if (res != null) {
+                val parsed = parseListing(res.second, res.first, limit)
+                if (parsed.isNotEmpty()) return@withContext parsed
+            }
+        }
+        mediaServerFallbackList(context, clean, limit)
     }
 
     suspend fun getStreamData(targetUrl: String, context: Context? = null): StreamData? = withContext(Dispatchers.IO) {
         val url = targetUrl.trim()
+        if (url.startsWith("mmtmdb:")) {
+            return@withContext resolveViaMediaServerUnified(url, context)
+        }
         if (!url.startsWith("http")) return@withContext null
         val pageRes = fetchHtml(url) ?: return@withContext null
         val doc = Jsoup.parse(pageRes.second, pageRes.first)

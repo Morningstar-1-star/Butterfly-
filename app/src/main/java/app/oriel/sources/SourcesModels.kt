@@ -39,6 +39,14 @@ data class SourceStreamOption(
     val isHls: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
     val audioUrl: String? = null,
+    val channelName: String? = null,
+    val channelAvatar: String? = null,
+    val description: String? = null,
+    val viewsText: String? = null,
+    val likesText: String? = null,
+    val publishedText: String? = null,
+    val durationSec: Int? = null,
+    val tags: List<String> = emptyList(),
 )
 
 data class ServerStatus(

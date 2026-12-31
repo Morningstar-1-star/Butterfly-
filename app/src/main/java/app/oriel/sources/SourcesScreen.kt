@@ -234,7 +234,9 @@ fun SourcesScreen() {
                         error = null
                         when (t) {
                             SourceTab.ON_DEVICE -> runLoad { OnDeviceSources.loadHome(context, selectedOnDevice) }
+                            SourceTab.YTDLP -> runLoad { client.ytdlpSearch(query.trim().ifBlank { "trending" }) }
                             SourceTab.TRENDING -> runLoad { client.tmdbTrending() }
+                            SourceTab.PROVIDERS -> if (query.isNotBlank()) runLoad { client.searchProvider(prefs.selectedProvider, query.trim()) } else runLoad { client.tmdbTrending() }
                             SourceTab.SEXTB -> runLoad {
                                 val local = runCatching { OnDeviceSources.loadHome(context, "sextb") }.getOrDefault(emptyList())
                                 if (local.isNotEmpty()) local else client.sextbFeed()
@@ -292,14 +294,22 @@ fun SourcesScreen() {
         }
         if (tab == SourceTab.PROVIDERS) {
             item(key = "server-chips") {
+                val orderedProviders = remember(serverProviders) {
+                    val priority = listOf("4khdhub", "hdhub4u", "olamovies", "mod", "vega", "drive")
+                    serverProviders.sortedWith(compareBy({ val idx = priority.indexOf(it.id.lowercase()); if (idx >= 0) idx else 99 }, { it.name.lowercase() }))
+                }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    serverProviders.forEach { p ->
+                    orderedProviders.forEach { p ->
                         ChoiceChip(p.name, selected = prefs.selectedProvider == p.id) {
                             graph.sourcesConfig.update { it.copy(selectedProvider = p.id) }
                             if (query.isNotBlank()) runLoad { client.searchProvider(p.id, query.trim()) }
+                            else {
+                                items = emptyList()
+                                error = null
+                            }
                         }
                     }
                 }
@@ -444,6 +454,14 @@ fun SourcesScreen() {
                         audioUrl = stream.audioUrl,
                         providerId = pid,
                         sourceLink = item.link,
+                        channelName = stream.channelName,
+                        channelAvatar = stream.channelAvatar,
+                        description = stream.description,
+                        viewsText = stream.viewsText,
+                        likesText = stream.likesText,
+                        publishedText = stream.publishedText,
+                        durationSec = stream.durationSec,
+                        tags = stream.tags,
                     )
                     app.openVideo(video)
                 },
@@ -515,7 +533,7 @@ private fun SourceItemRow(item: SourceMediaItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.SourceItemSheet(
+internal fun ColumnScope.SourceItemSheet(
     item: SourceMediaItem,
     client: MediaServerClient,
     onPlay: (SourceStreamOption) -> Unit,

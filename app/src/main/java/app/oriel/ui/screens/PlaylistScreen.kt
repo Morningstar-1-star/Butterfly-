@@ -3,21 +3,28 @@ package app.oriel.ui.screens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -35,13 +42,16 @@ import app.oriel.playback.QueueContext
 import app.oriel.ui.LocalAppState
 import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.PageWidth
+import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.ExpandableText
+import app.oriel.ui.components.FEED_GAP
 import app.oriel.ui.components.HeadAction
 import app.oriel.ui.components.ListHead
 import app.oriel.ui.components.MessageState
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.PAGE_GUTTER
 import app.oriel.ui.components.PillAction
+import app.oriel.ui.components.SearchField
 import app.oriel.ui.components.SwipeToRemove
 import app.oriel.ui.components.TextPromptDialog
 import app.oriel.ui.components.VideoRow
@@ -163,14 +173,30 @@ fun PlaylistScreen(id: String) {
     val page = state.page
     val playlist = page?.playlist
     val context = { QueueContext(title = playlist?.title, playlistId = id) }
-    val shown = remember(page?.videos) { page?.videos.orEmpty().distinctBy { it.id } }
+    val allDistinct = remember(page?.videos) { page?.videos.orEmpty().distinctBy { it.id } }
+    var selectedTag by rememberSaveable(id) { mutableStateOf("All") }
+    var searchQuery by rememberSaveable(id) { mutableStateOf("") }
+    var tagIndex by remember(id) { mutableStateOf<VideoTagClassifier.Index?>(null) }
+    var shown by remember(id) { mutableStateOf(allDistinct) }
+    LaunchedEffect(allDistinct) {
+        tagIndex = withContext(Dispatchers.Default) { VideoTagClassifier.Index(allDistinct) }
+    }
+    LaunchedEffect(tagIndex, allDistinct, selectedTag, searchQuery) {
+        val idx = tagIndex
+        shown = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery) } else allDistinct
+    }
+    val filterTags = tagIndex?.filterTags.orEmpty()
     val mosaic = rememberMosaic(id)
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
 
     // The whole playlist, not just the part scrolled to so far.
-    fun playAll(shuffle: Boolean) = model.all { vids -> app.playPlaylist(vids, 0, context(), shuffle) }
+    fun playAll(shuffle: Boolean) = if (selectedTag == "All" && searchQuery.isBlank()) {
+        model.all { vids -> app.playPlaylist(vids, 0, context(), shuffle) }
+    } else {
+        app.playPlaylist(shown, 0, context(), shuffle)
+    }
 
-    ListPage(shown.firstOrNull(), { v -> page?.videos?.let { all -> app.playPlaylist(all, all.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context()) } }) {
+    ListPage(shown.firstOrNull(), { v -> app.playPlaylist(shown, shown.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context()) }) {
         PageScaffold(
             title = playlist?.title ?: "", state = rememberPageState(),
             onBack = app::back,
@@ -187,9 +213,9 @@ fun PlaylistScreen(id: String) {
             }),
         ) {
             if (playlist != null) item(key = "head", contentType = "head") {
-                val able = page.videos.isNotEmpty() && !state.fetchingAll
+                val able = shown.isNotEmpty() && !state.fetchingAll
                 Column {
-                    ListHead(listOfNotNull(playlist.owner?.name, page.metadata.firstOrNull() ?: playlist.countText).joinToString(" · "), listOf(
+                    ListHead(listOfNotNull(playlist.owner?.name, if (selectedTag == "All" && searchQuery.isBlank()) page.metadata.firstOrNull() ?: playlist.countText else listLength(shown)).joinToString(" · "), listOf(
                         HeadAction("Shuffle", OrielIcons.Shuffle, enabled = able) { playAll(true) },
                         HeadAction("Play all", OrielIcons.Play, filled = true, enabled = able) { playAll(false) },
                     ))
@@ -198,11 +224,42 @@ fun PlaylistScreen(id: String) {
                     }
                 }
             }
+            if (allDistinct.isNotEmpty()) {
+                item(key = "pl-search", contentType = "search") {
+                    SearchField(
+                        searchQuery,
+                        { searchQuery = it },
+                        { },
+                        Modifier.padding(horizontal = FEED_GAP, vertical = 4.dp),
+                        placeholder = "Search title, channel, or tag",
+                        shape = CircleShape,
+                        fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    )
+                }
+                if (filterTags.size > 1) {
+                    item(key = "pl-tags", contentType = "tags") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            filterTags.forEach { tag ->
+                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                            }
+                        }
+                    }
+                }
+            }
             if (page != null && state.error != null && !state.refreshing) item(key = "notice") { NoticeRow(state.error!!, action = "Try again", onAction = { model.load(true) }) }
             when {
                 state.loading -> cardSkeletons(4, columns, mosaic.layout)
                 state.error != null && page == null -> item(key = "error") { MessageState(state.error!!, action = "Try again", onAction = { model.load(true) }) }
-                page != null && shown.isEmpty() -> item(key = "empty", contentType = "message") { MessageState("This playlist is empty.") }
+                page != null && shown.isEmpty() -> item(key = "empty", contentType = "message") {
+                    MessageState(
+                        if (allDistinct.isEmpty()) "This playlist is empty."
+                        else if (searchQuery.isNotBlank()) "No videos match “${searchQuery.trim()}”."
+                        else "No videos match \"$selectedTag\".",
+                    )
+                }
                 page != null -> videoCards("pl", shown, mosaic, columns)
             }
             moreFooter(state.loadingMore, state.moreFailed, model::retryMore)
@@ -225,10 +282,21 @@ fun LocalPlaylistScreen(id: String) {
     val drag = rememberRowDrag(playlist.videos) { from, to -> graph.library.moveInLocalPlaylist(id, from, to) }
     val shown = drag.shown
     val keys = remember(shown) { rowKeys(shown) }
-    val cards = remember(playlist.videos) { playlist.videos.distinctBy { it.id } }
+    var selectedTag by rememberSaveable(id) { mutableStateOf("All") }
+    var searchQuery by rememberSaveable(id) { mutableStateOf("") }
+    var tagIndex by remember(id) { mutableStateOf<VideoTagClassifier.Index?>(null) }
+    var cards by remember(id) { mutableStateOf(playlist.videos.distinctBy { it.id }) }
+    LaunchedEffect(playlist.videos) {
+        tagIndex = withContext(Dispatchers.Default) { VideoTagClassifier.Index(playlist.videos.distinctBy { it.id }) }
+    }
+    LaunchedEffect(tagIndex, playlist.videos, selectedTag, searchQuery) {
+        val idx = tagIndex
+        cards = if (idx != null) withContext(Dispatchers.Default) { idx.filter(selectedTag, searchQuery) } else playlist.videos.distinctBy { it.id }
+    }
+    val filterTags = tagIndex?.filterTags.orEmpty()
     val mosaic = rememberMosaic(id)
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
-    ListPage(playlist.videos.firstOrNull(), { v -> app.playPlaylist(playlist.videos, playlist.videos.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context) }) {
+    ListPage(cards.firstOrNull(), { v -> app.playPlaylist(cards, cards.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context) }) {
         PageScaffold(
             title = playlist.name, state = rememberPageState(),
             onBack = app::back,
@@ -242,13 +310,47 @@ fun LocalPlaylistScreen(id: String) {
                 item(key = "empty", contentType = "message") { MessageState("Save videos here from their ⋯ menu or the watch page's Save button.") }
                 return@PageScaffold
             }
+            if (!editing) {
+                item(key = "local-search", contentType = "search") {
+                    SearchField(
+                        searchQuery,
+                        { searchQuery = it },
+                        { },
+                        Modifier.padding(horizontal = FEED_GAP, vertical = 4.dp),
+                        placeholder = "Search title, channel, or tag",
+                        shape = CircleShape,
+                        fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    )
+                }
+                if (filterTags.size > 1) {
+                    item(key = "local-tags", contentType = "tags") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            filterTags.forEach { tag ->
+                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "head", contentType = "head") {
-                ListHead(listLength(playlist.videos), listOf(
-                    HeadAction("Shuffle", OrielIcons.Shuffle) { app.playPlaylist(playlist.videos, 0, context, shuffle = true) },
-                    HeadAction("Play all", OrielIcons.Play, filled = true) { app.playPlaylist(playlist.videos, 0, context) },
+                val activeList = if (editing) playlist.videos else cards
+                ListHead(listLength(activeList), listOf(
+                    HeadAction("Shuffle", OrielIcons.Shuffle, enabled = activeList.isNotEmpty()) { app.playPlaylist(activeList, 0, context, shuffle = true) },
+                    HeadAction("Play all", OrielIcons.Play, filled = true, enabled = activeList.isNotEmpty()) { app.playPlaylist(activeList, 0, context) },
                 ))
             }
-            if (!editing) return@PageScaffold videoCards("local", cards, mosaic, columns)
+            if (!editing) {
+                if (cards.isEmpty()) {
+                    item(key = "no-match", contentType = "message") {
+                        MessageState(if (searchQuery.isNotBlank()) "No videos match “${searchQuery.trim()}”." else "No videos match \"$selectedTag\".")
+                    }
+                    return@PageScaffold
+                }
+                return@PageScaffold videoCards("local", cards, mosaic, columns)
+            }
             // Rows to take in hand: dragged by the handle, swiped away.
             itemsIndexed(shown, key = { i, _ -> keys[i] }, contentType = { _, _ -> "row" }) { i, v ->
                 val key = keys[i]

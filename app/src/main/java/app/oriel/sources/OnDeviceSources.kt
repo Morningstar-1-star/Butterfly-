@@ -148,6 +148,12 @@ object OnDeviceSources {
 
     private fun StreamData.toStreamOptions(defaultServer: String): List<SourceStreamOption> {
         val out = mutableListOf<SourceStreamOption>()
+        val desc = description?.takeIf { it.isNotBlank() }
+        val views = viewCount.takeIf { it > 0L }?.let { "${app.oriel.util.Format.compact(it)} views" }
+        val likes = likeCount.takeIf { it > 0L }?.let(app.oriel.util.Format::compact)
+        val chName = channelName.takeIf { it.isNotBlank() }
+        val chAvatar = channelAvatarUrl?.takeIf { it.startsWith("http") }
+        val dur = durationSeconds.takeIf { it > 0L }?.toInt()
         // Prefer muxed streams first so external playback starts instantly without needing a second stream.
         availableStreamOptions.sortedByDescending { it.isMuxed }.forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
@@ -160,12 +166,23 @@ object OnDeviceSources {
                     isHls = ExternalStreams.looksLikeHls(u) || opt.format.contains("m3u8", true),
                     headers = opt.headers.ifEmpty { headers },
                     audioUrl = audio?.takeIf { !opt.isMuxed && it.startsWith("http") },
+                    channelName = chName,
+                    channelAvatar = chAvatar,
+                    description = desc,
+                    viewsText = views,
+                    likesText = likes,
+                    durationSec = dur,
+                    tags = tags,
                 )
             }
         }
         hlsUrl?.takeIf { it.startsWith("http") }?.let { u ->
             if (out.none { it.url == u }) {
-                out += SourceStreamOption("$defaultServer (HLS)", u, "HLS", true, headers)
+                out += SourceStreamOption(
+                    "$defaultServer (HLS)", u, "HLS", true, headers,
+                    channelName = chName, channelAvatar = chAvatar, description = desc,
+                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
+                )
             }
         }
         progressiveStreams.forEach { s ->
@@ -177,12 +194,18 @@ object OnDeviceSources {
                     s.resolution.orEmpty().ifBlank { "Auto" },
                     ExternalStreams.looksLikeHls(u),
                     headers,
+                    channelName = chName, channelAvatar = chAvatar, description = desc,
+                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
                 )
             }
         }
         videoUrl.takeIf { it.startsWith("http") }?.let { u ->
             if (out.none { it.url == u }) {
-                out += SourceStreamOption(defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers)
+                out += SourceStreamOption(
+                    defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers,
+                    channelName = chName, channelAvatar = chAvatar, description = desc,
+                    viewsText = views, likesText = likes, durationSec = dur, tags = tags,
+                )
             }
         }
         return out.distinctBy { it.url }

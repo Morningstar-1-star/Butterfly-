@@ -16,7 +16,7 @@ object MultiSourceProvider {
         withContext(Dispatchers.IO) {
             runCatching {
                 when (providerId.lowercase()) {
-                    "moviesmod", "mod" -> MoviesModProvider.getHome(page, limit)
+                    "moviesmod", "mod" -> MoviesModProvider.getHome(page, limit, context)
                     "dailymotion" -> DailymotionProvider.getHome(limit, page)
                     "bilibili" -> BilibiliProvider.getHomeVideos(page, limit)
                     "olamovies", "ola" -> OlaMoviesProvider.getHome(page, limit, context)
@@ -38,7 +38,7 @@ object MultiSourceProvider {
             if (query.isBlank()) return@withContext getHome(context, providerId, limit, page)
             runCatching {
                 when (providerId.lowercase()) {
-                    "moviesmod", "mod" -> MoviesModProvider.search(query, limit, page)
+                    "moviesmod", "mod" -> MoviesModProvider.search(query, limit, page, context)
                     "dailymotion" -> DailymotionProvider.search(query, limit, page)
                     "bilibili" -> BilibiliProvider.searchBilibili(query, page, limit)
                     "olamovies", "ola" -> OlaMoviesProvider.search(query, limit, page, context)

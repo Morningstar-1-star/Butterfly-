@@ -118,32 +118,62 @@ private fun VideoListScreen(title: String, videos: List<Video>, empty: String, e
 fun WatchLaterScreen() {
     val videos by LocalAppState.current.graph.library.state.collectSlice { it.watchLater }
     var selectedTag by rememberSaveable { mutableStateOf("All") }
-    val tags = remember(videos) { VideoTagClassifier.buildFilterTags(videos) }
-    val filtered = remember(videos, selectedTag) {
-        if (selectedTag == "All") videos else videos.filter { VideoTagClassifier.matches(it, selectedTag) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var index by remember { mutableStateOf<VideoTagClassifier.Index?>(null) }
+    var filtered by remember { mutableStateOf(videos) }
+
+    LaunchedEffect(videos) {
+        val built = withContext(Dispatchers.Default) { VideoTagClassifier.Index(videos.distinctBy { it.id }) }
+        index = built
     }
+    LaunchedEffect(index, videos, selectedTag, searchQuery) {
+        val currentIdx = index
+        filtered = if (currentIdx != null) {
+            withContext(Dispatchers.Default) { currentIdx.filter(selectedTag, searchQuery) }
+        } else {
+            videos.distinctBy { it.id }
+        }
+    }
+
+    val tags = index?.filterTags.orEmpty()
     val app = LocalAppState.current
     val context = remember { QueueContext(title = "Watch later") }
-    val shown = remember(filtered) { filtered.distinctBy { it.id } }
+    val shown = filtered
     val mosaic = rememberMosaic("Watch later")
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed)
     ListPage(shown.firstOrNull(), { v -> app.playPlaylist(shown, shown.indexOfFirst { it.id == v.id }.coerceAtLeast(0), context) }) {
         PageScaffold(title = "Watch later", state = rememberPageState(), onBack = app::back, actions = { FeedLayoutAction() }) {
             if (videos.isNotEmpty()) {
-                item(key = "wl-tags", contentType = "tags") {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        tags.forEach { tag ->
-                            ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                item(key = "wl-search", contentType = "search") {
+                    SearchField(
+                        searchQuery,
+                        { searchQuery = it },
+                        { },
+                        Modifier.padding(horizontal = FEED_GAP, vertical = 4.dp),
+                        placeholder = "Search title, channel, or tag",
+                        shape = CircleShape,
+                        fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    )
+                }
+                if (tags.size > 1) {
+                    item(key = "wl-tags", contentType = "tags") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FEED_GAP, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            tags.forEach { tag ->
+                                ChoiceChip(tag, selected = selectedTag == tag) { selectedTag = tag }
+                            }
                         }
                     }
                 }
             }
             if (shown.isEmpty()) {
                 item(key = "empty", contentType = "message") {
-                    MessageState(if (videos.isEmpty()) "Videos you save for later appear here." else "No videos match \"$selectedTag\".", icon = OrielIcons.WatchLater)
+                    val label = if (searchQuery.isNotBlank()) "No videos match “${searchQuery.trim()}”."
+                    else if (videos.isEmpty()) "Videos you save for later appear here."
+                    else "No videos match \"$selectedTag\"."
+                    MessageState(label, icon = OrielIcons.WatchLater)
                 }
                 return@PageScaffold
             }

@@ -105,11 +105,103 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
             _captions.value = CaptionsState(known = true)
             _storyboard.value = null
-            _state.value = WatchState(video = video, loading = true)
-            val entry = app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(video.id))
+            val token = app.oriel.sources.ExternalStreams.tokenOf(video.id)
+            val entry = app.oriel.sources.ExternalStreams.lookup(token)
+            val initialPage = entry?.let { e ->
+                WatchPage(
+                    video = video.copy(
+                        channel = app.oriel.core.model.ChannelRef(e.channelName ?: e.sourceName, avatar = e.channelAvatar),
+                        viewsText = e.viewsText ?: video.viewsText,
+                        publishedText = e.publishedText ?: video.publishedText,
+                        durationSec = e.durationSec ?: video.durationSec,
+                    ),
+                    viewCountShort = e.viewsText,
+                    relativeDate = e.publishedText,
+                    likeCount = e.likesText,
+                    description = buildString {
+                        e.description?.takeIf { it.isNotBlank() }?.let { append(it) }
+                        if (e.tags.isNotEmpty()) {
+                            if (isNotEmpty()) append("\n\n")
+                            append("Tags: ").append(e.tags.joinToString(", "))
+                        }
+                    }.ifBlank { null },
+                    subscribersText = e.sourceName,
+                    commentsCount = e.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
+                    commentTeaser = e.comments.firstOrNull()?.text,
+                    commentTeaserAvatar = e.comments.firstOrNull()?.authorAvatar,
+                )
+            }
+            if (entry != null && entry.comments.isNotEmpty()) {
+                talk.clear(
+                    CommentsState(
+                        page = app.oriel.core.model.CommentsPage(
+                            countText = entry.comments.size.toString(),
+                            comments = entry.comments,
+                        ),
+                        comments = entry.comments,
+                    ),
+                )
+            }
+            _state.value = WatchState(video = initialPage?.video ?: video, page = initialPage, loading = true)
             val pid = entry?.providerId?.takeIf { it.isNotBlank() }
-            if (pid != null) {
-                loadJob = scope.launch {
+            loadJob = scope.launch {
+                val enriched = if (entry != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { app.oriel.sources.SourceMetadata.enrich(graph.sourcesHttp, entry) }.getOrNull()
+                    }
+                } else null
+                if (_state.value.video?.id != video.id) return@launch
+                if (entry != null && enriched != null) {
+                    val updated = app.oriel.sources.ExternalStreams.updateMeta(token) { cur ->
+                        cur.copy(
+                            channelName = enriched.channelName ?: cur.channelName,
+                            channelAvatar = enriched.channelAvatar ?: cur.channelAvatar,
+                            description = enriched.description ?: cur.description,
+                            viewsText = enriched.viewsText ?: cur.viewsText,
+                            likesText = enriched.likesText ?: cur.likesText,
+                            publishedText = enriched.publishedText ?: cur.publishedText,
+                            durationSec = enriched.durationSec ?: cur.durationSec,
+                            tags = if (enriched.tags.isNotEmpty()) enriched.tags else cur.tags,
+                            comments = if (enriched.comments.isNotEmpty()) enriched.comments else cur.comments,
+                        )
+                    } ?: entry
+                    val mergedVid = video.copy(
+                        channel = app.oriel.core.model.ChannelRef(updated.channelName ?: updated.sourceName, avatar = updated.channelAvatar),
+                        viewsText = updated.viewsText ?: video.viewsText,
+                        publishedText = updated.publishedText ?: video.publishedText,
+                        durationSec = updated.durationSec ?: video.durationSec,
+                    )
+                    val fullPage = WatchPage(
+                        video = mergedVid,
+                        viewCountShort = updated.viewsText,
+                        relativeDate = updated.publishedText,
+                        likeCount = updated.likesText,
+                        description = buildString {
+                            updated.description?.takeIf { it.isNotBlank() }?.let { append(it) }
+                            if (updated.tags.isNotEmpty()) {
+                                if (isNotEmpty()) append("\n\n")
+                                append("Tags: ").append(updated.tags.joinToString(", "))
+                            }
+                        }.ifBlank { null },
+                        subscribersText = updated.sourceName,
+                        commentsCount = updated.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
+                        commentTeaser = updated.comments.firstOrNull()?.text,
+                        commentTeaserAvatar = updated.comments.firstOrNull()?.authorAvatar,
+                    )
+                    if (updated.comments.isNotEmpty()) {
+                        talk.clear(
+                            CommentsState(
+                                page = app.oriel.core.model.CommentsPage(
+                                    countText = updated.comments.size.toString(),
+                                    comments = updated.comments,
+                                ),
+                                comments = updated.comments,
+                            ),
+                        )
+                    }
+                    _state.update { it.copy(video = mergedVid, page = fullPage) }
+                }
+                if (pid != null) {
                     val items = withContext(Dispatchers.IO) {
                         runCatching { app.oriel.sources.OnDeviceSources.loadHome(graph.context, pid, limit = 16, page = 1) }
                             .getOrDefault(emptyList())
@@ -118,9 +210,9 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                     val relatedVideos = app.oriel.sources.HomeSourceMixer.registerRelated(pid, items)
                         .filterNot { it.title == video.title }
                     _state.update { it.copy(loading = false, related = relatedVideos) }
+                } else {
+                    _state.update { it.copy(loading = false) }
                 }
-            } else {
-                _state.value = WatchState(video = video, loading = false)
             }
             return
         }

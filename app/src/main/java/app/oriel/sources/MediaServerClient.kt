@@ -93,7 +93,9 @@ class MediaServerClient(
                 else -> elem.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }?.let { SourceProvider(it, it) }
             }
         }
-        return parsed.ifEmpty { DEFAULT_PROVIDERS }
+        val preferred = listOf("4khdhub", "hdhub4u", "olamovies", "mod", "vega", "drive")
+        val sorted = parsed.sortedWith(compareBy({ val i = preferred.indexOf(it.id.lowercase()); if (i >= 0) i else 99 }, { it.name.lowercase() }))
+        return sorted.ifEmpty { DEFAULT_PROVIDERS }
     }
 
     suspend fun tmdbTrending(): List<SourceMediaItem> {
@@ -219,11 +221,24 @@ class MediaServerClient(
     suspend fun ytdlpExtract(url: String): List<SourceStreamOption> {
         val root = getJson("/ytdlp/extract?url=${enc(url)}") as? JsonObject ?: return emptyList()
         val ipBound = root.bool("ipBound") == true
+        val channelName = root.str("uploader")
+        val description = root.str("description")
+        val viewsText = root.str("viewCount")?.toLongOrNull()?.takeIf { it > 0 }?.let { "${app.oriel.util.Format.compact(it)} views" }
+        val likesText = root.str("likeCount")?.toLongOrNull()?.takeIf { it > 0 }?.let(app.oriel.util.Format::compact)
+        val publishedText = root.str("uploadDate")?.takeIf { it.length == 8 }?.let { "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6, 8)}" }
+        val durationSec = root.int("duration")
+        val tags = (root["tags"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
         val out = mutableListOf<SourceStreamOption>()
         (root["best"] as? JsonObject)?.let { best ->
             best.str("url")?.let { u ->
                 val note = if (ipBound) " (server-IP bound)" else ""
-                out += SourceStreamOption("Best$note", u, best.int("height")?.let { "${it}p" } ?: "Best", ExternalStreams.looksLikeHls(u), best.headersMap())
+                out += SourceStreamOption(
+                    "Best$note", u, best.int("height")?.let { "${it}p" } ?: "Best",
+                    ExternalStreams.looksLikeHls(u), best.headersMap(),
+                    channelName = channelName, description = description,
+                    viewsText = viewsText, likesText = likesText, publishedText = publishedText,
+                    durationSec = durationSec, tags = tags,
+                )
             }
         }
         (root["formats"] as? JsonArray)?.forEach { elem ->
@@ -236,7 +251,12 @@ class MediaServerClient(
                 append(f.str("ext") ?: "mp4")
                 if (f.bool("hasVideo") == true && f.bool("hasAudio") == false) append(" · video only")
             }
-            out += SourceStreamOption(tag, u, q, ExternalStreams.looksLikeHls(u) || f.str("protocol")?.contains("m3u8") == true, f.headersMap())
+            out += SourceStreamOption(
+                tag, u, q, ExternalStreams.looksLikeHls(u) || f.str("protocol")?.contains("m3u8") == true, f.headersMap(),
+                channelName = channelName, description = description,
+                viewsText = viewsText, likesText = likesText, publishedText = publishedText,
+                durationSec = durationSec, tags = tags,
+            )
         }
         return out.take(20)
     }

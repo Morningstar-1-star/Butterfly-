@@ -164,7 +164,6 @@ object HomeSourceMixer {
             app.notice("Source item expired — pull to refresh")
             return
         }
-        app.notice("Opening ${ref.label}…")
         app.scope.launch {
             val streams = runCatching {
                 OnDeviceSources.resolve(app.graph.context, ref.providerId, ref.link)
@@ -183,6 +182,14 @@ object HomeSourceMixer {
                     audioUrl = best.audioUrl,
                     providerId = ref.providerId,
                     sourceLink = ref.link,
+                    channelName = best.channelName,
+                    channelAvatar = best.channelAvatar,
+                    description = best.description,
+                    viewsText = best.viewsText,
+                    likesText = best.likesText,
+                    publishedText = best.publishedText,
+                    durationSec = best.durationSec,
+                    tags = best.tags,
                 )
                 app.openVideo(extVideo)
             }

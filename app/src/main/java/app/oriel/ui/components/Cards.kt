@@ -321,20 +321,61 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                    if (post.commentsToken != null) commentsOpen = true
-                    else app.notice("Comments aren't available for this post from YouTube's feed")
+                    commentsOpen = true
                 }.padding(vertical = 4.dp, horizontal = 4.dp),
             )
         }
-        if (commentsOpen && post.commentsToken != null) {
+        if (commentsOpen) {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
-            val postModel = remember(post.id) {
-                CommentsModel(app.graph.yt, scope).also { it.load(post.commentsToken) }
+            var resolvedToken by remember(post.id, post.commentsToken) { mutableStateOf(post.commentsToken) }
+            var resolving by remember(post.id) { mutableStateOf(post.commentsToken == null) }
+            var resolveFailed by remember(post.id) { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(post.id, post.commentsToken) {
+                if (resolvedToken == null) {
+                    resolving = true
+                    resolveFailed = false
+                    val fetched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { app.graph.yt.postCommentsToken(post.id) }.getOrNull()
+                    }
+                    resolvedToken = fetched
+                    resolveFailed = fetched.isNullOrBlank()
+                    resolving = false
+                }
             }
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             OrielSheet({ commentsOpen = false }, scrollable = false, maxHeight = 620.dp) {
                 SheetTitle("Post comments")
-                CommentList(app, postModel, list, creator = post.author?.name)
+                when {
+                    resolving -> {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            ActivityIndicator()
+                        }
+                    }
+                    resolvedToken != null -> {
+                        val tok = resolvedToken!!
+                        val postModel = remember(post.id, tok) {
+                            CommentsModel(app.graph.yt, scope).also { it.load(tok) }
+                        }
+                        CommentList(app, postModel, list, creator = post.author?.name)
+                    }
+                    resolveFailed -> {
+                        Column(
+                            Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                "YouTube didn't expose comments for this post here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            ActionPill("Open on YouTube", OrielIcons.Globe, onClick = {
+                                app.openExternally("https://www.youtube.com/post/${post.id}")
+                            })
+                        }
+                    }
+                }
             }
         }
     }

@@ -283,13 +283,13 @@ object BeegProvider {
     }
 
     fun getHome(limit: Int = 20, page: Int = 1): List<VideoItem> {
-        val effectiveLimit = maxOf(limit, 24)
+        val effectiveLimit = maxOf(limit, 10)
         val offset = ((page - 1) * limit).coerceAtLeast(0)
         return try {
             val urls = listOf(
-                "https://store.externulls.com/facts/tag?id=27173&limit=$effectiveLimit&offset=$offset",
                 "https://store.externulls.com/tag/videos/home?limit=$effectiveLimit&offset=$offset",
-                "https://store.externulls.com/tag/videos/main?limit=$effectiveLimit&offset=$offset"
+                "https://store.externulls.com/tag/videos/main?limit=$effectiveLimit&offset=$offset",
+                "https://store.externulls.com/facts/tag?id=27173&limit=$effectiveLimit&offset=$offset"
             )
             val arr = fetchJsonArray(urls) ?: return emptyList()
             parseItemsFromArray(arr, limit)
@@ -301,7 +301,7 @@ object BeegProvider {
 
     fun search(query: String, limit: Int = 20, page: Int = 1): List<VideoItem> {
         if (query.isBlank()) return getHome(limit, page)
-        val effectiveLimit = maxOf(limit, 24)
+        val effectiveLimit = maxOf(limit, 10)
         val offset = ((page - 1) * limit).coerceAtLeast(0)
         return try {
             val cleanQ = query.trim()
@@ -310,12 +310,12 @@ object BeegProvider {
             val encodedQ = java.net.URLEncoder.encode(cleanQ, "UTF-8")
             val encodedSlug = java.net.URLEncoder.encode(slug, "UTF-8")
             val urls = buildList {
-                add("https://store.externulls.com/facts/tag?slug=$encodedSlug&limit=$effectiveLimit&offset=$offset")
                 add("https://store.externulls.com/tag/videos/$encodedSlug?limit=$effectiveLimit&offset=$offset")
                 add("https://store.externulls.com/tag/videos/$encodedQ?limit=$effectiveLimit&offset=$offset")
+                add("https://store.externulls.com/facts/tag?slug=$encodedSlug&limit=$effectiveLimit&offset=$offset")
                 if (firstWordSlug.length >= 3 && firstWordSlug != slug) {
                     val encFirst = java.net.URLEncoder.encode(firstWordSlug, "UTF-8")
-                    add("https://store.externulls.com/facts/tag?slug=$encFirst&limit=$effectiveLimit&offset=$offset")
+                    add("https://store.externulls.com/tag/videos/$encFirst?limit=$effectiveLimit&offset=$offset")
                 }
             }
             val arr = fetchJsonArray(urls)
@@ -352,7 +352,8 @@ object BeegProvider {
 
         val beegHeaders = mapOf(
             "User-Agent" to DEFAULT_USER_AGENT,
-            "Referer" to "https://beeg.com/"
+            "Referer" to "https://beeg.com/",
+            "Origin" to "https://beeg.com"
         )
 
         try {
@@ -369,13 +370,27 @@ object BeegProvider {
                 if (resp.isSuccessful) resp.body?.string() else null
             }
 
-            if (!jsonStr.isNullOrBlank() && jsonStr.trim().startsWith("{")) {
-                val json = JSONObject(jsonStr)
-                val fileObj = json.optJSONObject("file")
-                val fcFacts = json.optJSONArray("fc_facts")
-                val parsed = parseBeegItem(json)
+            // 2026 Beeg API: facts/file/<id> no longer carries hls_resources; signed path comes from /video/play_url/<id>.
+            val playUrlPath = runCatching {
+                val pReq = Request.Builder()
+                    .url("https://store.externulls.com/video/play_url/$fileId")
+                    .header("User-Agent", DEFAULT_USER_AGENT)
+                    .header("Referer", "https://beeg.com/")
+                    .header("Origin", "https://beeg.com")
+                    .header("Accept", "*/*")
+                    .build()
+                httpClient.newCall(pReq).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string()?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("{") } else null
+                }
+            }.getOrNull()
 
-                val title = parsed?.title ?: "Beeg Video"
+            if (!playUrlPath.isNullOrBlank() || (!jsonStr.isNullOrBlank() && jsonStr.trim().startsWith("{"))) {
+                val json = if (!jsonStr.isNullOrBlank() && jsonStr.trim().startsWith("{")) JSONObject(jsonStr) else null
+                val fileObj = json?.optJSONObject("file")
+                val fcFacts = json?.optJSONArray("fc_facts")
+                val parsed = json?.let { parseBeegItem(it) }
+
+                val title = parsed?.title ?: "Beeg Video #$fileId"
                 val uploader = parsed?.uploader ?: "Beeg Studio"
                 val avatarUrl = parsed?.avatarUrl
                 val description = parsed?.description ?: "Official Beeg Release"
@@ -407,6 +422,20 @@ object BeegProvider {
                                 sourceName = "Beeg"
                             )
                         )
+                    }
+                }
+
+                if (!playUrlPath.isNullOrBlank()) {
+                    val normalizedPath = playUrlPath.trim().trimStart('/')
+                    addStreamOption(normalizedPath, "Auto Adaptive (HLS)", "m3u8", FALLBACK_VIDEO_CDN)
+                    addStreamOption(normalizedPath, "Auto Mirror (HLS)", "m3u8", PRIMARY_VIDEO_CDN)
+                    if (normalizedPath.contains("_TPL_")) {
+                        val multiQuals = Regex("""(\d{3,4}p)""").findAll(normalizedPath).map { it.groupValues[1] }.distinct().toList()
+                        for (q in listOf("1080p", "720p", "480p", "360p", "240p")) {
+                            if (q in multiQuals) {
+                                addStreamOption(normalizedPath.replace("_TPL_", q), "$q (HLS)", "m3u8", PRIMARY_VIDEO_CDN)
+                            }
+                        }
                     }
                 }
 

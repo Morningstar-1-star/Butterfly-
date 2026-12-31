@@ -66,6 +66,15 @@ import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.theme.LocalLiquidGlassEnabled
 import app.oriel.ui.theme.LocalLiquidMotion
 import app.oriel.util.Thumbnails
+import app.oriel.sources.ExternalStreams
+import app.oriel.sources.OnDeviceSources
+import app.oriel.sources.SearchSourcesRow
+import app.oriel.sources.SourceItemSheet
+import app.oriel.sources.SourceMediaItem
+import app.oriel.sources.externalSearchResults
+import app.oriel.sources.searchSourceChoices
+import app.oriel.ui.components.OrielSheet
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
@@ -86,6 +95,16 @@ fun SearchScreen(initial: String?) {
     val recent by graph.library.state.collectSlice { it.searchHistory.distinct().take(20) }
     var focused by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
+    val sourcesPrefs by graph.sourcesConfig.state.collectAsState()
+    var activeSourceId by remember { mutableStateOf("youtube") }
+    var extItems by remember { mutableStateOf<List<SourceMediaItem>>(emptyList()) }
+    var extLoading by remember { mutableStateOf(false) }
+    var extError by remember { mutableStateOf<String?>(null) }
+    var extSelected by remember { mutableStateOf<SourceMediaItem?>(null) }
+    val extScope = rememberCoroutineScope()
+    val sourceChoices = remember(sourcesPrefs.sextbEnabled) { searchSourceChoices(sourcesPrefs.sextbEnabled) }
+    val activeSourceLabel = sourceChoices.firstOrNull { it.id == activeSourceId }?.label ?: "YouTube"
+    val isExternalSearch = activeSourceId != "youtube"
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -93,7 +112,7 @@ fun SearchScreen(initial: String?) {
     val deckState = rememberLazyListState()
     val page = state.page
     val filters = remember(page?.filters) { page?.filters.orEmpty().distinctBy { it.label }.take(24) }
-    val showResults = state.submitted != null && (!focused || state.query == state.submitted)
+    val showResults = !isExternalSearch && state.submitted != null && (!focused || state.query == state.submitted)
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
     val resultsShown by rememberUpdatedState(showResults)
@@ -125,15 +144,40 @@ fun SearchScreen(initial: String?) {
         }
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    fun runExternalSearch(sourceId: String, q: String) {
+        val clean = q.trim()
+        if (clean.isEmpty()) {
+            extItems = emptyList()
+            extError = null
+            return
+        }
+        extScope.launch {
+            extLoading = true
+            extError = null
+            runCatching {
+                when {
+                    sourceId == "tmdb" -> graph.mediaServer.tmdbSearch(clean)
+                    sourceId == "ytdlp" -> graph.mediaServer.ytdlpSearch(clean)
+                    sourceId.startsWith("od:") -> OnDeviceSources.search(context, sourceId.removePrefix("od:"), clean)
+                    else -> emptyList()
+                }
+            }.onSuccess { extItems = it }
+                .onFailure { extError = it.message ?: "Search failed" }
+            extLoading = false
+        }
+    }
+
     fun submit(q: String, voice: Boolean = false) {
         focusManager.clearFocus(); keyboard?.hide()
         model.submit(q, voice = voice)
+        if (activeSourceId != "youtube") runExternalSearch(activeSourceId, q)
         app.scope.launch { listState.scrollToItem(0) }
     }
 
     // Voice search: the system's speech recogniser (Google's, on most phones) hears the query
     // and it's searched straight away, as YouTube's microphone does. Hidden where there's none.
-    val context = androidx.compose.ui.platform.LocalContext.current
     val voiceIntent = remember {
         android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
@@ -172,10 +216,33 @@ fun SearchScreen(initial: String?) {
     val typed = if (typing) state.query.trim() else ""
     val library = remember(graph) { graph.library.state }
     val yours = remember(typed) { if (typed.length < 2) Yours() else Yours.matching(typed, library.value) }
-    val deck = bottomField && !showResults
+    val deck = bottomField && !showResults && !isExternalSearch
     LaunchedEffect(typed) { deckState.scrollToItem(0) }
+    val sourceChipItem: LazyListScope.() -> Unit = {
+        item(key = "bf-search-sources") {
+            SearchSourcesRow(
+                selectedId = activeSourceId,
+                includeAdult = sourcesPrefs.sextbEnabled,
+                onSelect = { choice ->
+                    activeSourceId = choice.id
+                    val currentQ = state.submitted ?: state.query
+                    if (choice.id != "youtube" && currentQ.isNotBlank()) runExternalSearch(choice.id, currentQ)
+                },
+            )
+        }
+    }
     val list: LazyListScope.() -> Unit = {
+        sourceChipItem()
         when {
+            isExternalSearch -> externalSearchResults(
+                sourceLabel = activeSourceLabel,
+                query = (state.submitted ?: state.query).trim(),
+                loading = extLoading,
+                error = extError,
+                items = extItems,
+                onRetry = { runExternalSearch(activeSourceId, state.submitted ?: state.query) },
+                onOpen = { extSelected = it },
+            )
             typing -> suggestionItems(Typing(typed, state.suggestions, yours), upward = deck, ::submit) { model.type("$it ") }
             showResults -> {
                 resultHeader(state, model, filters.isNotEmpty()) { filtersOpen = true }
@@ -218,4 +285,48 @@ fun SearchScreen(initial: String?) {
         )
     }
     if (filtersOpen) FiltersSheet(state, model) { filtersOpen = false }
+    extSelected?.let { item ->
+        OrielSheet({ extSelected = null }, scrollable = true) {
+            SourceItemSheet(
+                item = item,
+                client = graph.mediaServer,
+                onPlay = { stream ->
+                    extSelected = null
+                    val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
+                    val video = ExternalStreams.register(
+                        url = stream.url,
+                        title = item.title,
+                        sourceName = "${stream.server} · ${stream.quality}",
+                        isHls = stream.isHls,
+                        headers = stream.headers,
+                        thumbnail = item.image,
+                        audioUrl = stream.audioUrl,
+                        providerId = pid,
+                        sourceLink = item.link,
+                        channelName = stream.channelName,
+                        channelAvatar = stream.channelAvatar,
+                        description = stream.description,
+                        viewsText = stream.viewsText,
+                        likesText = stream.likesText,
+                        publishedText = stream.publishedText,
+                        durationSec = stream.durationSec,
+                        tags = stream.tags,
+                    )
+                    app.openVideo(video)
+                },
+                onDownload = { stream ->
+                    com.example.downloader.DownloadRepository(context).enqueueDownload(
+                        videoId = "${item.provider}_${stream.url.hashCode()}",
+                        title = item.title,
+                        channelName = stream.server,
+                        thumbnailUrl = item.image,
+                        qualityLabel = stream.quality,
+                        downloadUrl = stream.url,
+                        headers = stream.headers,
+                    )
+                    app.notice("Download queued: ${item.title}")
+                },
+            )
+        }
+    }
 }
