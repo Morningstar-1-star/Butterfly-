@@ -45,9 +45,12 @@ object MediaItems {
     private val decoded = LruCache<String, Video>(512)
 
     fun build(video: Video, height: Int?, adaptive: Boolean = false): MediaItem {
-        val builder = MediaItem.Builder().setMediaId(video.id).setMediaMetadata(metadata(video))
-        if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
-            val token = app.oriel.sources.ExternalStreams.tokenOf(video.id)
+        val effective = if (app.oriel.sources.HomeSourceMixer.isMixedId(video.id)) {
+            app.oriel.sources.HomeSourceMixer.resolvedOf(video.id) ?: video
+        } else video
+        val builder = MediaItem.Builder().setMediaId(effective.id).setMediaMetadata(metadata(effective))
+        if (app.oriel.sources.ExternalStreams.isExternalId(effective.id)) {
+            val token = app.oriel.sources.ExternalStreams.tokenOf(effective.id)
             val entry = app.oriel.sources.ExternalStreams.lookup(token)
             val isHls = entry?.isHls == true
             val kind = if (isHls) app.oriel.sources.ExternalStreams.KIND_HLS else app.oriel.sources.ExternalStreams.KIND_PROGRESSIVE
@@ -55,11 +58,17 @@ object MediaItems {
             if (isHls) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
             return builder.build()
         }
+        if (app.oriel.sources.HomeSourceMixer.isMixedId(effective.id)) {
+            // Unresolved mixed source placeholder; QueueController swaps it once background prefetch finishes.
+            val slug = effective.id.removePrefix(app.oriel.sources.HomeSourceMixer.ID_PREFIX)
+            builder.setUri("${app.oriel.sources.ExternalStreams.URI_SCHEME}://pending/$slug".toUri())
+            return builder.build()
+        }
         when {
-            video.isLive -> builder.setUri("oriel://$KIND_HLS/${video.id}${height?.let { "?h=$it" } ?: ""}".toUri()).setMimeType(MimeTypes.APPLICATION_M3U8)
-            height != null && adaptive -> builder.setUri("oriel://$KIND_ABR/${video.id}?h=$height".toUri()).setMimeType(MimeTypes.APPLICATION_M3U8)
-            height != null -> builder.setUri("oriel://$KIND_AV/${video.id}?h=$height".toUri())
-            else -> builder.setUri("oriel://$KIND_AUDIO/${video.id}".toUri())
+            effective.isLive -> builder.setUri("oriel://$KIND_HLS/${effective.id}${height?.let { "?h=$it" } ?: ""}".toUri()).setMimeType(MimeTypes.APPLICATION_M3U8)
+            height != null && adaptive -> builder.setUri("oriel://$KIND_ABR/${effective.id}?h=$height".toUri()).setMimeType(MimeTypes.APPLICATION_M3U8)
+            height != null -> builder.setUri("oriel://$KIND_AV/${effective.id}?h=$height".toUri())
+            else -> builder.setUri("oriel://$KIND_AUDIO/${effective.id}".toUri())
         }
         return builder.build()
     }
@@ -119,7 +128,9 @@ object MediaItems {
 
     fun kind(item: MediaItem?): String? = item?.localConfiguration?.uri?.host
 
-    fun hasPicture(item: MediaItem?): Boolean = kind(item).let { it == KIND_AV || it == KIND_HLS || it == KIND_ABR }
+    fun hasPicture(item: MediaItem?): Boolean = kind(item).let {
+        it == KIND_AV || it == KIND_HLS || it == KIND_ABR || it == app.oriel.sources.ExternalStreams.KIND_PROGRESSIVE
+    }
 
     fun height(item: MediaItem?): Int? = item?.localConfiguration?.uri?.getQueryParameter("h")?.toIntOrNull()
 }

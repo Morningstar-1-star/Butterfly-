@@ -4,23 +4,21 @@ import android.graphics.Bitmap
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalView
@@ -34,11 +32,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 /**
- * Clean-room live cinematic ambient glow that samples the playing TextureView directly
- * (96x54 -> 32x18 box-blurred bitmap at ~3 fps, crossfading over 420 ms).
- * Automatically stops sampling whenever paused, hidden, off-screen, or mode == OFF.
+ * Clean-room live cinematic ambient glow inspired by MIT-licensed android-ambient-light techniques:
+ * - Zero-alloc reusable buffers (sample bitmap, glow bitmap, separable blur scratch arrays, EMA FloatArray).
+ * - Automatic letterbox/pillarbox scanline exclusion so dark cinema bars never mute the glow.
+ * - HSV vibrance boost + OLED near-black cutoff for rich, clean colour bleed.
+ * - Continuous exponential temporal smoothing (eliminates snap-reset flicker completely).
+ * - Strictly clipped to the watch-page bounds starting at y = 0 so it never bleeds into the top bar.
+ * - Stops sampling immediately when paused, hidden, fullscreen, or mode == OFF.
  */
 object LiveTextureRegistry {
     @Volatile
@@ -67,7 +72,19 @@ private const val SAMPLE_W = 96
 private const val SAMPLE_H = 54
 private const val BLUR_W = 32
 private const val BLUR_H = 18
-private const val SAMPLE_INTERVAL_MS = 340L // ~3 fps: smooth, very low CPU/battery cost
+
+private class AmbientScratch {
+    val sampleBitmap: Bitmap = Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888)
+    val glowBitmap: Bitmap = Bitmap.createBitmap(BLUR_W, BLUR_H, Bitmap.Config.ARGB_8888)
+    val glowImage = glowBitmap.asImageBitmap()
+    val samplePixels = IntArray(SAMPLE_W * SAMPLE_H)
+    val smallPixels = IntArray(BLUR_W * BLUR_H)
+    val blurTemp = IntArray(BLUR_W * BLUR_H)
+    val emaRgb = FloatArray(BLUR_W * BLUR_H * 3)
+    val outPixels = IntArray(BLUR_W * BLUR_H)
+    var initialized = false
+    var lastSignature = 0L
+}
 
 @Composable
 fun LiveVideoAmbient(
@@ -83,133 +100,239 @@ fun LiveVideoAmbient(
     val dark = LocalIsDark.current
     val reduce = LocalReduceAnimation.current
     val baseAlpha = when (mode) {
-        AmbientMode.CINEMA_GLOW -> if (dark) 0.58f else 0.36f
-        AmbientMode.AMBILIGHT -> if (dark) 0.72f else 0.45f
-        AmbientMode.FRAME_EXTEND -> if (dark) 0.65f else 0.40f
-        AmbientMode.SUBTLE -> if (dark) 0.32f else 0.22f
+        AmbientMode.CINEMA_GLOW -> if (dark) 0.56f else 0.34f
+        AmbientMode.AMBILIGHT -> if (dark) 0.72f else 0.44f
+        AmbientMode.FRAME_EXTEND -> if (dark) 0.64f else 0.38f
+        AmbientMode.SUBTLE -> if (dark) 0.30f else 0.20f
         AmbientMode.OFF -> 0f
     }
-    var current by remember { mutableStateOf<ImageBitmap?>(null) }
-    var previous by remember { mutableStateOf<ImageBitmap?>(null) }
-    val fade = remember { Animatable(1f) }
+    val intervalMs = when {
+        reduce -> 600L
+        mode == AmbientMode.SUBTLE -> 220L
+        else -> 150L
+    }
+    val smoothingAlpha = when {
+        reduce -> 1.0f
+        mode == AmbientMode.SUBTLE -> 0.16f
+        mode == AmbientMode.AMBILIGHT -> 0.28f
+        else -> 0.22f
+    }
 
-    // Reusable scratch buffers to avoid GC pressure during playback.
-    val sampleBitmap = remember { Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888) }
-    val blurBitmap = remember { Bitmap.createBitmap(BLUR_W, BLUR_H, Bitmap.Config.ARGB_8888) }
+    val scratch = remember { AmbientScratch() }
+    var frameTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(playing, active, mode, rootView) {
-        if (!playing || !active || mode == AmbientMode.OFF) return@LaunchedEffect
+        if (!active || mode == AmbientMode.OFF) return@LaunchedEffect
         var cachedTv: TextureView? = LiveTextureRegistry.get()
-        while (isActive) {
+        // Run once even if paused so the initial frame lights up immediately, then pause polling.
+        var didInitial = false
+        while (isActive && (playing || !didInitial)) {
+            didInitial = true
             val tv = cachedTv?.takeIf { it.isAttachedToWindow && it.isAvailable }
                 ?: (LiveTextureRegistry.get() ?: LiveTextureRegistry.findTextureView(rootView))?.also {
                     cachedTv = it
                     LiveTextureRegistry.set(it)
                 }
             if (tv != null && tv.width > 0 && tv.height > 0) {
-                val grabbed = runCatching { tv.getBitmap(sampleBitmap) }.getOrNull()
+                val grabbed = runCatching { tv.getBitmap(scratch.sampleBitmap) }.getOrNull()
                 if (grabbed != null) {
-                    val softened = withContext(Dispatchers.Default) {
-                        softenFrame(sampleBitmap, blurBitmap, mode)
+                    val changed = withContext(Dispatchers.Default) {
+                        processAmbientFrame(scratch, mode, smoothingAlpha, dark)
                     }
-                    previous = current
-                    current = softened
-                    if (reduce) {
-                        fade.snapTo(1f)
-                    } else {
-                        fade.snapTo(0f)
-                        fade.animateTo(1f, tween(420))
+                    if (changed) {
+                        scratch.glowBitmap.setPixels(scratch.outPixels, 0, BLUR_W, 0, 0, BLUR_W, BLUR_H)
+                        frameTick++
                     }
                 }
             }
-            delay(SAMPLE_INTERVAL_MS)
+            if (!playing) break
+            delay(intervalMs)
         }
     }
 
     Spacer(
-        modifier.fillMaxSize().drawWithCache {
+        modifier.fillMaxSize().clipToBounds().drawWithCache {
             val h = when (mode) {
-                AmbientMode.AMBILIGHT -> minOf(size.height * 0.92f, size.width * 1.65f)
+                AmbientMode.AMBILIGHT -> minOf(size.height * 0.90f, size.width * 1.55f)
                 AmbientMode.FRAME_EXTEND -> minOf(size.height * 0.72f, size.width * 1.25f)
-                else -> minOf(size.height * 0.80f, size.width * 1.45f)
+                else -> minOf(size.height * 0.78f, size.width * 1.40f)
             }
             val verticalFade = Brush.verticalGradient(
                 0f to page.copy(alpha = 0f),
-                0.22f to page.copy(alpha = 0.08f),
-                0.62f to page.copy(alpha = 0.68f),
+                0.24f to page.copy(alpha = 0.08f),
+                0.60f to page.copy(alpha = 0.72f),
                 1f to page,
                 endY = h,
             )
             val vignette = Brush.radialGradient(
-                colors = listOf(Color.Transparent, page.copy(alpha = if (dark) 0.35f else 0.2f)),
-                center = Offset(size.width / 2f, h * 0.18f),
+                colors = listOf(Color.Transparent, page.copy(alpha = if (dark) 0.36f else 0.22f)),
+                center = Offset(size.width / 2f, h * 0.16f),
                 radius = maxOf(size.width * 0.85f, h * 0.75f),
             )
-            val spread = IntSize((size.width * 1.26f).toInt(), (h * 1.05f).toInt())
-            val at = IntOffset((-size.width * 0.13f).toInt(), (-h * 0.05f).toInt())
+            // Keep top Y strictly at 0 so the glow never leaks upward over the video or top bar.
+            val spread = IntSize((size.width * 1.20f).toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1))
+            val at = IntOffset((-size.width * 0.10f).toInt(), 0)
+            val srcSize = IntSize(BLUR_W, BLUR_H)
             onDrawBehind {
+                // Read frameTick so Canvas invalidates without recomposing WatchContent.
+                val tick = frameTick
                 val y = scrolled()
-                val now = current ?: return@onDrawBehind
-                if (y >= h || baseAlpha <= 0f) return@onDrawBehind
-                translate(0f, -y) {
-                    previous?.let { prev ->
-                        drawImage(prev, IntOffset.Zero, IntSize(prev.width, prev.height), at, spread, alpha = baseAlpha * (1f - fade.value * 0.6f))
-                    }
-                    drawImage(now, IntOffset.Zero, IntSize(now.width, now.height), at, spread, alpha = baseAlpha * fade.value)
+                if (tick == 0 || y >= h || baseAlpha <= 0f) return@onDrawBehind
+                translate(0f, (-y).coerceAtMost(0f)) {
+                    drawImage(scratch.glowImage, IntOffset.Zero, srcSize, at, spread, alpha = baseAlpha)
                     drawRect(vignette, size = Size(size.width, h))
-                    drawRect(verticalFade, size = Size(size.width, h * 1.04f))
+                    drawRect(verticalFade, size = Size(size.width, h * 1.02f))
                 }
             }
         },
     )
 }
 
-private fun softenFrame(src: Bitmap, dst: Bitmap, mode: AmbientMode): ImageBitmap {
-    // Downsample 96x54 -> 32x18 and strip black letterbox rows before blurring.
-    val pixels = IntArray(SAMPLE_W * SAMPLE_H)
-    src.getPixels(pixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
-    val small = IntArray(BLUR_W * BLUR_H)
-    val boost = when (mode) {
-        AmbientMode.AMBILIGHT -> 1.28f
-        AmbientMode.CINEMA_GLOW -> 1.18f
-        AmbientMode.FRAME_EXTEND -> 1.12f
-        else -> 1.0f
+private fun processAmbientFrame(
+    scratch: AmbientScratch,
+    mode: AmbientMode,
+    smoothAlpha: Float,
+    dark: Boolean,
+): Boolean {
+    val px = scratch.samplePixels
+    scratch.sampleBitmap.getPixels(px, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
+
+    // Detect top/bottom letterbox and left/right pillarbox edges up to 22% / 12%.
+    var topRow = 0
+    val maxCropY = SAMPLE_H * 22 / 100
+    while (topRow < maxCropY && rowMaxLuma(px, topRow) < 18) topRow++
+    var botRow = SAMPLE_H - 1
+    while (botRow > SAMPLE_H - 1 - maxCropY && rowMaxLuma(px, botRow) < 18) botRow--
+    if (botRow - topRow < SAMPLE_H / 3) {
+        topRow = 0
+        botRow = SAMPLE_H - 1
     }
+
+    var leftCol = 0
+    val maxCropX = SAMPLE_W * 12 / 100
+    while (leftCol < maxCropX && colMaxLuma(px, leftCol, topRow, botRow) < 18) leftCol++
+    var rightCol = SAMPLE_W - 1
+    while (rightCol > SAMPLE_W - 1 - maxCropX && colMaxLuma(px, rightCol, topRow, botRow) < 18) rightCol--
+    if (rightCol - leftCol < SAMPLE_W / 3) {
+        leftCol = 0
+        rightCol = SAMPLE_W - 1
+    }
+
+    val spanX = (rightCol - leftCol).coerceAtLeast(1)
+    val spanY = (botRow - topRow).coerceAtLeast(1)
+    val vibrance = when (mode) {
+        AmbientMode.AMBILIGHT -> 1.38f
+        AmbientMode.CINEMA_GLOW -> 1.24f
+        AmbientMode.FRAME_EXTEND -> 1.15f
+        else -> 1.05f
+    }
+
+    val small = scratch.smallPixels
+    var sig = 0L
     for (y in 0 until BLUR_H) {
-        val sy = (y * SAMPLE_H / BLUR_H).coerceIn(0, SAMPLE_H - 1)
+        val sy = (topRow + y * spanY / (BLUR_H - 1)).coerceIn(0, SAMPLE_H - 1)
         for (x in 0 until BLUR_W) {
-            val sx = (x * SAMPLE_W / BLUR_W).coerceIn(0, SAMPLE_W - 1)
-            val p = pixels[sy * SAMPLE_W + sx]
-            var r = ((p shr 16) and 0xFF)
-            var g = ((p shr 8) and 0xFF)
-            var b = (p and 0xFF)
-            val luma = (r * 3 + g * 6 + b) / 10
-            // Ignore near-black letterbox pixels by pulling faintly from center row.
-            if (luma < 14 && (y < 2 || y >= BLUR_H - 2)) {
-                val midY = (SAMPLE_H / 2)
-                val mp = pixels[midY * SAMPLE_W + sx]
-                r = (mp shr 16) and 0xFF
-                g = (mp shr 8) and 0xFF
-                b = mp and 0xFF
+            val sx = (leftCol + x * spanX / (BLUR_W - 1)).coerceIn(0, SAMPLE_W - 1)
+            val c = px[sy * SAMPLE_W + sx]
+            var r = ((c shr 16) and 0xFF) / 255f
+            var g = ((c shr 8) and 0xFF) / 255f
+            var b = (c and 0xFF) / 255f
+
+            val mx = max(r, max(g, b))
+            val mn = min(r, min(g, b))
+            // OLED near-black cutoff prevents muddy grey haze behind dark scenes.
+            if (dark && mx < 0.055f) {
+                r = 0f; g = 0f; b = 0f
+            } else if (mx > mn) {
+                // Smooth HSV-like saturation/vibrance lift matching youtube-ambilight aesthetics.
+                val sat = (mx - mn) / mx
+                val boost = 1f + (vibrance - 1f) * (1f - sat * 0.45f)
+                val mid = (r + g + b) / 3f
+                r = (mid + (r - mid) * boost).coerceIn(0f, 1f)
+                g = (mid + (g - mid) * boost).coerceIn(0f, 1f)
+                b = (mid + (b - mid) * boost).coerceIn(0f, 1f)
+                // Gentle highlight roll-off so HDR/bright flashes don't wash out controls.
+                val peak = max(r, max(g, b))
+                if (peak > 0.88f) {
+                    val roll = 0.88f + (peak - 0.88f).pow(1.4f) * 0.45f
+                    val scale = roll / peak
+                    r *= scale; g *= scale; b *= scale
+                }
             }
-            val nr = (r * boost).toInt().coerceIn(0, 255)
-            val ng = (g * boost).toInt().coerceIn(0, 255)
-            val nb = (b * boost).toInt().coerceIn(0, 255)
-            small[y * BLUR_W + x] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            val ri = (r * 255f).toInt().coerceIn(0, 255)
+            val gi = (g * 255f).toInt().coerceIn(0, 255)
+            val bi = (b * 255f).toInt().coerceIn(0, 255)
+            val packed = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+            small[y * BLUR_W + x] = packed
+            if ((x + y) and 3 == 0) sig = sig * 31L + packed.toLong()
         }
     }
-    var cur = small
-    repeat(2) {
-        cur = boxBlur(cur, BLUR_W, BLUR_H, horizontal = true, radius = 3)
-        cur = boxBlur(cur, BLUR_W, BLUR_H, horizontal = false, radius = 3)
+
+    // Two-pass separable box blur into reusable arrays.
+    boxBlurInto(small, scratch.blurTemp, BLUR_W, BLUR_H, horizontal = true, radius = 3)
+    boxBlurInto(scratch.blurTemp, small, BLUR_W, BLUR_H, horizontal = false, radius = 3)
+    boxBlurInto(small, scratch.blurTemp, BLUR_W, BLUR_H, horizontal = true, radius = 3)
+    boxBlurInto(scratch.blurTemp, small, BLUR_W, BLUR_H, horizontal = false, radius = 3)
+
+    // Continuous EMA temporal filter — smooth transitions with zero flicker or snap-reset.
+    val ema = scratch.emaRgb
+    val out = scratch.outPixels
+    val a = if (!scratch.initialized) 1f else smoothAlpha
+    var maxDelta = 0f
+    for (i in small.indices) {
+        val c = small[i]
+        val tr = ((c shr 16) and 0xFF).toFloat()
+        val tg = ((c shr 8) and 0xFF).toFloat()
+        val tb = (c and 0xFF).toFloat()
+        val idx = i * 3
+        val dr = tr - ema[idx]
+        val dg = tg - ema[idx + 1]
+        val db = tb - ema[idx + 2]
+        val nr = ema[idx] + dr * a
+        val ng = ema[idx + 1] + dg * a
+        val nb = ema[idx + 2] + db * a
+        ema[idx] = nr
+        ema[idx + 1] = ng
+        ema[idx + 2] = nb
+        val d = max(kotlin.math.abs(dr), max(kotlin.math.abs(dg), kotlin.math.abs(db)))
+        if (d > maxDelta) maxDelta = d
+        out[i] = (0xFF shl 24) or
+            (nr.toInt().coerceIn(0, 255) shl 16) or
+            (ng.toInt().coerceIn(0, 255) shl 8) or
+            nb.toInt().coerceIn(0, 255)
     }
-    val out = dst.copy(Bitmap.Config.ARGB_8888, true)
-    out.setPixels(cur, 0, BLUR_W, 0, 0, BLUR_W, BLUR_H)
-    return out.asImageBitmap()
+    val shouldDraw = !scratch.initialized || sig != scratch.lastSignature || maxDelta > 1.2f
+    scratch.initialized = true
+    scratch.lastSignature = sig
+    return shouldDraw
 }
 
-private fun boxBlur(src: IntArray, w: Int, h: Int, horizontal: Boolean, radius: Int): IntArray {
-    val out = IntArray(src.size)
+private fun rowMaxLuma(px: IntArray, row: Int): Int {
+    val start = row * SAMPLE_W
+    var maxL = 0
+    var x = 2
+    while (x < SAMPLE_W - 2) {
+        val c = px[start + x]
+        val l = (((c shr 16) and 0xFF) * 3 + ((c shr 8) and 0xFF) * 6 + (c and 0xFF)) / 10
+        if (l > maxL) maxL = l
+        x += 3
+    }
+    return maxL
+}
+
+private fun colMaxLuma(px: IntArray, col: Int, topRow: Int, botRow: Int): Int {
+    var maxL = 0
+    var y = topRow
+    while (y <= botRow) {
+        val c = px[y * SAMPLE_W + col]
+        val l = (((c shr 16) and 0xFF) * 3 + ((c shr 8) and 0xFF) * 6 + (c and 0xFF)) / 10
+        if (l > maxL) maxL = l
+        y += 3
+    }
+    return maxL
+}
+
+private fun boxBlurInto(src: IntArray, dst: IntArray, w: Int, h: Int, horizontal: Boolean, radius: Int) {
     val count = radius * 2 + 1
     for (y in 0 until h) {
         for (x in 0 until w) {
@@ -224,8 +347,7 @@ private fun boxBlur(src: IntArray, w: Int, h: Int, horizontal: Boolean, radius: 
                 g += (c shr 8) and 0xFF
                 b += c and 0xFF
             }
-            out[y * w + x] = (0xFF shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+            dst[y * w + x] = (0xFF shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
         }
     }
-    return out
 }

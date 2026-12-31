@@ -181,9 +181,10 @@ object SextbResolver {
                     else -> 5
                 }
             }
+            var successfulButtons = 0
             for (btn in orderedButtons) {
                 val btnTextLower = btn.text().lowercase()
-                if (btnTextLower.contains("vip")) continue
+                if (btnTextLower.contains("vip") || btnTextLower.contains("trailer") || btnTextLower.contains("preview") || btnTextLower.contains("sample")) continue
                 val episode = btn.attr("data-id").ifBlank { btn.attr("data-episode") }.ifBlank { btn.attr("data-ep") }.trim()
                 val episodeNum = episode.toLongOrNull()
                 if (episode.isBlank() || (episodeNum != null && episodeNum <= 0L) || seenEpisodes.contains(episode)) continue
@@ -201,12 +202,21 @@ object SextbResolver {
                 if (!ajaxResult.nextPt.isNullOrBlank()) currentPt = ajaxResult.nextPt
                 if (!ajaxResult.nextPk.isNullOrBlank()) currentPk = ajaxResult.nextPk
 
+                var addedForBtn = false
                 for (iframeUrl in ajaxResult.iframes) {
                     val iframeStreams = resolveIframeEmbed(iframeUrl, effectivePageUrl)
-                    resolvedSources.addAll(iframeStreams)
+                    if (iframeStreams.isNotEmpty()) {
+                        resolvedSources.addAll(iframeStreams)
+                        addedForBtn = true
+                    }
                 }
+                if (addedForBtn) successfulButtons++
 
-                if (resolvedSources.isNotEmpty()) {
+                val nonTrailerCount = resolvedSources.count { src ->
+                    val low = "${src.url} ${src.sourceName} ${src.qualityLabel}".lowercase()
+                    !low.contains("trailer") && !low.contains("preview") && !low.contains("sample")
+                }
+                if (successfulButtons >= 3 || (nonTrailerCount >= 2 && System.currentTimeMillis() - startTime > 4_000L) || System.currentTimeMillis() - startTime > 12_000L) {
                     break
                 }
             }

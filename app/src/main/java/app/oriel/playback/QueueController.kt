@@ -134,7 +134,7 @@ class QueueController(
      * its rung ([RungSelection]). A height above the ladder's plays the fixed-quality streams.
      */
     fun adaptive(video: Video): Boolean {
-        if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) return false
+        if (app.oriel.sources.ExternalStreams.isExternalId(video.id) || app.oriel.sources.HomeSourceMixer.isMixedId(video.id)) return false
         if (_audioOnly.value || video.id in noLadder || graph.settings.current.transport == Transport.SABR) return false
         if (!pinned()) return true
         // HLS has no high-quality Opus rendition. Keep the requested audio on manual picks.
@@ -274,19 +274,61 @@ class QueueController(
 
     fun playNext(videos: List<Video>) {
         if (videos.isEmpty()) return
-        if (player.mediaItemCount == 0) return play(videos)
-        player.addMediaItems(player.currentMediaItemIndex + 1, videos.map(::item))
+        val resolved = videos.map { app.oriel.sources.HomeSourceMixer.resolvedOf(it.id) ?: it }
+        if (player.mediaItemCount == 0) return play(resolved)
+        player.addMediaItems(player.currentMediaItemIndex + 1, resolved.map(::item))
     }
 
     fun addToQueue(videos: List<Video>) {
         if (videos.isEmpty()) return
-        if (player.mediaItemCount == 0) return play(videos)
-        player.addMediaItems(videos.map(::item))
+        val resolved = videos.map { app.oriel.sources.HomeSourceMixer.resolvedOf(it.id) ?: it }
+        if (player.mediaItemCount == 0) return play(resolved)
+        player.addMediaItems(resolved.map(::item))
+    }
+
+    /** Swaps a queued srcmix: placeholder for its background-resolved bfsrc: item so playback starts instantly. */
+    fun replaceMixedItem(mixedId: String, resolved: Video) {
+        val built = item(resolved)
+        for (i in 0 until player.mediaItemCount) {
+            if (player.getMediaItemAt(i).mediaId == mixedId) {
+                val isCurrent = i == player.currentMediaItemIndex
+                player.replaceMediaItem(i, built)
+                if (isCurrent) {
+                    if (player.playerError != null) clearError()
+                    player.seekTo(i, 0L)
+                    player.prepare()
+                    player.play()
+                }
+            }
+        }
     }
 
     // ---- continuing ----------------------------------------------------------------------
 
     fun onTransition() {
+        val currentId = player.currentMediaItem?.mediaId
+        if (app.oriel.sources.HomeSourceMixer.isMixedId(currentId) && currentId != null) {
+            val cached = app.oriel.sources.HomeSourceMixer.resolvedOf(currentId)
+            if (cached != null) {
+                replaceMixedItem(currentId, cached)
+            } else {
+                scope.launch {
+                    val ext = app.oriel.sources.HomeSourceMixer.resolveToExternalVideo(graph.context, currentId)
+                    if (ext != null) replaceMixedItem(currentId, ext)
+                }
+            }
+        }
+        // Pre-resolve the next queued srcmix: video in the background while the current one plays.
+        val nextIndex = player.currentMediaItemIndex + 1
+        if (nextIndex in 0 until player.mediaItemCount) {
+            val nextId = player.getMediaItemAt(nextIndex).mediaId
+            if (app.oriel.sources.HomeSourceMixer.isMixedId(nextId) && app.oriel.sources.HomeSourceMixer.resolvedOf(nextId) == null) {
+                scope.launch {
+                    val ext = app.oriel.sources.HomeSourceMixer.resolveToExternalVideo(graph.context, nextId)
+                    if (ext != null) replaceMixedItem(nextId, ext)
+                }
+            }
+        }
         followLive()
         maybeExtend()
     }

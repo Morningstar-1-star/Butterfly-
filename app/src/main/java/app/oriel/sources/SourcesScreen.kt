@@ -73,7 +73,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Slim Butterfly Sources hub styled natively with liquid-glass chrome.
- * Supports Butterfly's curated native extractors (5 normal + Mixed 18+ + Sextb),
+ * Supports Butterfly's curated native extractors (5 normal + 18+ + Sextb),
  * paginated Load More browsing, Home feed pinning with thumbnail badges, Downloads,
  * and SubtitleCat auto-captions.
  */
@@ -125,6 +125,7 @@ fun SourcesScreen() {
             cast = stream.cast,
             dislikesText = stream.dislikesText,
             previewThumbnails = stream.previewThumbnails,
+            rawTitle = item.rawTitle ?: item.title,
         )
         app.openVideo(video)
     }
@@ -545,7 +546,13 @@ private fun SourceItemRow(
     ) {
         if (!item.image.isNullOrBlank()) {
             Box {
-                RemoteImage(item.image, Modifier.width(108.dp).aspectRatio(16f / 9f), RoundedCornerShape(10.dp), border = false)
+                RemoteImage(
+                    item.image,
+                    Modifier.width(108.dp).aspectRatio(16f / 9f),
+                    RoundedCornerShape(10.dp),
+                    border = false,
+                    fitWithBackdrop = swipeForTrailer,
+                )
                 if (loading) {
                     Box(
                         Modifier.matchParentSize().clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)),
@@ -708,7 +715,7 @@ internal fun ColumnScope.SourcesSettingsPane(
         title = "Show 18+ sources (Sextb, Pornhub, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Enables Mixed 18+ (Pornhub, Beeg, xHamster, Eporner) & Sextb",
+        detail = "Enables 18+ (Pornhub, Beeg, xHamster, Eporner) & Sextb",
     )
     SheetLabel("Mix sources into Home feed")
     Row(

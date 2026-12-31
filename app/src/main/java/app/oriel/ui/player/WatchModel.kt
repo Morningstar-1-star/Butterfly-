@@ -122,7 +122,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             }
             _state.value = WatchState(video = initialPage?.video ?: video, page = initialPage, loading = true)
             val pid = entry?.providerId?.takeIf { it.isNotBlank() }
-            val subHintText = listOfNotNull(video.title, entry?.description, entry?.sourceLink)
+            val subHintText = listOfNotNull(entry?.rawTitle, video.title, entry?.description, entry?.sourceLink)
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
             val shouldAutoSub = pid in setOf("sextb", "moviesmod", "olamovies") ||
@@ -167,7 +167,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                     }
                     _state.update { it.copy(video = fullPage.video, page = fullPage) }
                     if (_captions.value.tracks.isEmpty()) {
-                        val enrichedHint = listOfNotNull(video.title, updated.description, updated.sourceLink)
+                        val enrichedHint = listOfNotNull(updated.rawTitle, video.title, updated.description, updated.sourceLink)
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                         if (com.example.subtitles.plugin.plugins.SubtitleCatPlugin.extractPrimaryJavCode(enrichedHint) != null) {
@@ -316,7 +316,10 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         )
     }
 
-    /** Automatically fetches and attaches English SubtitleCat captions using title, description & source URL. */
+    @Volatile
+    private var cachedExternalCues: Pair<String, List<Cue>>? = null
+
+    /** Automatically fetches and attaches English SubtitleCat captions using raw title, description & source URL. */
     private fun loadExternalSubtitles(videoId: String, title: String, hintText: String = title) {
         captionsJob?.cancel()
         captionsJob = scope.launch {
@@ -329,26 +332,38 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                         languageCode = "en",
                         releaseName = code ?: title,
                     )
-                    val results = plugin.search(query)
-                    val best = results.firstOrNull { it.languageCode.startsWith("en", ignoreCase = true) }
-                        ?: results.firstOrNull()
-                        ?: return@runCatching null
-                    val content = plugin.fetchContent(best)?.takeIf { it.isNotBlank() }
-                        ?: return@runCatching null
-                    val cues = com.example.subtitles.SubtitleParser.parse(content, best.format)
-                        .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
-                    if (cues.isEmpty()) return@runCatching null
-                    val track = CaptionTrack(
-                        languageCode = best.languageCode.ifBlank { "en" },
-                        name = "SubtitleCat · ${best.languageName.ifBlank { "English" }}",
-                        isAuto = false,
-                        url = best.downloadUrl,
-                    )
-                    track to cues
+                    val results = kotlinx.coroutines.withTimeoutOrNull(8_000L) { plugin.search(query) }.orEmpty()
+                    if (results.isEmpty()) return@runCatching null
+                    // Try multiple English (then fallback) candidates because the first page can return 404 or timeout.
+                    val ordered = results.sortedWith(
+                        compareByDescending<com.example.subtitles.SubtitleItem> {
+                            it.languageCode.startsWith("en", ignoreCase = true)
+                        }.thenByDescending {
+                            code != null && it.title.contains(code, ignoreCase = true)
+                        }
+                    ).take(6)
+                    for (cand in ordered) {
+                        val content = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                            runCatching { plugin.fetchContent(cand) }.getOrNull()
+                        }?.takeIf { it.isNotBlank() } ?: continue
+                        val cues = com.example.subtitles.SubtitleParser.parse(content, cand.format)
+                            .map { Cue(startMs = it.fromMs, endMs = it.toMs, text = it.text) }
+                        if (cues.isNotEmpty()) {
+                            val track = CaptionTrack(
+                                languageCode = cand.languageCode.ifBlank { "en" },
+                                name = "SubtitleCat · ${cand.languageName.ifBlank { "English" }}",
+                                isAuto = false,
+                                url = cand.downloadUrl,
+                            )
+                            return@runCatching track to cues
+                        }
+                    }
+                    null
                 }.getOrNull()
             }
             if (_state.value.video?.id != videoId) return@launch
             if (loaded != null) {
+                cachedExternalCues = loaded.first.url to loaded.second
                 _captions.value = CaptionsState(
                     tracks = listOf(loaded.first),
                     selected = loaded.first,
@@ -362,6 +377,13 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     }
 
     fun selectCaptions(track: CaptionTrack?, translateTo: String? = null) {
+        if (track != null && track.name.startsWith("SubtitleCat")) {
+            val cached = cachedExternalCues?.takeIf { it.first == track.url }?.second
+            if (!cached.isNullOrEmpty()) {
+                _captions.update { it.copy(selected = track, translateTo = translateTo, cues = cached) }
+                return
+            }
+        }
         _captions.update { it.copy(selected = track, translateTo = translateTo, cues = emptyList()) }
         if (track == null) return
         scope.launch {

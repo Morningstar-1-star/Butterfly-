@@ -21,6 +21,7 @@ data class SourceMediaItem(
     val tmdbId: String? = null,
     val directUrl: String? = null,
     val isHls: Boolean = false,
+    val rawTitle: String? = null,
 )
 
 @Serializable

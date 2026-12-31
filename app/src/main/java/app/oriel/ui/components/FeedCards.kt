@@ -232,7 +232,8 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
                 drawRect(veil, at, Size(size.width - at.x, size.height - at.y))
             }
         }
-        RemoteImage(url, veiled, RectangleShape, border = false, onLoaded = onLoaded)
+        val fitPoster = remember(video.id, video.channel?.name) { HomeSourceMixer.isSextb(video) }
+        RemoteImage(url, veiled, RectangleShape, border = false, fitWithBackdrop = fitPoster, onLoaded = onLoaded)
         val app = LocalAppState.current
         val showQuick by app.graph.settings.state.collectSlice { it.showThumbQuickActions }
         val sourceBadge = remember(video.id) { HomeSourceMixer.badgeOf(video) }
@@ -248,7 +249,7 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
                 Text(sourceBadge, color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.W600), maxLines = 1)
             }
         }
-        if (showQuick && !sideways && !HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) {
+        if (showQuick && !sideways) {
             val haptics = rememberHaptics()
             val library by app.graph.library.state.collectAsState()
             val isSaved = remember(library.watchLater, video.id) { library.watchLater.any { it.id == video.id } }
@@ -259,14 +260,16 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
                 ThumbQuickButton(
                     icon = if (isSaved) OrielIcons.Check else OrielIcons.WatchLater,
                     label = if (isSaved) "Saved to Watch later (hold for playlists)" else "Watch later (hold for playlists)",
-                    tint = if (isSaved) Color(0xFF4ADE80) else Color.White,
+                    active = isSaved,
                     onClick = {
                         haptics.play(Haptic.Tap)
                         val saved = app.graph.actions.toggleWatchLater(video)
+                        if (saved && HomeSourceMixer.isMixedId(video.id)) HomeSourceMixer.prefetch(app, video)
                         app.notice(if (saved) "Saved to Watch later · Hold to pick playlist" else "Removed from Watch later")
                     },
                     onLongClick = {
                         haptics.play(Haptic.Expand)
+                        if (HomeSourceMixer.isMixedId(video.id)) HomeSourceMixer.prefetch(app, video)
                         app.saveTarget = video
                     },
                 )
@@ -275,7 +278,9 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
                     label = "Add to queue",
                     onClick = {
                         haptics.play(Haptic.Tap)
-                        app.connection.addToQueue(listOf(video))
+                        val queuedItem = HomeSourceMixer.resolvedOf(video.id) ?: video
+                        app.connection.addToQueue(listOf(queuedItem))
+                        if (HomeSourceMixer.isMixedId(video.id)) HomeSourceMixer.prefetch(app, video)
                         app.notice("Added to queue")
                     },
                 )
@@ -297,15 +302,15 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
 private fun ThumbQuickButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    tint: Color = Color.White,
+    active: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
     Box(
         Modifier.size(32.dp)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.56f))
-            .border(0.6.dp, tint.copy(alpha = if (tint == Color.White) 0.24f else 0.65f), CircleShape)
+            .background(Color.Black.copy(alpha = if (active) 0.72f else 0.56f))
+            .border(0.7.dp, Color.White.copy(alpha = if (active) 0.55f else 0.24f), CircleShape)
             .combinedClickable(
                 interactionSource = null,
                 indication = GlyphPress,
@@ -316,7 +321,7 @@ private fun ThumbQuickButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(17.dp))
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(17.dp))
     }
 }
 

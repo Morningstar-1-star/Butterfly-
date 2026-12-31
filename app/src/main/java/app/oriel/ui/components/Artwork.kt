@@ -3,6 +3,7 @@
  */
 package app.oriel.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,6 +66,7 @@ fun RemoteImage(
     shape: Shape = RoundedCornerShape(12.dp),
     border: Boolean = true,
     contentScale: ContentScale = ContentScale.Crop,
+    fitWithBackdrop: Boolean = false,
     onLoaded: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -89,11 +92,26 @@ fun RemoteImage(
             .then(if (border) Modifier.thumbnailBorder(shape) else Modifier),
     ) {
         if (url != null) key(tries) {
-            AsyncImage(
-                request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize(),
-                onSuccess = onLoaded?.let { done -> { done() } },
-                onError = { if (tries < PICTURE_TRIES && it.result.throwable is IOException) lost = true },
-            )
+            if (fitWithBackdrop) {
+                val backdropMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.fillMaxSize().blur(18.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                AsyncImage(request, null, contentScale = ContentScale.Crop, modifier = backdropMod)
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.34f else 0.56f)))
+                AsyncImage(
+                    request, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                    onSuccess = onLoaded?.let { done -> { done() } },
+                    onError = { if (tries < PICTURE_TRIES && it.result.throwable is IOException) lost = true },
+                )
+            } else {
+                AsyncImage(
+                    request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize(),
+                    onSuccess = onLoaded?.let { done -> { done() } },
+                    onError = { if (tries < PICTURE_TRIES && it.result.throwable is IOException) lost = true },
+                )
+            }
         }
     }
 }

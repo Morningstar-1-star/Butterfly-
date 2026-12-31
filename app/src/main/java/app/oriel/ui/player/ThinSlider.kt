@@ -27,6 +27,7 @@ import coil3.compose.AsyncImage
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.Animatable
@@ -153,10 +154,29 @@ fun ThinSlider(
                     drawRect(BUFFERED, size = Size(bar.width * buffered().coerceIn(0f, 1f), h))
                     if (durationMs > 0) segments.forEach { drawSegment(it, durationMs, bar) }
                     val filled = bar.width * value().coerceIn(0f, 1f) * fillFactor.value
-                    if (filled > 0f) drawRoundRect(fillColor, size = Size(filled.coerceAtLeast(h).coerceAtMost(bar.width), h), cornerRadius = CornerRadius(h / 2f))
+                    if (filled > 0f) {
+                        val fillW = filled.coerceAtLeast(h).coerceAtMost(bar.width)
+                        drawRoundRect(fillColor, size = Size(fillW, h), cornerRadius = CornerRadius(h / 2f))
+                        // Top specular highlight for liquid-glass depth on the seekbar fill.
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.40f),
+                                0.55f to Color.Transparent,
+                                endY = h * 0.55f,
+                            ),
+                            size = Size(fillW, h * 0.55f),
+                        )
+                    }
                     if (loading) sheen.draw(this, bar)
                     if (durationMs > 0) drawChapterGaps(chapterStartsMs, durationMs, bar)
                 }
+                // Delicate translucent liquid-glass rim tracing the capsule track.
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.28f),
+                    size = Size(size.width, h),
+                    cornerRadius = CornerRadius(h / 2f),
+                    style = Stroke(width = 0.75.dp.toPx()),
+                )
             }
             origin()?.let { drawOrigin(it) }
         }

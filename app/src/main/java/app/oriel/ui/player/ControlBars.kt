@@ -159,7 +159,7 @@ private fun PlayButton(app: AppState, stay: () -> Unit) {
         Modifier.size(PLAY_SIZE)
             .clearAndSetSemantics { contentDescription = name; role = Role.Button; onClick { press(); true } }
             .pressClickable(haptic = null, onClick = press)
-            .playerGlass(CircleShape, 0.5f),
+            .playerGlass(CircleShape, 0.38f),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(

@@ -38,6 +38,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -139,7 +140,7 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     Box(modifier.fillMaxSize()) {
         Box((if (split != null) Modifier.padding(top = split.videoHeight).width(split.primaryWidth).fillMaxHeight() else Modifier.fillMaxSize())
             .onPlaced { at -> panels.forEach { it.box = at } }) {
-            Box(Modifier.fillMaxSize().then(if (glass) Modifier.layerBackdrop(backdrop) else Modifier).background(palette.background)) {
+            Box(Modifier.fillMaxSize().clipToBounds().then(if (glass) Modifier.layerBackdrop(backdrop) else Modifier).background(palette.background)) {
                 // Live cinematic ambient glow sampling the playing video TextureView (ONLY on Watch page).
                 val meter = remember(listState) { ScrollMeter(listState) }
                 val activeWatch = app.sheet.expanded && !app.sheet.fullscreen
@@ -234,7 +235,7 @@ private fun WatchList(
     val mosaic = remember(video.id) { Mosaic() }
     val clear = TAB_BAR_HEIGHT + floatingBarInsets.asPaddingValues().calculateBottomPadding() + (if (hasMiniQueue) 84.dp else 24.dp)
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().newPage(video.id), contentPadding = PaddingValues(bottom = clear)) {
-        item(key = "title") { TitleBlock(video, palette) }
+        item(key = "title") { TitleBlock(video, palette, description = page?.description, onOpenAbout = { onOpen("about") }) }
         item(key = "channel") { ChannelLine(app, video, page?.subscribersText, palette) }
         item(key = "about") { AboutLines(video, page, palette, Modifier.onPlaced { onCard("about", it) }) { onOpen("about") } }
         if (page != null && page.chapters.size > 1) item(key = "chapters") { ChapterStrip(app, page.chapters, palette) }

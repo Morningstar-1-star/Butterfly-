@@ -1,5 +1,8 @@
 package app.oriel.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -8,17 +11,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -42,13 +50,69 @@ import app.oriel.ui.theme.CardPress
 import app.oriel.util.Format
 
 @Composable
-internal fun TitleBlock(video: Video, palette: ArtworkPalette) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER).padding(top = 16.dp, bottom = 6.dp)) {
+internal fun TitleBlock(
+    video: Video,
+    palette: ArtworkPalette,
+    description: String? = null,
+    onOpenAbout: (() -> Unit)? = null,
+) {
+    val cleanDesc = description?.trim().orEmpty()
+    val canExpand = cleanDesc.isNotEmpty()
+    var expanded by rememberSaveable(video.id) { mutableStateOf(false) }
+    val chevronRot by animateFloatAsState(if (expanded) 90f else 0f, label = "titleDescChevron")
+    Column(
+        Modifier.fillMaxWidth()
+            .animateContentSize()
+            .clickable(enabled = canExpand) { expanded = !expanded }
+            .padding(horizontal = PAGE_GUTTER)
+            .padding(top = 16.dp, bottom = 6.dp),
+    ) {
         if (video.title.isNotEmpty()) {
-            Text(
-                video.title, style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading), color = palette.onBackground, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    video.title,
+                    style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
+                    color = palette.onBackground,
+                    maxLines = if (expanded) 6 else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                if (canExpand) {
+                    Icon(
+                        OrielIcons.Chevron,
+                        contentDescription = if (expanded) "Hide description" else "Show description",
+                        tint = palette.onBackground.copy(alpha = QUIET),
+                        modifier = Modifier.padding(start = 8.dp, top = 7.dp).size(13.dp)
+                            .graphicsLayer { rotationZ = chevronRot },
+                    )
+                }
+            }
+            AnimatedVisibility(visible = expanded && canExpand) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.onBackground.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        cleanDesc,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onBackground.copy(alpha = 0.88f),
+                    )
+                    if (onOpenAbout != null) {
+                        Text(
+                            "Full details & Ask AI",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.onBackground,
+                            modifier = Modifier.padding(top = 10.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onOpenAbout() }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
+            }
         } else {
             SkeletonLine(0.8f, height = 22.dp)
         }

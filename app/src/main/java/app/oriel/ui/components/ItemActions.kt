@@ -87,11 +87,30 @@ fun ColumnScope.ItemActions(app: AppState, item: Item, dismiss: () -> Unit) {
     fun run(block: () -> Unit) { dismiss(); block() }
     when (item) {
         is Video -> {
-            MenuRow("Play next", OrielIcons.Queue, { run { app.connection.playNext(listOf(item)); app.notice("Playing next") } })
-            MenuRow("Add to queue", OrielIcons.Playlist, { run { app.connection.addToQueue(listOf(item)); app.notice("Added to queue") } })
+            MenuRow("Play next", OrielIcons.Queue, {
+                run {
+                    val target = app.oriel.sources.HomeSourceMixer.resolvedOf(item.id) ?: item
+                    app.connection.playNext(listOf(target))
+                    if (app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                    app.notice("Playing next")
+                }
+            })
+            MenuRow("Add to queue", OrielIcons.Playlist, {
+                run {
+                    val target = app.oriel.sources.HomeSourceMixer.resolvedOf(item.id) ?: item
+                    app.connection.addToQueue(listOf(target))
+                    if (app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                    app.notice("Added to queue")
+                }
+            })
             MenuGroupBand()
             val later = library.watchLater.any { it.id == item.id }
-            MenuRow(if (later) "Remove from Watch later" else "Save to Watch later", OrielIcons.WatchLater, { run { app.graph.actions.toggleWatchLater(item) } })
+            MenuRow(if (later) "Remove from Watch later" else "Save to Watch later", OrielIcons.WatchLater, {
+                run {
+                    val saved = app.graph.actions.toggleWatchLater(item)
+                    if (saved && app.oriel.sources.HomeSourceMixer.isMixedId(item.id)) app.oriel.sources.HomeSourceMixer.prefetch(app, item)
+                }
+            })
             if (library.liked.any { it.id == item.id }) MenuRow("Unlike", OrielIcons.Like, { run { app.graph.actions.toggleLike(item) } })
             MenuRow("Save to playlist", OrielIcons.Save, { run { app.saveTarget = item } })
             MenuRow("Listen in the background", OrielIcons.AudioOnly, {

@@ -376,6 +376,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
 
     fun playNext(videos: List<Video>) = withService { it.queue.playNext(videos) }
     fun addToQueue(videos: List<Video>) = withService { it.queue.addToQueue(videos) }
+    fun replaceQueuedMixed(mixedId: String, resolved: Video) = withService { it.queue.replaceMixedItem(mixedId, resolved) }
 
     fun togglePlay() = withController { c ->
         if (c.playbackState == Player.STATE_IDLE) c.prepare()

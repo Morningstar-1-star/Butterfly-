@@ -62,6 +62,7 @@ object ExternalStreams {
         val cast: List<String> = emptyList(),
         val dislikesText: String? = null,
         val previewThumbnails: List<String> = emptyList(),
+        val rawTitle: String? = null,
     )
 
     private const val MAX_ENTRIES = 128
@@ -108,6 +109,7 @@ object ExternalStreams {
         cast: List<String> = emptyList(),
         dislikesText: String? = null,
         previewThumbnails: List<String> = emptyList(),
+        rawTitle: String? = null,
     ): Video {
         val tlsMode = headers.entries.firstOrNull { it.key.equals(TLS_MODE_HEADER, ignoreCase = true) }?.value?.lowercase()
         val cleanHeaders = headers.filterKeys { !it.equals(TLS_MODE_HEADER, ignoreCase = true) }
@@ -135,6 +137,7 @@ object ExternalStreams {
             cast = cast,
             dislikesText = dislikesText,
             previewThumbnails = previewThumbnails,
+            rawTitle = rawTitle,
         )
         rememberHostContext(url, cleanHeaders, tlsMode)
         audioUrl?.let { rememberHostContext(it, cleanHeaders, tlsMode) }
@@ -300,6 +303,7 @@ object ExternalStreams {
                     }
                     return dataSpec
                 }
+                if (uri.host == "pending") throw IOException("Resolving source stream…")
                 val token = uri.pathSegments.firstOrNull() ?: throw IOException("Missing external stream token")
                 val entry = entries[token] ?: throw IOException("External stream expired; re-resolve from Sources")
                 val uaHeader = if (entry.headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) emptyMap()

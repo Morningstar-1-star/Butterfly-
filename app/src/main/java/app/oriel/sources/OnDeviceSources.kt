@@ -26,13 +26,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Bridge over Butterfly's curated native Kotlin extractors:
  * Normal (5): MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies
- * 18+ (2 tabs): Mixed (aggregates existing Pornhub/Beeg/xHamster/Eporner feeds in parallel) + Sextb
+ * 18+ (2 tabs): 18+ (aggregates Pornhub/Beeg/xHamster/Eporner feeds in parallel) + Sextb
  */
 object OnDeviceSources {
 
     private val MIXED_IDS = listOf("pornhub", "beeg", "xhamster", "eporner")
     private const val STREAM_CACHE_TTL_MS = 5 * 60_000L
+    private const val HOME_CACHE_TTL_MS = 5 * 60_000L
     private val streamCache = ConcurrentHashMap<String, Pair<Long, List<SourceStreamOption>>>()
+    private val homeCache = ConcurrentHashMap<String, Pair<Long, List<SourceMediaItem>>>()
+
+    private val LEADING_NOISE = Regex("""^\s*(?:paid|free|download)\s+""", RegexOption.IGNORE_CASE)
+    private val LEADING_SEASON_BRACKET = Regex("""^\s*\[\s*season\s+(\d+(?:\s*[-–]\s*\d+)?)\s*]\s*""", RegexOption.IGNORE_CASE)
+    private val RELEASE_CUT_REGEX = Regex(
+        """\s*(?:\b(?:480p|720p|1080p|2160p|4k|uhd|bluray|bdrip|brrip|web[- ]?dl|webrip|hdrip|hdtv|amzn|nf|dsnp|jio|hdr10\+?|hdr|dv|x264|x265|hevc|h\.?264|h\.?265|10bit|8bit|aac|ddp|dd\+?|truehd|atmos|multi[- ]?audio|dual[- ]?audio|esubs?|msubs?|org\s+dsnp|predvd|camrip|hdcam|latest\s+update)\b).*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SEASON_INLINE = Regex("""\b(?:season\s*(\d+)(?:\s*[-–]\s*(\d+))?|s(\d{1,2})\s*[-–]\s*s(\d{1,2})|s(\d{1,2}))\b""", RegexOption.IGNORE_CASE)
+    private val SEXTB_BRACKET_TAGS = Regex(
+        """\s*\[\s*(?:ltx|reducing\s+mosaic|mosaic\s+removed|uncensored(?:\s+leaked)?|decensored|hd|fhd|4k|1080p|720p|eng(?:lish)?\s+sub|sub|chinese\s+sub|cnsub|leak(?:ed)?)\s*]\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MULTISPACE = Regex("""\s{2,}""")
 
     data class CatalogEntry(
         val id: String,
@@ -48,7 +63,7 @@ object OnDeviceSources {
         CatalogEntry("archiveorg", "Archive.org"),
         CatalogEntry("olamovies", "OlaMovies"),
         // Unified 18+ aggregator + Sextb
-        CatalogEntry("mixed", "Mixed 18+", adult = true),
+        CatalogEntry("mixed", "18+", adult = true),
         CatalogEntry("sextb", "Sextb", adult = true),
     )
 
@@ -63,21 +78,97 @@ object OnDeviceSources {
         }
     }
 
+    /** Formats noisy release titles into clean human-readable display titles while callers keep rawTitle internally. */
+    fun cleanDisplayTitle(raw: String, providerId: String): String {
+        val pid = providerId.removePrefix("ondevice:").lowercase()
+        var text = raw.replace('\n', ' ').replace('\r', ' ').trim()
+        if (text.isEmpty()) return text
+
+        when (pid) {
+            "olamovies", "ola", "moviesmod", "mod" -> {
+                var seasonTag: String? = null
+                LEADING_SEASON_BRACKET.find(text)?.let { m ->
+                    val span = m.groupValues[1].replace(" ", "")
+                    seasonTag = if ('-' in span || '–' in span) {
+                        val parts = span.split('-', '–').map { it.padStart(2, '0') }
+                        "S${parts[0]}-S${parts[1]}"
+                    } else {
+                        "S${span.padStart(2, '0')}"
+                    }
+                    text = text.removeRange(m.range)
+                }
+                text = LEADING_NOISE.replace(text, "").trim()
+                val cut = RELEASE_CUT_REGEX.find(text)
+                val head = if (cut != null && cut.range.first > 2) text.substring(0, cut.range.first) else text
+                var cleaned = head
+                if (seasonTag == null) {
+                    SEASON_INLINE.find(cleaned)?.let { m ->
+                        val g1 = m.groupValues[1]
+                        val g2 = m.groupValues[2]
+                        val g3 = m.groupValues[3]
+                        val g4 = m.groupValues[4]
+                        val g5 = m.groupValues[5]
+                        seasonTag = when {
+                            g1.isNotEmpty() && g2.isNotEmpty() -> "S${g1.padStart(2, '0')}-S${g2.padStart(2, '0')}"
+                            g1.isNotEmpty() -> "S${g1.padStart(2, '0')}"
+                            g3.isNotEmpty() && g4.isNotEmpty() -> "S${g3.padStart(2, '0')}-S${g4.padStart(2, '0')}"
+                            g5.isNotEmpty() -> "S${g5.padStart(2, '0')}"
+                            else -> null
+                        }
+                    }
+                }
+                cleaned = SEASON_INLINE.replace(cleaned, " ")
+                cleaned = cleaned.trim(' ', '-', '+', '|', ':', '·', '[', ']')
+                cleaned = MULTISPACE.replace(cleaned, " ")
+                if (cleaned.length >= 2) {
+                    text = if (!seasonTag.isNullOrBlank() && !cleaned.contains(seasonTag!!, ignoreCase = true)) {
+                        "$cleaned · $seasonTag"
+                    } else cleaned
+                }
+            }
+            "sextb" -> {
+                val stripped = SEXTB_BRACKET_TAGS.replace(text, " ")
+                    .trim(' ', '-', '|', '·')
+                val collapsed = MULTISPACE.replace(stripped, " ")
+                if (collapsed.length >= 3) text = collapsed
+            }
+            else -> {
+                text = MULTISPACE.replace(text, " ").trim()
+            }
+        }
+        return text
+    }
+
     fun catalog(includeAdult: Boolean): List<CatalogEntry> =
         CATALOG.filter { includeAdult || !it.adult }
 
-    suspend fun loadHome(context: Context, providerId: String, limit: Int = 40, page: Int = 1): List<SourceMediaItem> =
-        withContext(Dispatchers.IO) {
-            val clean = providerId.removePrefix("ondevice:").lowercase()
-            if (clean == "mixed") {
-                return@withContext loadMixed(limit, page) { id, per, p ->
-                    MultiSourceProvider.getHome(context, id, limit = per, page = p)
-                        .map { it.toSourceItem(id) }
-                }
+    suspend fun loadHome(
+        context: Context,
+        providerId: String,
+        limit: Int = 40,
+        page: Int = 1,
+        force: Boolean = false,
+    ): List<SourceMediaItem> = withContext(Dispatchers.IO) {
+        val clean = providerId.removePrefix("ondevice:").lowercase()
+        val cacheKey = "$clean|$limit"
+        val now = System.currentTimeMillis()
+        if (page == 1 && !force) {
+            homeCache[cacheKey]?.let { (ts, cached) ->
+                if (now - ts < HOME_CACHE_TTL_MS && cached.isNotEmpty()) return@withContext cached
             }
+        }
+        val items = if (clean == "mixed") {
+            loadMixed(limit, page) { id, per, p ->
+                MultiSourceProvider.getHome(context, id, limit = per, page = p)
+                    .map { it.toSourceItem(id) }
+            }
+        } else {
             MultiSourceProvider.getHome(context, clean, limit = limit, page = page)
                 .map { it.toSourceItem(clean) }
         }
+        if (page == 1 && items.isNotEmpty()) homeCache[cacheKey] = now to items
+        items
+    }
 
     suspend fun search(context: Context, providerId: String, query: String, limit: Int = 40, page: Int = 1): List<SourceMediaItem> =
         withContext(Dispatchers.IO) {
@@ -100,7 +191,7 @@ object OnDeviceSources {
         val perSource = (limit / MIXED_IDS.size).coerceAtLeast(8)
         val buckets = MIXED_IDS.map { id ->
             async {
-                withTimeoutOrNull(8_000L) {
+                withTimeoutOrNull(7_000L) {
                     runCatching { fetcher(id, perSource, page) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
@@ -169,14 +260,16 @@ object OnDeviceSources {
                 else -> raw
             }
         }
+        val cleanTitle = cleanDisplayTitle(title, pid)
         return SourceMediaItem(
             id = "od:$pid:${resolvedLink.hashCode()}:${title.hashCode()}",
             provider = "ondevice:$pid",
-            title = title,
+            title = cleanTitle,
             link = resolvedLink,
             image = safeThumb,
             subtitle = uploaderName.ifBlank { labelOf(pid) },
             type = "video",
+            rawTitle = title,
         )
     }
 
@@ -206,7 +299,7 @@ object OnDeviceSources {
             PreviewFrameResolver.resolvePreviewFrames(dummy).filter { it.startsWith("http") }.distinct()
         }
         // Keep full-length main streams strictly ahead of any trailer/preview/sample clip,
-        // and prefer HLS / higher quality over a short progressive trailer.
+        // preferring HLS and muxed streams over short progressive previews.
         availableStreamOptions.sortedWith(
             compareBy<com.example.model.PlayableStreamOption> { opt ->
                 val u = opt.videoUrl ?: opt.videoStream?.content.orEmpty()
@@ -214,6 +307,14 @@ object OnDeviceSources {
             }.thenByDescending { opt ->
                 val u = opt.videoUrl ?: opt.videoStream?.content.orEmpty()
                 ExternalStreams.looksLikeHls(u) || opt.format.contains("m3u8", true)
+            }.thenByDescending { opt ->
+                when {
+                    opt.qualityLabel.contains("1080") -> 4
+                    opt.qualityLabel.contains("720") -> 3
+                    opt.qualityLabel.contains("480") -> 2
+                    opt.qualityLabel.contains("2160") || opt.qualityLabel.contains("4k", true) -> 3
+                    else -> 1
+                }
             }.thenByDescending { it.isMuxed }
         ).forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
