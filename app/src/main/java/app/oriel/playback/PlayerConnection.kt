@@ -98,6 +98,8 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     val ended: StateFlow<Boolean> = _ended.asStateFlow()
     private val _repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeat: StateFlow<Int> = _repeat.asStateFlow()
+    private val _shuffle = MutableStateFlow(false)
+    val shuffle: StateFlow<Boolean> = _shuffle.asStateFlow()
     private val _speed = MutableStateFlow(1f)
     val speed: StateFlow<Float> = _speed.asStateFlow()
     private val _duration = MutableStateFlow(C.TIME_UNSET)
@@ -210,6 +212,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) syncCurrent(player)
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) syncPlayback(player)
             if (events.contains(Player.EVENT_REPEAT_MODE_CHANGED)) _repeat.value = player.repeatMode
+            if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) _shuffle.value = player.shuffleModeEnabled
             if (events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED)) _speed.value = player.playbackParameters.speed
             if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED)) _videoSize.value = player.videoSize
             if (events.contains(Player.EVENT_TRACKS_CHANGED)) _audioTracks.value = audioOptions(player.currentTracks)
@@ -231,6 +234,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         syncCurrent(player)
         syncPlayback(player)
         _repeat.value = player.repeatMode
+        _shuffle.value = player.shuffleModeEnabled
         _speed.value = player.playbackParameters.speed
         _videoSize.value = player.videoSize
         _audioTracks.value = audioOptions(player.currentTracks)
@@ -461,6 +465,12 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     fun toggleLoop() = withController { c ->
         c.repeatMode = if (c.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
     }
+
+    fun toggleShuffle() = withController { c ->
+        c.shuffleModeEnabled = !c.shuffleModeEnabled
+    }
+
+    fun onWatchMetadata(page: app.oriel.core.model.WatchPage) = withService { it.queue.onWatchMetadata(page) }
 
     /** [remember] keeps it for the videos after this one and the next launch; a held speed isn't. */
     /** A live stream keeps its own speed, whatever was still setting another as it came on. */

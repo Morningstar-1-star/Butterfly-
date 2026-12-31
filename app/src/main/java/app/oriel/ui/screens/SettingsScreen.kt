@@ -145,14 +145,14 @@ private fun ColumnScope.SettingsSheet(section: SettingsSection, page: SettingsPa
         SettingsSection.PHONE -> PhoneSettings(page, { go(SettingsSection.NEWS) }) { go(SettingsSection.COUNTRY) }
         SettingsSection.COUNTRY -> Countries(page) { go(SettingsSection.PHONE) }
         SettingsSection.LICENCES -> LICENCES.forEachIndexed { i, l -> LicenceRow(l, line = i > 0) }
-        SettingsSection.ABOUT -> AboutOriel(page.app) { go(SettingsSection.NEWS) }
+        SettingsSection.ABOUT -> AboutButterfly(page.app) { go(SettingsSection.NEWS) }
         SettingsSection.NEWS -> WhatsNew(page.app)
         SettingsSection.NOTIFICATIONS -> NotificationSettings(page)
         SettingsSection.SOURCES -> {
             SheetRow(
                 "Browse Sources",
                 { close(); page.app.navigate(SourcesRoute) },
-                detail = "Dailymotion, Bilibili, OlaMovies, Tencent, Archive.org, Sextb, Hstream…",
+                detail = "MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Tencent, Sextb…",
                 line = false,
             )
             SourcesSettingsPane(page.graph.sourcesConfig, page.graph.mediaServer, onClose = close)
@@ -170,26 +170,24 @@ private fun LicenceRow(l: Licensed, line: Boolean) = Row(Modifier.rowLine(line).
 }
 
 @Composable
-private fun AboutOriel(app: AppState, news: () -> Unit) {
+private fun AboutButterfly(app: AppState, news: () -> Unit) {
     Row(Modifier.padding(horizontal = SHEET_GUTTER).padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         AppMark(64.dp)
         Column(Modifier.padding(start = 16.dp)) {
-            // Credit required by NOTICE (GPL-3.0 section 7(b)); forks must keep it.
-            Text("Made by khush2003", style = MaterialTheme.typography.titleMedium)
-            Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = quietInk())
+            Text("Butterfly", style = MaterialTheme.typography.titleMedium)
+            Text("Made by Morningstar-1-star · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = quietInk())
         }
     }
-    SheetNote("$COPYRIGHT. Free software under the GNU GPL v3; see Licences. Not affiliated with or endorsed by YouTube or Google.")
+    SheetNote("$COPYRIGHT. Free software under the GNU GPL v3; upstream component licences are listed under Licences. Not affiliated with or endorsed by YouTube or Google.")
     SheetActions(listOf("What's new" to news, "Source code" to { app.openExternally(SOURCE_URL) }))
 }
 
-/** The app's own icon, drawn from the launcher's layers. */
+/** Butterfly's mascot launcher mark. */
 @Composable
 private fun AppMark(size: Dp) {
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.23f)), contentAlignment = Alignment.Center) {
-        // The layers are 108 dp with the mark in the middle 72, as adaptive icons are: shown at 1.5x.
         Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
-        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(size * 1.5f))
+        Image(painterResource(R.drawable.ic_mascot_foreground), null, Modifier.requiredSize(size * 1.4f))
     }
 }
 
@@ -220,14 +218,14 @@ private fun ColumnScope.Countries(p: SettingsPage, done: () -> Unit) {
 
 internal fun countryName(code: String): String = Locale.Builder().setRegion(code).build().displayCountry
 
-private const val COPYRIGHT = "Butterfly v2 © 2026 · Built on Oriel © 2026 khush2003"
+private const val COPYRIGHT = "Butterfly © 2026 Morningstar-1-star"
 private const val SOURCE_URL = "https://github.com/Morningstar-1-star/Butterfly-"
 
 private class Licensed(val name: String, val note: String?, val licence: String)
 
 private val LICENCES = listOf(
-    Licensed("Butterfly", "Multi-source integration & fast-start tuning", "GPL-3.0"),
-    Licensed("Oriel", "© 2026 khush2003 — UI, liquid glass & player", "GPL-3.0 only, with attribution terms (NOTICE)"),
+    Licensed("Butterfly", "© 2026 Morningstar-1-star — multi-source, queue, ambient, tags & tuning", "GPL-3.0"),
+    Licensed("Oriel", "© 2026 khush2003 — upstream UI, liquid glass & player base", "GPL-3.0 only, with attribution terms (NOTICE)"),
     Licensed("Litube", "StartupHls playlist ordering & fast-start reference", "GPL-3.0"),
     Licensed("BitChord", "Interface design and components", "GPL-3.0"),
     Licensed("InnerTubeX", "Stream resolution", "GPL-3.0"),

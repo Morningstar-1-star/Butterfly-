@@ -71,10 +71,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Slim Butterfly Sources hub styled natively with Oriel's liquid-glass chrome.
- * Supports Butterfly's 14 requested native extractors (5 normal + 8 adult + Hstream hentai),
- * Home feed pinning with thumbnail badges, Downloads, Subtitle plugins, and Butterfly-MediaServer
- * (which also hosts the latest yt-dlp binary — zero bundled Python bloat).
+ * Slim Butterfly Sources hub styled natively with liquid-glass chrome.
+ * Supports Butterfly's exact 12 curated native extractors (6 normal + 6 adult),
+ * paginated Load More browsing, Home feed pinning with thumbnail badges, Downloads,
+ * Subtitle plugins, and Butterfly-MediaServer (always-latest yt-dlp — zero bundled Python bloat).
  */
 @Composable
 fun SourcesScreen() {
@@ -88,7 +88,10 @@ fun SourcesScreen() {
     val downloads by downloadsRepo.allDownloads.collectAsState(initial = emptyList())
 
     var tab by remember { mutableStateOf(SourceTab.ON_DEVICE) }
-    var selectedOnDevice by remember { mutableStateOf("dailymotion") }
+    var selectedOnDevice by remember { mutableStateOf("moviesmod") }
+    var currentPage by remember { mutableStateOf(1) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var canLoadMore by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
     var serverProviders by remember { mutableStateOf(MediaServerClient.DEFAULT_PROVIDERS) }
     var items by remember { mutableStateOf<List<SourceMediaItem>>(emptyList()) }
@@ -102,14 +105,42 @@ fun SourcesScreen() {
     var subResults by remember { mutableStateOf<List<SubtitleItem>>(emptyList()) }
     var subLoading by remember { mutableStateOf(false) }
 
-    fun runLoad(block: suspend () -> List<SourceMediaItem>) {
+    fun runLoad(resetPage: Boolean = true, block: suspend () -> List<SourceMediaItem>) {
         scope.launch {
-            loading = true
-            error = null
+            if (resetPage) {
+                currentPage = 1
+                loading = true
+                error = null
+            } else {
+                loadingMore = true
+            }
             runCatching { block() }
-                .onSuccess { items = it }
-                .onFailure { error = it.message ?: "Request failed" }
+                .onSuccess { list ->
+                    if (resetPage) items = list
+                    else items = (items + list).distinctBy { it.link.ifBlank { it.id } }
+                    canLoadMore = list.size >= 8
+                }
+                .onFailure { if (resetPage) error = it.message ?: "Request failed" }
             loading = false
+            loadingMore = false
+        }
+    }
+
+    fun loadNextPage() {
+        if (loading || loadingMore || !canLoadMore) return
+        val next = currentPage + 1
+        currentPage = next
+        val q = query.trim()
+        when (tab) {
+            SourceTab.ON_DEVICE -> runLoad(resetPage = false) {
+                if (q.isEmpty()) OnDeviceSources.loadHome(context, selectedOnDevice, limit = 40, page = next)
+                else OnDeviceSources.search(context, selectedOnDevice, q, limit = 40, page = next)
+            }
+            SourceTab.SEXTB -> runLoad(resetPage = false) {
+                if (q.isEmpty()) OnDeviceSources.loadHome(context, "sextb", limit = 40, page = next)
+                else OnDeviceSources.search(context, "sextb", q, limit = 40, page = next)
+            }
+            else -> canLoadMore = false
         }
     }
 
@@ -379,6 +410,17 @@ fun SourcesScreen() {
                     items(items, key = { it.id }) { item ->
                         SourceItemRow(item) { selectedItem = item }
                     }
+                    if (canLoadMore && (tab == SourceTab.ON_DEVICE || tab == SourceTab.SEXTB)) {
+                        item(key = "load-more") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                ActionPill(
+                                    if (loadingMore) "Loading…" else "Load more",
+                                    null,
+                                    onClick = { loadNextPage() },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -391,6 +433,7 @@ fun SourcesScreen() {
                 client = client,
                 onPlay = { stream ->
                     selectedItem = null
+                    val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
                     val video = ExternalStreams.register(
                         url = stream.url,
                         title = item.title,
@@ -398,6 +441,9 @@ fun SourcesScreen() {
                         isHls = stream.isHls,
                         headers = stream.headers,
                         thumbnail = item.image,
+                        audioUrl = stream.audioUrl,
+                        providerId = pid,
+                        sourceLink = item.link,
                     )
                     app.openVideo(video)
                 },
@@ -602,10 +648,10 @@ internal fun ColumnScope.SourcesSettingsPane(
     }
     Spacer(Modifier.height(8.dp))
     SheetSwitch(
-        title = "Show 18+ sources (Sextb, Hstream, etc.)",
+        title = "Show 18+ sources (Sextb, Pornhub, etc.)",
         checked = prefs.sextbEnabled,
         onChange = { on -> config.update { it.copy(sextbEnabled = on) } },
-        detail = "Enables Sextb, Pornhub, Eporner, xHamster, NoodleMag, SpankBang, Beeg, Rule34 & Hstream",
+        detail = "Enables Sextb, Pornhub, xHamster, Eporner, Beeg & SpankBang",
     )
     SheetLabel("Mix sources into Home feed")
     Row(

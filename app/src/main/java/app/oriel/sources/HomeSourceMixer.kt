@@ -19,10 +19,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Mixes videos from user-selected Butterfly sources into the Home feed with source badges,
- * and resolves tapped cards on demand without crashing the YouTube player pipeline.
+ * caches results for 10 min (battery savings), and keeps audioUrl/providerId/sourceLink
+ * wired so external streams play reliably and load related videos from the same source.
  */
 object HomeSourceMixer {
     const val ID_PREFIX = "srcmix:"
+    private const val CACHE_TTL_MS = 10 * 60_000L
 
     data class Ref(
         val providerId: String,
@@ -39,6 +41,13 @@ object HomeSourceMixer {
         },
     )
 
+    @Volatile
+    private var cachedKey: String? = null
+    @Volatile
+    private var cachedAtMs: Long = 0L
+    @Volatile
+    private var cachedVideos: List<Video> = emptyList()
+
     fun isMixedId(id: String?): Boolean = id?.startsWith(ID_PREFIX) == true
 
     fun refOf(id: String?): Ref? = if (id == null) null else refs[id]
@@ -52,44 +61,75 @@ object HomeSourceMixer {
         return null
     }
 
-    suspend fun loadMixedVideos(app: AppState, selectedIds: Set<String>, includeAdult: Boolean): List<Video> =
-        withContext(Dispatchers.IO) {
-            val allowed = OnDeviceSources.catalog(includeAdult).map { it.id }.toSet()
-            val targets = selectedIds.filter { it in allowed }.take(6)
-            if (targets.isEmpty()) return@withContext emptyList()
-            coroutineScope {
-                targets.map { pid ->
-                    async {
-                        val label = OnDeviceSources.labelOf(pid)
-                        val list = withTimeoutOrNull(12_000L) {
-                            runCatching { OnDeviceSources.loadHome(app.graph.context, pid, limit = 8) }.getOrDefault(emptyList())
-                        }.orEmpty()
-                        list.mapNotNull { item ->
-                            if (item.link.isBlank() || item.title.isBlank()) return@mapNotNull null
-                            val id = "$ID_PREFIX${sha1("$pid|${item.link}")}"
-                            refs[id] = Ref(pid, label, item.link, item.title, item.image)
-                            Video(
-                                id = id,
-                                title = item.title,
-                                channel = ChannelRef(label),
-                                thumbnail = item.image,
-                                isLive = false,
-                            )
-                        }
+    suspend fun loadMixedVideos(
+        app: AppState,
+        selectedIds: Set<String>,
+        includeAdult: Boolean,
+        force: Boolean = false,
+    ): List<Video> = withContext(Dispatchers.IO) {
+        val allowed = OnDeviceSources.catalog(includeAdult).map { it.id }.toSet()
+        val targets = selectedIds.filter { it in allowed }.sorted().take(6)
+        if (targets.isEmpty()) return@withContext emptyList()
+        val key = targets.joinToString(",")
+        val now = System.currentTimeMillis()
+        if (!force && key == cachedKey && cachedVideos.isNotEmpty() && now - cachedAtMs < CACHE_TTL_MS) {
+            return@withContext cachedVideos
+        }
+        val lists = coroutineScope {
+            targets.map { pid ->
+                async {
+                    val label = OnDeviceSources.labelOf(pid)
+                    val list = withTimeoutOrNull(14_000L) {
+                        runCatching { OnDeviceSources.loadHome(app.graph.context, pid, limit = 12, page = 1) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    list.mapNotNull { item ->
+                        if (item.link.isBlank() || item.title.isBlank()) return@mapNotNull null
+                        val id = "$ID_PREFIX${sha1("$pid|${item.link}")}"
+                        refs[id] = Ref(pid, label, item.link, item.title, item.image)
+                        Video(
+                            id = id,
+                            title = item.title,
+                            channel = ChannelRef(label),
+                            thumbnail = item.image,
+                            isLive = false,
+                        )
                     }
-                }.awaitAll()
-            }.let { lists ->
-                // Round-robin across selected sources so the mix feels balanced.
-                val max = lists.maxOfOrNull { it.size } ?: 0
-                buildList {
-                    for (i in 0 until max) {
-                        for (list in lists) {
-                            list.getOrNull(i)?.let(this::add)
-                        }
-                    }
+                }
+            }.awaitAll()
+        }
+        // Round-robin across selected sources so the mix feels balanced.
+        val max = lists.maxOfOrNull { it.size } ?: 0
+        val mixed = buildList {
+            for (i in 0 until max) {
+                for (list in lists) {
+                    list.getOrNull(i)?.let(this::add)
                 }
             }
         }
+        if (mixed.isNotEmpty()) {
+            cachedKey = key
+            cachedAtMs = now
+            cachedVideos = mixed
+        }
+        mixed
+    }
+
+    /** Cached or freshly loaded items from the same provider for Watch "Next" related videos. */
+    fun registerRelated(providerId: String, items: List<SourceMediaItem>): List<Video> {
+        val label = OnDeviceSources.labelOf(providerId)
+        return items.mapNotNull { item ->
+            if (item.link.isBlank() || item.title.isBlank()) return@mapNotNull null
+            val id = "$ID_PREFIX${sha1("$providerId|${item.link}")}"
+            refs[id] = Ref(providerId, label, item.link, item.title, item.image)
+            Video(
+                id = id,
+                title = item.title,
+                channel = ChannelRef(label),
+                thumbnail = item.image,
+                isLive = false,
+            )
+        }
+    }
 
     fun mixIntoFeed(feed: Feed, mixed: List<Video>): Feed {
         if (mixed.isEmpty()) return feed
@@ -140,6 +180,9 @@ object HomeSourceMixer {
                     isHls = best.isHls,
                     headers = best.headers,
                     thumbnail = ref.image,
+                    audioUrl = best.audioUrl,
+                    providerId = ref.providerId,
+                    sourceLink = ref.link,
                 )
                 app.openVideo(extVideo)
             }

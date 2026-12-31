@@ -6,13 +6,10 @@ import com.example.extractor.BeegProvider
 import com.example.extractor.BilibiliProvider
 import com.example.extractor.DailymotionProvider
 import com.example.extractor.EpornerProvider
-import com.example.extractor.Hanime1Provider
-import com.example.extractor.HstreamProvider
+import com.example.extractor.MoviesModProvider
 import com.example.extractor.MultiSourceProvider
-import com.example.extractor.NoodleMagazineProvider
 import com.example.extractor.OlaMoviesProvider
 import com.example.extractor.PornhubProvider
-import com.example.extractor.Rule34VideoProvider
 import com.example.extractor.SextbProvider
 import com.example.extractor.SpankBangProvider
 import com.example.extractor.TencentProvider
@@ -25,9 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Clean bridge over Butterfly's 14 requested native Kotlin extractors:
- * Normal (5): Dailymotion, Bilibili, OlaMovies, Tencent Video, Archive.org
- * Adult + Hentai (9): Sextb, Pornhub, Eporner, xHamster, NoodleMagazine, SpankBang, Beeg, Rule34, Hstream
+ * Clean bridge over Butterfly's exact 12 curated native Kotlin extractors:
+ * Normal (6): MoviesMod, Bilibili, Dailymotion, Archive.org, OlaMovies, Tencent
+ * Adult (6): Sextb, Pornhub, xHamster, Eporner, Beeg, SpankBang
  */
 object OnDeviceSources {
 
@@ -38,22 +35,20 @@ object OnDeviceSources {
     )
 
     val CATALOG: List<CatalogEntry> = listOf(
-        // Normal sources (5)
-        CatalogEntry("dailymotion", "Dailymotion"),
+        // Normal sources (6)
+        CatalogEntry("moviesmod", "MoviesMod"),
         CatalogEntry("bilibili", "Bilibili"),
+        CatalogEntry("dailymotion", "Dailymotion"),
+        CatalogEntry("archiveorg", "Archive.org"),
         CatalogEntry("olamovies", "OlaMovies"),
         CatalogEntry("tencent", "Tencent"),
-        CatalogEntry("archiveorg", "Archive.org"),
-        // Adult + Hentai sources (9)
+        // Adult sources (6)
         CatalogEntry("sextb", "Sextb", adult = true),
         CatalogEntry("pornhub", "Pornhub", adult = true),
-        CatalogEntry("eporner", "Eporner", adult = true),
         CatalogEntry("xhamster", "xHamster", adult = true),
-        CatalogEntry("noodlemagazine", "NoodleMag", adult = true),
-        CatalogEntry("spankbang", "SpankBang", adult = true),
+        CatalogEntry("eporner", "Eporner", adult = true),
         CatalogEntry("beeg", "Beeg", adult = true),
-        CatalogEntry("rule34video", "Rule34", adult = true),
-        CatalogEntry("hstream", "Hstream", adult = true),
+        CatalogEntry("spankbang", "SpankBang", adult = true),
     )
 
     fun labelOf(providerId: String): String {
@@ -64,20 +59,20 @@ object OnDeviceSources {
     fun catalog(includeAdult: Boolean): List<CatalogEntry> =
         CATALOG.filter { includeAdult || !it.adult }
 
-    suspend fun loadHome(context: Context, providerId: String, limit: Int = 24): List<SourceMediaItem> =
+    suspend fun loadHome(context: Context, providerId: String, limit: Int = 40, page: Int = 1): List<SourceMediaItem> =
         withContext(Dispatchers.IO) {
-            MultiSourceProvider.getHome(context, providerId, limit = limit, page = 1)
+            MultiSourceProvider.getHome(context, providerId, limit = limit, page = page)
                 .map { it.toSourceItem(providerId) }
         }
 
-    suspend fun search(context: Context, providerId: String, query: String, limit: Int = 24): List<SourceMediaItem> =
+    suspend fun search(context: Context, providerId: String, query: String, limit: Int = 40, page: Int = 1): List<SourceMediaItem> =
         withContext(Dispatchers.IO) {
-            MultiSourceProvider.search(context, providerId, query, limit = limit, page = 1)
+            MultiSourceProvider.search(context, providerId, query, limit = limit, page = page)
                 .map { it.toSourceItem(providerId) }
         }
 
     suspend fun ytdlpSearch(context: Context, query: String): List<SourceMediaItem> = withContext(Dispatchers.IO) {
-        YtDlpResolver.search(context, query, limit = 20, providerId = "youtube")
+        YtDlpResolver.search(context, query, limit = 30, providerId = "youtube")
             .map { it.toSourceItem("ytdlp_server") }
     }
 
@@ -100,6 +95,7 @@ object OnDeviceSources {
             }
             val sd: StreamData? = runCatching {
                 when (pid) {
+                    "moviesmod", "mod" -> MoviesModProvider.getStreamData(link, context)
                     "dailymotion" -> DailymotionProvider.getStreamData(link, context)
                     "bilibili" -> BilibiliProvider.getStreamData(link, context)
                     "olamovies", "ola" -> OlaMoviesProvider.getStreamData(link, context)
@@ -109,14 +105,8 @@ object OnDeviceSources {
                     "pornhub" -> PornhubProvider.getStreamData(link, context)
                     "eporner" -> EpornerProvider.getStreamData(link, context)
                     "xhamster" -> XHamsterProvider.getStreamData(link, context)
-                    "noodlemagazine", "noodlemag" -> NoodleMagazineProvider.getStreamData(link, context)
                     "spankbang" -> SpankBangProvider.getStreamData(link, context)
                     "beeg" -> BeegProvider.getStreamData(link, context)
-                    "rule34video", "rule34" -> Rule34VideoProvider.getStreamData(link, context)
-                    "hstream" -> HstreamProvider.getStreamData(link, context)
-                        ?: Hanime1Provider.getStreamData(link, context)
-                    "hanime1", "hanime" -> Hanime1Provider.getStreamData(link, context)
-                        ?: HstreamProvider.getStreamData(link, context)
                     else -> null
                 }
             }.getOrNull()
@@ -127,7 +117,6 @@ object OnDeviceSources {
 
     private fun VideoItem.toSourceItem(providerId: String): SourceMediaItem {
         val pid = providerId.lowercase()
-        // Fix Sextb & scrapers that store the full video page URL in uploaderUrl while id is just a slug.
         val resolvedLink = when {
             id.startsWith("http://") || id.startsWith("https://") -> id
             pid == "sextb" && !uploaderUrl.isNullOrBlank() && uploaderUrl.startsWith("http") -> {
@@ -135,7 +124,7 @@ object OnDeviceSources {
                 uploaderUrl
             }
             !uploaderUrl.isNullOrBlank() && uploaderUrl.startsWith("http") &&
-                pid in setOf("hstream", "olamovies", "eporner", "pornhub", "xhamster", "spankbang", "noodlemagazine", "rule34video", "beeg", "archiveorg") ->
+                pid in setOf("moviesmod", "olamovies", "eporner", "pornhub", "xhamster", "spankbang", "beeg", "archiveorg") ->
                 uploaderUrl
             else -> id
         }
@@ -159,8 +148,10 @@ object OnDeviceSources {
 
     private fun StreamData.toStreamOptions(defaultServer: String): List<SourceStreamOption> {
         val out = mutableListOf<SourceStreamOption>()
-        availableStreamOptions.forEach { opt ->
+        // Prefer muxed streams first so external playback starts instantly without needing a second stream.
+        availableStreamOptions.sortedByDescending { it.isMuxed }.forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
+            val audio = opt.audioUrl ?: opt.audioStream?.content
             if (u.startsWith("http")) {
                 out += SourceStreamOption(
                     server = opt.sourceName.ifBlank { defaultServer },
@@ -168,6 +159,7 @@ object OnDeviceSources {
                     quality = opt.qualityLabel.ifBlank { opt.format.ifBlank { "Auto" } },
                     isHls = ExternalStreams.looksLikeHls(u) || opt.format.contains("m3u8", true),
                     headers = opt.headers.ifEmpty { headers },
+                    audioUrl = audio?.takeIf { !opt.isMuxed && it.startsWith("http") },
                 )
             }
         }

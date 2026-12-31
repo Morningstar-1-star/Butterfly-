@@ -71,14 +71,22 @@ enum class Wash(val label: String, val strength: Float) { @SerialName("NONE") NO
 @Serializable
 enum class ThemeMode(val label: String) { @SerialName("SYSTEM") SYSTEM("Follow phone"), @SerialName("DARK") DARK("Dark"), @SerialName("LIGHT") LIGHT("Light") }
 
+enum class AmbientMode(val label: String) {
+    @SerialName("CINEMA_GLOW") CINEMA_GLOW("Cinema Glow"),
+    @SerialName("AMBILIGHT") AMBILIGHT("Ambilight"),
+    @SerialName("FRAME_EXTEND") FRAME_EXTEND("Frame Extend"),
+    @SerialName("SUBTLE") SUBTLE("Subtle"),
+    @SerialName("OFF") OFF("Off"),
+}
+
 /**
  * The one colour in an otherwise black-and-white app: what's on, what's picked. [GRAPHITE] is
- * none at all (white on dark, black on light), as Oriel was before it had the choice.
+ * none at all (white on dark, black on light).
  */
 @Serializable
 enum class Accent(val label: String) {
     /** Coral, the default. */
-    @SerialName("ORIEL") ORIEL("Oriel"),
+    @SerialName("ORIEL") ORIEL("Coral"),
     @SerialName("AMBER") AMBER("Amber"), @SerialName("GREEN") GREEN("Green"), @SerialName("BLUE") BLUE("Blue"),
     @SerialName("INDIGO") INDIGO("Indigo"), @SerialName("PINK") PINK("Pink"), @SerialName("GRAPHITE") GRAPHITE("Graphite"),
 }
@@ -121,6 +129,10 @@ data class SettingsState(
     val danmakuOpacity: Float = 0.85f,
     val seekbarColor: Long = 0L,
     val seekbarThumbUri: String? = null,
+    val forceMusicNormalSpeed: Boolean = true,
+    val ambientMode: AmbientMode = AmbientMode.CINEMA_GLOW,
+    val hideShorts: Boolean = false,
+    val geminiApiKey: String = "",
     // Community extras
     val sponsorBlock: Boolean = true,
     val sponsorCategories: Set<String> = SponsorBlock.DEFAULT_CATEGORIES,

@@ -814,8 +814,8 @@ class YouTube(
         private const val SHORTS_SEED = "CA8%3D"
         private const val CHANNEL_SEARCH_PARAMS = "EgZzZWFyY2jyBgQKAloA"
         private val HLS_CLIENTS = listOf(YouTubeClient.VISIONOS, YouTubeClient.IOS)
-        private const val HLS_HEDGE_MS = 450L
-        private const val HLS_TIMEOUT_MS = 18_000L
+        private const val HLS_HEDGE_MS = 250L
+        private const val HLS_TIMEOUT_MS = 16_000L
         private val PLAYER_CLIENTS = listOf(YouTubeClient.VISIONOS, YouTubeClient.ANDROID_VR_1_65_10, YouTubeClient.IOS, YouTubeClient.TVHTML5, YouTubeClient.WEB_EMBEDDED_PLAYER)
 
         const val HOME = "FEwhat_to_watch"
@@ -823,6 +823,7 @@ class YouTube(
         const val SUBSCRIBED_CHANNELS = "FEchannels"
         const val HISTORY = "FEhistory"
         const val PLAYLISTS = "FEplaylist_aggregation"
+        const val LIBRARY = "FElibrary"
         const val WATCH_LATER = "WL"
         const val LIKED_VIDEOS = "LL"
 

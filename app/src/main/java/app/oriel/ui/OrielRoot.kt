@@ -92,6 +92,7 @@ import app.oriel.ui.screens.AccountSwitcher
 import app.oriel.ui.screens.AddAccountSheet
 import app.oriel.ui.screens.ChannelScreen
 import app.oriel.ui.screens.ChannelsScreen
+import app.oriel.ui.screens.ExploreScreen
 import app.oriel.ui.screens.HistoryScreen
 import app.oriel.ui.screens.HomeScreen
 import app.oriel.ui.screens.InboxSheet
@@ -154,7 +155,16 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
     val onLogin = top?.isAt(LoginRoute::class) == true
     val showTabBar = !onLogin && !onShorts
     val face = app.graph.account.account.collectAsState().value?.avatar
-    val tabs = remember(face) { if (face == null) TABS else TABS.map { if (it.label == "You") it.copy(avatar = face) else it } }
+    val hideShorts by app.graph.settings.state.collectSlice { it.hideShorts }
+    val tabs = remember(face, hideShorts) {
+        TABS.map { t ->
+            when {
+                hideShorts && t.label == "Shorts" -> BottomTab("Explore", OrielIcons.Globe)
+                face != null && t.label == "You" -> t.copy(avatar = face)
+                else -> t
+            }
+        }
+    }
     val backdrop = rememberLayerBackdrop()
     val record = backdropWanted()
     val reduce = LocalReduceAnimation.current
@@ -192,7 +202,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
             // Never over an alert or a report already open: it waits its turn.
             snapshotFlow { app.alert == null && app.report == null }.first { it }
             app.alert = AlertSpec(
-                "Help improve Oriel?",
+                "Help improve Butterfly?",
                 "Share anonymous usage counts: app opens, which features get used, crashes, and the app and Android version. Never what you watch or search, and nothing tied to you or your account. You can change this in Settings.",
                 listOf(
                     AlertAction("Don't Share") { graph.settings.update { it.copy(telemetry = false) } },
@@ -211,7 +221,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
             // Remembered before it's shown: if showing it went wrong too, it isn't asked again and again.
             withContext(Dispatchers.IO) { CrashLog.markAsked(graph.context, crash.time) }
             app.alert = AlertSpec(
-                "Oriel closed unexpectedly",
+                "Butterfly closed unexpectedly",
                 "A note of what went wrong is kept on this phone. Sending it helps get it fixed; you'll see everything in it first.",
                 listOf(
                     AlertAction("Not now"),
@@ -281,7 +291,7 @@ fun OrielRoot(app: AppState, inPip: Boolean) {
                     LiquidPage(backSwipe) {
                         when (tab) {
                             Tab.HOME -> HomeScreen()
-                            Tab.SHORTS -> ShortsGridScreen()
+                            Tab.SHORTS -> if (hideShorts) ExploreScreen() else ShortsGridScreen()
                             Tab.SUBSCRIPTIONS -> SubscriptionsScreen()
                             Tab.YOU -> YouScreen()
                         }

@@ -396,15 +396,33 @@ fun LoadingRow(modifier: Modifier = Modifier) {
 }
 
 /**
- * iOS's activity indicator: eight rounded spokes, the lit one stepping round once a second
- * and the rest trailing off. Drawn in one layer; only the draw phase ticks.
+ * Sleek modern buffering indicator: a luminous sweeping arc inside a translucent track ring,
+ * with a gentle breathing sweep so buffering looks smooth and refined.
  */
 @Composable
-fun ActivityIndicator(modifier: Modifier = Modifier, size: Dp = 22.dp, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun ActivityIndicator(modifier: Modifier = Modifier, size: Dp = 24.dp, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val reduce = LocalReduceAnimation.current
-    val turn = if (reduce) null else rememberInfiniteTransition(label = "spin").animateFloat(0f, 8f, infiniteRepeatable(tween(960, easing = LinearEasing)), label = "spin")
+    val transition = if (reduce) null else rememberInfiniteTransition(label = "liquid-buffer")
+    val angle = transition?.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "angle")
+    val sweep = transition?.animateFloat(
+        42f, 240f,
+        infiniteRepeatable(tween(780, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "sweep",
+    )
     Canvas(modifier.size(size).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
-        drawActivitySpokes(color, step = turn?.value?.toInt() ?: 0)
+        val strokeWidth = (this.size.minDimension * 0.105f).coerceAtLeast(2.2f)
+        val inset = strokeWidth / 2f + 1f
+        val arcSize = androidx.compose.ui.geometry.Size(this.size.width - inset * 2f, this.size.height - inset * 2f)
+        val topLeft = Offset(inset, inset)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        // Faint glass halo track
+        drawArc(color.copy(alpha = color.alpha * 0.18f), 0f, 360f, false, topLeft, arcSize, style = stroke)
+        // Soft trailing glow
+        val start = angle?.value ?: 0f
+        val arcSweep = sweep?.value ?: 120f
+        drawArc(color.copy(alpha = color.alpha * 0.35f), start - 18f, arcSweep + 18f, false, topLeft, arcSize, style = stroke)
+        // Crisp leading arc
+        drawArc(color, start, arcSweep * 0.72f, false, topLeft, arcSize, style = stroke)
     }
 }
 

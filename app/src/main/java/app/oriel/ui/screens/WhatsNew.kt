@@ -106,7 +106,7 @@ internal fun WhatsNew(history: ReleaseHistory, installed: String, betas: Boolean
         return
     }
     val passed = if (from == null) emptyList() else past.drop(1).filter { it.semVer > from }
-    SheetNote(listOfNotNull("Oriel ${lead.version}", releaseDate(lead)).joinToString(" · "))
+    SheetNote(listOfNotNull("Butterfly ${lead.version}", releaseDate(lead)).joinToString(" · "))
     Notes(lead, Modifier.padding(horizontal = SHEET_GUTTER, vertical = 4.dp))
     passed.forEach { r ->
         SheetLabel("Also new since $from, in ${r.version}", Modifier.padding(top = 8.dp))

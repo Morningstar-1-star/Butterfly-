@@ -3,11 +3,15 @@ package app.oriel.ui.player
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -15,19 +19,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,17 +45,25 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.oriel.core.COMMENT_LIMIT
 import app.oriel.core.model.AccountInfo
 import app.oriel.core.model.Comment
 import app.oriel.ui.AppState
+import app.oriel.ui.components.ActionPill
 import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.Avatar
+import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetNote
+import app.oriel.ui.components.SheetTitle
 import app.oriel.ui.components.popIn
 import app.oriel.ui.components.quietInk
 import app.oriel.ui.components.veil
@@ -91,6 +107,7 @@ private fun Writer(app: AppState, model: CommentsModel, me: AccountInfo?, modifi
     val scope = rememberCoroutineScope()
     val answering = c.answering
     val editing = c.editing
+    var gifSheetOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = answering != null || editing != null) { model.stop() }
     LaunchedEffect(answering?.id, editing?.id) { if (answering != null || editing != null) focus.requestFocus() }
     val label = if (editing != null) "Your comment" else if (answering != null) "Write a reply" else "Comment as ${me.shownName()}"
@@ -120,9 +137,79 @@ private fun Writer(app: AppState, model: CommentsModel, me: AccountInfo?, modifi
                         modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
                     )
                 }
+                Box(
+                    Modifier.size(44.dp).clickable(null, GlyphPress, role = Role.Button, onClickLabel = "Attach GIF") {
+                        haptics.play(Haptic.Tap)
+                        gifSheetOpen = true
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("GIF", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = quietInk())
+                }
                 if (model.draft.text.isNotBlank()) SendButton(c.sending, send)
             }
         }
+    }
+    if (gifSheetOpen) {
+        GifCommentSheet(
+            onDismiss = { gifSheetOpen = false },
+            onPick = { url ->
+                val prefix = if (model.draft.text.isBlank() || model.draft.text.endsWith(" ")) "" else " "
+                val next = (model.draft.text + prefix + url).take(COMMENT_LIMIT)
+                model.draft = TextFieldValue(next, TextRange(next.length))
+                gifSheetOpen = false
+                app.notice("GIF link added to comment")
+            },
+        )
+    }
+}
+
+private val QUICK_GIFS = listOf(
+    "Applaud" to "https://media.giphy.com/media/l3q2XhfQ8oCkm1Ts4/giphy.gif",
+    "Fire" to "https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif",
+    "Mind blown" to "https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif",
+    "Laughing" to "https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif",
+    "Thumbs up" to "https://media.giphy.com/media/111ebonMs90YLu/giphy.gif",
+    "Popcorn" to "https://media.giphy.com/media/pUeXcg80cO8I8/giphy.gif",
+)
+
+@Composable
+private fun GifCommentSheet(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var customUrl by remember { mutableStateOf("") }
+    OrielSheet(onDismiss, scrollable = true) {
+        SheetTitle("Add a GIF")
+        SheetNote("YouTube's API blocks direct binary GIF uploads from third-party clients, so GIFs are attached as previewable links in Butterfly.")
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QUICK_GIFS.take(3).forEach { (label, url) ->
+                ChoiceChip(label, selected = false) { onPick(url) }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QUICK_GIFS.drop(3).forEach { (label, url) ->
+                ChoiceChip(label, selected = false) { onPick(url) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.padding(horizontal = SHEET_GUTTER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = customUrl,
+                onValueChange = { customUrl = it },
+                label = { Text("Paste GIF URL (Giphy / Tenor / .gif)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ActionPill("Attach GIF link", null, filled = true, onClick = {
+                val u = customUrl.trim()
+                if (u.startsWith("http://") || u.startsWith("https://")) onPick(u)
+            })
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 

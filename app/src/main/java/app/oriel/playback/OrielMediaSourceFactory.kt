@@ -89,11 +89,23 @@ class OrielMediaSourceFactory(
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val uri = mediaItem.localConfiguration?.uri
-        if (uri?.scheme == app.oriel.sources.ExternalStreams.URI_SCHEME) {
-            return if (uri.host == app.oriel.sources.ExternalStreams.KIND_HLS) {
+        val externalUri = uri?.scheme == app.oriel.sources.ExternalStreams.URI_SCHEME
+        if (externalUri) {
+            val token = uri.pathSegments.firstOrNull()
+            val entry = token?.let(app.oriel.sources.ExternalStreams::lookup)
+            val videoSource = if (uri.host == app.oriel.sources.ExternalStreams.KIND_HLS) {
                 (externalHls ?: hls).createMediaSource(mediaItem)
             } else {
                 (externalProgressive ?: progressive).createMediaSource(mediaItem)
+            }
+            val audioToken = entry?.let(app.oriel.sources.ExternalStreams::registerAudioTrack)
+            return if (audioToken != null) {
+                val audioUri = "${app.oriel.sources.ExternalStreams.URI_SCHEME}://${app.oriel.sources.ExternalStreams.KIND_PROGRESSIVE}/$audioToken".toUri()
+                val audioItem = mediaItem.buildUpon().setUri(audioUri).build()
+                val audioSource = (externalProgressive ?: progressive).createMediaSource(audioItem)
+                MergingMediaSource(true, true, videoSource, audioSource)
+            } else {
+                videoSource
             }
         }
         if (uri?.scheme != "oriel") return progressive.createMediaSource(mediaItem)

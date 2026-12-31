@@ -34,6 +34,9 @@ object ExternalStreams {
         val title: String,
         val sourceName: String,
         val thumbnail: String? = null,
+        val audioUrl: String? = null,
+        val providerId: String? = null,
+        val sourceLink: String? = null,
     )
 
     private const val MAX_ENTRIES = 128
@@ -56,9 +59,12 @@ object ExternalStreams {
         isHls: Boolean = looksLikeHls(url),
         headers: Map<String, String> = emptyMap(),
         thumbnail: String? = null,
+        audioUrl: String? = null,
+        providerId: String? = null,
+        sourceLink: String? = null,
     ): Video {
         val token = sha1Short("$sourceName|$url")
-        entries[token] = Entry(token, url, isHls, headers, title, sourceName, thumbnail)
+        entries[token] = Entry(token, url, isHls, headers, title, sourceName, thumbnail, audioUrl, providerId, sourceLink)
         return Video(
             id = "$ID_PREFIX$token",
             title = title,
@@ -66,6 +72,14 @@ object ExternalStreams {
             thumbnail = thumbnail,
             isLive = false,
         )
+    }
+
+    /** Registers a separate audio-only sibling entry so MergingMediaSource can resolve its headers via the same DataSource. */
+    fun registerAudioTrack(parent: Entry): String? {
+        val audio = parent.audioUrl?.takeIf { it.startsWith("http") } ?: return null
+        val token = "${parent.token}_a"
+        entries[token] = parent.copy(token = token, url = audio, isHls = looksLikeHls(audio), audioUrl = null)
+        return token
     }
 
     fun looksLikeHls(url: String): Boolean {
@@ -103,11 +117,9 @@ object ExternalStreams {
                 if (uri.scheme != URI_SCHEME) return dataSpec
                 val token = uri.pathSegments.firstOrNull() ?: throw IOException("Missing external stream token")
                 val entry = entries[token] ?: throw IOException("External stream expired; re-resolve from Sources")
-                val mergedHeaders = if (entry.headers.isEmpty()) {
-                    dataSpec.httpRequestHeaders
-                } else {
-                    dataSpec.httpRequestHeaders + entry.headers
-                }
+                val uaHeader = if (entry.headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) emptyMap()
+                else mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                val mergedHeaders = dataSpec.httpRequestHeaders + uaHeader + entry.headers
                 return dataSpec.buildUpon()
                     .setUri(entry.url.toUri())
                     .setHttpRequestHeaders(mergedHeaders)

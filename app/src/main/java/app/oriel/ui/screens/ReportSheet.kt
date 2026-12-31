@@ -167,7 +167,7 @@ fun ReportSheet(app: AppState, request: ReportRequest, onDismiss: () -> Unit) {
                     crashSignature = if (kind == ReportKind.CRASH) stored?.crashes?.firstOrNull()?.signature else null,
                 )
                 if (issue.truncated) {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Oriel problem report", ProblemReport.compose(input())))
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Butterfly problem report", ProblemReport.compose(input())))
                 }
                 close {
                     if (issue.truncated) app.notice("The report was too long for a link, so it's copied. Paste it into the issue where it asks.")
@@ -182,7 +182,7 @@ fun ReportSheet(app: AppState, request: ReportRequest, onDismiss: () -> Unit) {
             ActionPill("Share…", OrielIcons.Share, enabled = ready, modifier = Modifier.fillMaxWidth(), onClick = {
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Oriel problem report: ${kind.label}")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Butterfly problem report: ${kind.label}")
                     .putExtra(Intent.EXTRA_TEXT, ProblemReport.compose(input()))
                 close { runCatching { context.startActivity(Intent.createChooser(send, "Share problem report")) } }
             })

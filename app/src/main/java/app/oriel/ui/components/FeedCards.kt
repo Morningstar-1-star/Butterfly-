@@ -1,9 +1,11 @@
 package app.oriel.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -235,8 +237,8 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
         val sourceBadge = remember(video.id) { HomeSourceMixer.badgeOf(video) }
         if (sourceBadge != null) {
             Box(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(top = 7.dp, end = 7.dp)
+                Modifier.align(Alignment.TopStart)
+                    .padding(top = 7.dp, start = 7.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(Color.Black.copy(alpha = 0.62f))
                     .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
@@ -248,36 +250,61 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
         if (showQuick && !sideways && !HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) {
             val haptics = rememberHaptics()
             Column(
-                Modifier.align(Alignment.TopStart).padding(top = 7.dp, start = 7.dp),
+                Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
             ) {
-                ThumbQuickButton(OrielIcons.WatchLater, "Watch later") {
-                    haptics.play(Haptic.Tap)
-                    val saved = app.graph.actions.toggleWatchLater(video)
-                    app.notice(if (saved) "Saved to Watch later" else "Removed from Watch later")
-                }
-                ThumbQuickButton(OrielIcons.Queue, "Add to queue") {
-                    haptics.play(Haptic.Tap)
-                    app.connection.addToQueue(listOf(video))
-                    app.notice("Added to queue")
-                }
+                ThumbQuickButton(
+                    icon = OrielIcons.WatchLater,
+                    label = "Watch later (hold for playlists)",
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        val saved = app.graph.actions.toggleWatchLater(video)
+                        app.notice(if (saved) "Saved to Watch later · Hold to pick playlist" else "Removed from Watch later")
+                    },
+                    onLongClick = {
+                        haptics.play(Haptic.Expand)
+                        app.saveTarget = video
+                    },
+                )
+                ThumbQuickButton(
+                    icon = OrielIcons.Queue,
+                    label = "Add to queue",
+                    onClick = {
+                        haptics.play(Haptic.Tap)
+                        app.connection.addToQueue(listOf(video))
+                        app.notice("Added to queue")
+                    },
+                )
             }
         }
         LengthTag(video, Modifier.align(Alignment.BottomStart).padding(start = if (sideways) 9.dp else 11.dp, bottom = if (sideways) 9.dp else 8.dp))
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThumbQuickButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+private fun ThumbQuickButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     Box(
-        Modifier.size(30.dp)
+        Modifier.size(32.dp)
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.56f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-            .clickable(null, GlyphPress, onClickLabel = label, role = Role.Button, onClick = onClick),
+            .border(0.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .combinedClickable(
+                interactionSource = null,
+                indication = GlyphPress,
+                onClickLabel = label,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(17.dp))
     }
 }
 

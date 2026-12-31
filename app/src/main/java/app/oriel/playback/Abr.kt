@@ -100,8 +100,8 @@ class Abr(context: Context, val throughput: Throughput = Throughput()) {
     companion object {
         private const val KEY_WIFI = "wifi"
         private const val KEY_CELL = "cell"
-        private const val DEFAULT_WIFI = 12_000_000L
-        private const val DEFAULT_CELL = 5_000_000L
+        private const val DEFAULT_WIFI = 6_000_000L
+        private const val DEFAULT_CELL = 2_500_000L
         private const val MIN = 200_000L
         private const val MAX = 80_000_000L
         private val WIFI_TYPES = intArrayOf(C.NETWORK_TYPE_WIFI, C.NETWORK_TYPE_ETHERNET, C.NETWORK_TYPE_OTHER, C.NETWORK_TYPE_UNKNOWN)
@@ -125,7 +125,7 @@ private const val START_US = START_MS * 1_000L
 @UnstableApi
 private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    45_000, 45_000, 90_000, 90_000, START_MS, START_MS, 3_000, 3_000, C.LENGTH_UNSET, false, false, 15_000, true,
+    30_000, 30_000, 60_000, 60_000, START_MS, START_MS, 1_500, 1_500, C.LENGTH_UNSET, false, false, 10_000, true,
 ) {
     private val refill = Refill()
     private val opening = Opening()
@@ -340,8 +340,8 @@ internal class Refill {
         /** Arriving this many times faster than it plays. */
         const val FAST = 2
         const val SUSTAINABLE = 1.25f
-        const val RECOVERED_US = 2_000_000L
-        const val QUICK_US = 1_500_000L
-        val NEED_US = longArrayOf(3_000_000, 6_000_000, 10_000_000)
+        const val RECOVERED_US = 1_500_000L
+        const val QUICK_US = 1_000_000L
+        val NEED_US = longArrayOf(1_500_000, 3_500_000, 6_000_000)
     }
 }

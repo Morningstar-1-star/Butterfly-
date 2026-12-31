@@ -308,13 +308,18 @@ class MediaServerClient(
 
     companion object {
         val DEFAULT_PROVIDERS = listOf(
+            SourceProvider("moviesmod", "MoviesMod", "Movies/TV"),
             SourceProvider("olamovies", "OlaMovies", "Movies/TV"),
-            SourceProvider("dailymotion", "Dailymotion", "Video"),
             SourceProvider("bilibili", "Bilibili", "Video"),
-            SourceProvider("tencent", "Tencent", "Video"),
+            SourceProvider("dailymotion", "Dailymotion", "Video"),
             SourceProvider("archiveorg", "Archive.org", "Video"),
+            SourceProvider("tencent", "Tencent", "Video"),
             SourceProvider("sextb", "Sextb", "18+"),
-            SourceProvider("hstream", "Hstream", "Hentai"),
+            SourceProvider("pornhub", "Pornhub", "18+"),
+            SourceProvider("xhamster", "xHamster", "18+"),
+            SourceProvider("eporner", "Eporner", "18+"),
+            SourceProvider("beeg", "Beeg", "18+"),
+            SourceProvider("spankbang", "SpankBang", "18+"),
         )
     }
 }

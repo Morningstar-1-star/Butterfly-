@@ -136,7 +136,7 @@ object CrashLog {
         val gb = Math.round(mem.totalMem / (1024.0 * 1024 * 1024)).coerceAtLeast(1)
         val metrics = context.resources.displayMetrics
         return listOf(
-            "App" to "Oriel ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), ${BuildConfig.BUILD_TYPE}",
+            "App" to "Butterfly ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), ${BuildConfig.BUILD_TYPE}",
             "Installed from" to installSource(context),
             "Device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",

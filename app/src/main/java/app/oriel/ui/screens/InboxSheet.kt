@@ -2,6 +2,8 @@ package app.oriel.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +47,10 @@ import app.oriel.core.model.InboxNotification
 import app.oriel.core.model.InboxPage
 import app.oriel.core.model.Video
 import app.oriel.ui.AppState
+import app.oriel.data.NotificationKind
+import app.oriel.data.kind
 import app.oriel.ui.components.Avatar
+import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.LocalSheetClose
 import app.oriel.ui.components.MessageState
 import app.oriel.ui.components.OrielIcons
@@ -149,7 +155,17 @@ fun InboxSheet(app: AppState) {
     val state by model.state.collectAsState()
     val rules by app.graph.notifications.rules.collectAsState()
     var all by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("All") }
     val wanted = remember(state.items, rules) { state.items.filter(rules::allows) }
+    val baseShown = if (all) state.items else wanted
+    val filteredShown = remember(baseShown, filter) {
+        when (filter) {
+            "Replies & Likes" -> baseShown.filter { it.kind() == NotificationKind.REPLY }
+            "Uploads" -> baseShown.filter { it.kind() == NotificationKind.UPLOAD || it.kind() == NotificationKind.LIVE }
+            "Other" -> baseShown.filter { it.kind() == NotificationKind.OTHER }
+            else -> baseShown
+        }
+    }
     val list = rememberPageState()
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.let { i -> i.totalItemsCount > 0 && (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 4 } }
@@ -162,6 +178,16 @@ fun InboxSheet(app: AppState) {
         SheetTitle("Notifications", trailing = {
             SheetCircle(OrielIcons.Settings, "Notification settings", 17.dp) { close { app.navigate(SettingsSectionRoute(SettingsSection.NOTIFICATIONS.name)) } }
         })
+        if (rules.on && state.items.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = SHEET_GUTTER, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("All", "Replies & Likes", "Uploads", "Other").forEach { chip ->
+                    ChoiceChip(chip, selected = filter == chip) { filter = chip }
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxWidth(), list) {
             when {
                 !rules.on -> item(key = "off") {
@@ -174,10 +200,15 @@ fun InboxSheet(app: AppState) {
                 state.items.isEmpty() -> item(key = "empty") { MessageState("You're all caught up. New uploads and replies show up here.", icon = OrielIcons.Bell) }
                 else -> {
                     state.error?.let { e -> item(key = "notice") { NoticeRow(e, action = "Try again", onAction = { model.load(refresh = true) }) } }
-                    val shown = if (all) state.items else wanted
-                    itemsIndexed(shown, key = { _, n -> n.id }, contentType = { _, _ -> "notification" }) { i, n ->
-                        InboxRow(n, feedItem(), line = i > 0) {
-                            close { open(app, n) }
+                    if (filteredShown.isEmpty()) {
+                        item(key = "filtered-empty") {
+                            MessageState("No notifications in \"$filter\" yet.", icon = OrielIcons.Bell)
+                        }
+                    } else {
+                        itemsIndexed(filteredShown, key = { _, n -> n.id }, contentType = { _, _ -> "notification" }) { i, n ->
+                            InboxRow(n, feedItem(), line = i > 0) {
+                                close { open(app, n) }
+                            }
                         }
                     }
                 }

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,6 +54,7 @@ import app.oriel.ui.LocalAppState
 import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.components.AmbientLight
 import app.oriel.ui.components.CARD_CORNER
+import app.oriel.ui.components.CardSize
 import app.oriel.ui.components.ItemRow
 import app.oriel.ui.components.LoadingRow
 import app.oriel.ui.components.MessageState
@@ -74,6 +76,7 @@ import app.oriel.ui.glass.LocalAppBackdrop
 import app.oriel.ui.glass.backdrop.backdrops.layerBackdrop
 import app.oriel.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import app.oriel.ui.glass.backdropWanted
+import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.screens.rememberPageState
 import app.oriel.ui.theme.ArtworkPalette
 import app.oriel.ui.theme.LocalLiquidMotion
@@ -100,11 +103,15 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     var aboutOpen by rememberSaveable(video.id) { mutableStateOf(false) }
     var transcriptOpen by rememberSaveable(video.id) { mutableStateOf(false) }
     var chatOpen by rememberSaveable(video.id) { mutableStateOf(false) }
+    var queueOpen by rememberSaveable(video.id) { mutableStateOf(false) }
+    val isPlaying by app.connection.isPlaying.collectAsState()
+    val ambientMode by app.graph.settings.state.collectSlice { it.ambientMode }
+    val queue by app.connection.queue.collectAsState()
     val listState = rememberPageState()
     val relatedState = rememberPageState()
     LaunchedEffect(video.id) { listState.scrollToItem(0); relatedState.scrollToItem(0) }
     // The page outlives its visit; the panels over it don't.
-    LaunchedEffect(app.sheet) { snapshotFlow { app.sheet.progress.value < 0.01f }.collect { if (it) { commentsOpen = false; aboutOpen = false; transcriptOpen = false; chatOpen = false } } }
+    LaunchedEffect(app.sheet) { snapshotFlow { app.sheet.progress.value < 0.01f }.collect { if (it) { commentsOpen = false; aboutOpen = false; transcriptOpen = false; chatOpen = false; queueOpen = false } } }
     // The list that ends in what to watch next: the page's own, or the second pane's.
     val endList = if (split != null) relatedState else listState
     val nearEnd by remember(endList) { derivedStateOf { endList.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= endList.layoutInfo.totalItemsCount - 4 } == true } }
@@ -114,7 +121,8 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     val about = remember { PanelMorph() }
     val transcript = remember { PanelMorph() }
     val chat = remember { PanelMorph() }
-    val panels = listOf(morph, about, chat)
+    val queueMorph = remember { PanelMorph() }
+    val panels = listOf(morph, about, chat, queueMorph)
     val density = LocalDensity.current
     fun PanelMorph.leave(from: String) {
         this.from = boundsOf(from)
@@ -132,20 +140,28 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
         Box((if (split != null) Modifier.padding(top = split.videoHeight).width(split.primaryWidth).fillMaxHeight() else Modifier.fillMaxSize())
             .onPlaced { at -> panels.forEach { it.box = at } }) {
             Box(Modifier.fillMaxSize().then(if (glass) Modifier.layerBackdrop(backdrop) else Modifier).background(palette.background)) {
-                // The picture's own light, running down from it over the page.
+                // Live cinematic ambient glow sampling the playing video TextureView (ONLY on Watch page).
                 val meter = remember(listState) { ScrollMeter(listState) }
-                AmbientLight(remember(video.id) { Thumbnails.of(video, 320) }, palette.background, meter::px)
+                val activeWatch = app.sheet.expanded && !app.sheet.fullscreen
+                LiveVideoAmbient(ambientMode, isPlaying, activeWatch, palette.background, meter::px)
                 WatchList(app, video, state, palette, listState, related = split == null && built >= BUILD_STEPS,
+                    hasMiniQueue = queue.size >= 2,
                     onCard = { key, at -> (if (key == "about") about else morph).cards[key] = at }) { key ->
                     if (key == "about") { about.leave(key); aboutOpen = true } else openFrom(key)
                 }
             }
             CompositionLocalProvider(LocalAppBackdrop provides if (glass) backdrop else null) {
-                if (built > 1) WatchDock(
-                    app, video, state, onComments = { openFrom("dock") }, onChat = { chat.leave("dock"); chatOpen = true },
-                    modifier = Modifier.align(Alignment.BottomCenter).onPlaced { at -> panels.forEach { it.cards["dock"] = at } }
+                if (built > 1) Column(
+                    Modifier.align(Alignment.BottomCenter)
                         .graphicsLayer { alpha = 1f - smoothstep(0.1f, 0.6f, panels.maxOf { it.progress() }) },
-                )
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MiniQueueBar(app, onExpand = { queueMorph.leave("dock"); queueOpen = true })
+                    WatchDock(
+                        app, video, state, onComments = { openFrom("dock") }, onChat = { chat.leave("dock"); chatOpen = true },
+                        modifier = Modifier.onPlaced { at -> panels.forEach { it.cards["dock"] = at } },
+                    )
+                }
                 state.page?.let { page ->
                     val list = rememberPageState()
                     LaunchedEffect(video.id) { list.scrollToItem(0) }
@@ -156,6 +172,10 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
                     page.chatToken?.let { token ->
                         PagePanel("Live chat", null, chatOpen, chat, lines, { chatOpen = false }, { chatOpen = false }, line = { lines.canScrollForward }) { LiveChat(app, token, lines) }
                     }
+                }
+                val qList = rememberPageState()
+                PagePanel("Queue", queue.size.takeIf { it > 1 }?.toString(), queueOpen, queueMorph, qList, onBack = { queueOpen = false }, onClose = { queueOpen = false }, line = { false }) {
+                    QueueSheetContent(app)
                 }
                 CommentsPanel(app, video, commentsOpen, morph) { commentsOpen = false }
             }
@@ -201,6 +221,7 @@ private const val BUILD_STEPS = 3
 @Composable
 private fun WatchList(
     app: AppState, video: Video, state: WatchState, palette: ArtworkPalette, list: LazyListState, related: Boolean,
+    hasMiniQueue: Boolean = false,
     onCard: (String, LayoutCoordinates) -> Unit, onOpen: (String) -> Unit,
 ) {
     val page = state.page
@@ -211,7 +232,7 @@ private fun WatchList(
     val rows = LocalWindowLayout.current.wide
     val groups = remember(state.related, rows) { groupRelated(state.related, rows) }
     val mosaic = remember(video.id) { Mosaic() }
-    val clear = TAB_BAR_HEIGHT + floatingBarInsets.asPaddingValues().calculateBottomPadding() + 24.dp
+    val clear = TAB_BAR_HEIGHT + floatingBarInsets.asPaddingValues().calculateBottomPadding() + (if (hasMiniQueue) 84.dp else 24.dp)
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().newPage(video.id), contentPadding = PaddingValues(bottom = clear)) {
         item(key = "title") { TitleBlock(video, palette) }
         item(key = "channel") { ChannelLine(app, video, page?.subscribersText, palette) }

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +34,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -300,7 +304,37 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(listOfNotNull(post.likesText?.let { "$it likes" }, post.commentsText?.let { "$it comments" }).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var commentsOpen by remember { mutableStateOf(false) }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            post.likesText?.let {
+                Text("$it likes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val commentLabel = post.commentsText?.let { "$it comments" } ?: "Comments"
+            Text(
+                commentLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    if (post.commentsToken != null) commentsOpen = true
+                    else app.notice("Comments aren't available for this post from YouTube's feed")
+                }.padding(vertical = 4.dp, horizontal = 4.dp),
+            )
+        }
+        if (commentsOpen && post.commentsToken != null) {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val postModel = remember(post.id) {
+                app.oriel.ui.player.CommentsModel(app.graph.yt, scope).also { it.load(post.commentsToken) }
+            }
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            OrielSheet({ commentsOpen = false }, scrollable = false, maxHeight = 620.dp) {
+                SheetTitle("Post comments")
+                app.oriel.ui.player.CommentList(app, postModel, list, creator = post.author?.name)
+            }
+        }
     }
 }
 

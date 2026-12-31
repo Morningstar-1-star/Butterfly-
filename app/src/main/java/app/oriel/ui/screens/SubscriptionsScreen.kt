@@ -96,7 +96,20 @@ fun SubscriptionsScreen() {
     val filters = remember(fullFeed) { SubsFilter.entries.filter { it != SubsFilter.Live || fullFeed?.items?.any { i -> (i as? Video)?.isLive == true } == true } }
     // Live picked, then the feed refreshed with nothing live: back to All rather than an empty list under no chip.
     LaunchedEffect(filters) { if (filter !in filters) filter = SubsFilter.All }
-    val feed = remember(fullFeed, filter) { fullFeed?.let { filter.apply(it) } }
+    val hideShorts by graph.settings.state.collectSlice { it.hideShorts }
+    val feed = remember(fullFeed, filter, hideShorts) {
+        val base = fullFeed?.let { filter.apply(it) }
+        if (base == null || !hideShorts) base
+        else base.copy(
+            shelves = base.shelves.mapNotNull { shelf ->
+                if (shelf.kind == ShelfKind.SHORTS || shelf.kind == ShelfKind.SHORTS_GRID) null
+                else {
+                    val kept = shelf.items.filterNot { it is Video && it.isShort }
+                    if (kept.isEmpty()) null else shelf.copy(items = kept)
+                }
+            },
+        )
+    }
     val haptics = rememberHaptics()
     val layout = LocalWindowLayout.current
     val columns = layout.columns(PageWidth.Feed)

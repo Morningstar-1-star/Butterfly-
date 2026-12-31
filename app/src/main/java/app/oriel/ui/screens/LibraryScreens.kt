@@ -83,10 +83,10 @@ internal fun Video.resumed(positionMs: Long?): Video {
     return if (positionMs != null && length > 0) copy(progress = ((positionMs / 10f / length).toInt() / 100f).coerceIn(0f, 1f)) else this
 }
 
-/** Lit by the first of [videos], and playing from whichever is tapped: what every list of kept videos has in common. */
+/** Playing from whichever is tapped; ambient glow stays exclusively on video playback. */
 @Composable
 internal fun ListPage(first: Video?, playFrom: ((Video) -> Unit)?, content: @Composable () -> Unit) =
-    CompositionLocalProvider(LocalAmbient provides first?.let { Thumbnails.of(it, 320) }, LocalPlayFrom provides playFrom, content = content)
+    CompositionLocalProvider(LocalPlayFrom provides playFrom, content = content)
 
 /** A list of videos kept on this device, played from any of them; shared by Watch later and Liked. */
 @Composable
@@ -117,25 +117,9 @@ private fun VideoListScreen(title: String, videos: List<Video>, empty: String, e
 fun WatchLaterScreen() {
     val videos by LocalAppState.current.graph.library.state.collectSlice { it.watchLater }
     var selectedTag by rememberSaveable { mutableStateOf("All") }
-    val tags = remember(videos) {
-        buildList {
-            add("All")
-            if (videos.any { it.isShort }) add("Shorts")
-            if (videos.any { it.isLive }) add("Live")
-            if (videos.any { ExternalStreams.isExternalId(it.id) || HomeSourceMixer.isMixedId(it.id) }) add("Sources")
-            val channels = videos.mapNotNull { it.channel?.name?.takeIf { n -> n.isNotBlank() } }
-                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(6).map { it.key }
-            addAll(channels)
-        }.distinct()
-    }
+    val tags = remember(videos) { VideoTagClassifier.buildFilterTags(videos) }
     val filtered = remember(videos, selectedTag) {
-        when (selectedTag) {
-            "All" -> videos
-            "Shorts" -> videos.filter { it.isShort }
-            "Live" -> videos.filter { it.isLive }
-            "Sources" -> videos.filter { ExternalStreams.isExternalId(it.id) || HomeSourceMixer.isMixedId(it.id) }
-            else -> videos.filter { it.channel?.name == selectedTag }
-        }
+        if (selectedTag == "All") videos else videos.filter { VideoTagClassifier.matches(it, selectedTag) }
     }
     val app = LocalAppState.current
     val context = remember { QueueContext(title = "Watch later") }
@@ -274,7 +258,7 @@ fun HistoryScreen() {
     val watched = remember(history) { history.map { it.video }.distinctBy { it.id } }
 
     fun clear() {
-        app.alert = AlertSpec("Clear watch history?", "This clears what Oriel remembers on this device, and resume positions.", listOf(
+        app.alert = AlertSpec("Clear watch history?", "This clears what Butterfly remembers on this device, and resume positions.", listOf(
             AlertAction("Cancel"),
             AlertAction("Clear", destructive = true) { graph.library.clearHistory() },
         ))
@@ -354,11 +338,9 @@ fun ChannelsScreen() {
     var kept by remember { mutableStateOf(subscriptions) }
     LaunchedEffect(subscriptions) { kept = (subscriptions + kept).distinctBy { it.id } }
     val channels = remember(kept) { kept.distinctBy { it.id }.sortedBy { it.title.lowercase() } }
-    CompositionLocalProvider(LocalAmbient provides channels.firstOrNull()?.avatar) {
-        PageScaffold(title = "Channels", state = rememberPageState(), onBack = app::back, width = PageWidth.List) {
-            if (channels.isEmpty()) item(key = "empty", contentType = "message") { MessageState("Channels you follow appear here.", icon = OrielIcons.Subscriptions) }
-            items(channels, key = { it.id }, contentType = { "channel" }) { ChannelRow(it, feedItem()) }
-        }
+    PageScaffold(title = "Channels", state = rememberPageState(), onBack = app::back, width = PageWidth.List) {
+        if (channels.isEmpty()) item(key = "empty", contentType = "message") { MessageState("Channels you follow appear here.", icon = OrielIcons.Subscriptions) }
+        items(channels, key = { it.id }, contentType = { "channel" }) { ChannelRow(it, feedItem()) }
     }
 }
 
@@ -382,12 +364,19 @@ fun PlaylistsScreen() {
     val signedIn by graph.account.signedIn.collectAsState()
     val profile by graph.account.active.collectAsState()
     var creating by remember { mutableStateOf(false) }
-    val remote: FeedModel? = if (signedIn) viewModel(key = "playlists-remote:${profile.id}") { FeedModel(graph, "playlists", load = { fresh -> graph.yt.browse(YouTube.PLAYLISTS, fresh = fresh) }, maxAgeMs = 5 * 60_000L) } else null
+    val remote: FeedModel? = if (signedIn) viewModel(key = "playlists-remote:${profile.id}") {
+        FeedModel(graph, "playlists", load = { fresh ->
+            val primary = runCatching { graph.yt.browse(YouTube.PLAYLISTS, fresh = fresh) }.getOrNull()
+            val primaryLists = primary?.shelves?.flatMap { it.items }?.filterIsInstance<Playlist>().orEmpty()
+            if (primary != null && primaryLists.isNotEmpty()) primary
+            else runCatching { graph.yt.browse(YouTube.LIBRARY, fresh = fresh) }.getOrNull() ?: primary ?: app.oriel.core.model.Feed()
+        }, maxAgeMs = 5 * 60_000L)
+    } else null
     val remoteState = remote?.state?.collectAsState()?.value
     val columns = LocalWindowLayout.current.columns(PageWidth.Feed).coerceAtLeast(2)
     var plTag by rememberSaveable { mutableStateOf("All") }
     val localIds = remember(localPlaylists) { localPlaylists.map { "local:${it.id}" }.toSet() }
-    val plTags = remember(shown, localIds) {
+    val plTags = remember(shown, localIds, signedIn) {
         buildList {
             add("All")
             if (shown.any { it.playlist.id in localIds }) add("Local")
@@ -403,8 +392,7 @@ fun PlaylistsScreen() {
             else -> shown
         }
     }
-    CompositionLocalProvider(LocalAmbient provides shown.firstOrNull()?.playlist?.thumbnail) {
-        PageScaffold(
+    PageScaffold(
             title = "Playlists", state = rememberPageState(),
             onBack = app::back,
             refreshing = remoteState?.refreshing == true,
@@ -429,16 +417,18 @@ fun PlaylistsScreen() {
             if (filteredShown.isNotEmpty()) {
                 gridItems(filteredShown, columns, key = { it.playlist.id }, contentType = { "playlist" }) { PlaylistTile(it.playlist, Modifier.fillMaxWidth(), it.more) }
             }
-            if (remoteState != null) {
+            if (remoteState != null && plTag != "Local" && plTag != "Saved") {
                 item(key = "remote-h", contentType = "header") { SectionHeader("On YouTube") }
-                val lists = remoteState.feed?.items?.filterIsInstance<Playlist>()?.distinctBy { it.id }
+                val lists = remoteState.feed?.shelves?.flatMap { it.items }?.filterIsInstance<Playlist>()?.distinctBy { it.id }
                 refreshNotice(remoteState, onRetry = { remote?.reload(true) })
                 when {
                     lists == null && remoteState.loading -> cardSkeletons(2, columns)
                     lists == null && remoteState.error != null -> item(key = "pl-error", contentType = "message") {
                         MessageState(remoteState.error, action = "Try again", onAction = { remote?.reload() })
                     }
-                    lists != null && lists.isEmpty() -> item(key = "pl-empty", contentType = "message") { MessageState("No playlists on your YouTube account yet.") }
+                    lists != null && lists.isEmpty() -> item(key = "pl-empty", contentType = "message") {
+                        MessageState("No YouTube playlists returned yet. Try pulling down to refresh.", action = "Retry", onAction = { remote?.reload(true) })
+                    }
                     lists != null -> gridItems(lists, columns, key = { "yt:" + it.id }, contentType = { "playlist" }) { PlaylistTile(it, Modifier.fillMaxWidth()) }
                 }
                 feedFooter(remoteState, onRetry = { remote?.retryMore() })
@@ -447,7 +437,6 @@ fun PlaylistsScreen() {
                 item(key = "empty", contentType = "message") { MessageState("Make a playlist, or save one from YouTube.", icon = OrielIcons.Playlist) }
             }
         }
-    }
     if (creating) NewPlaylistDialog(signedIn, onDismiss = { creating = false }) { name, onAccount, private ->
         creating = false
         if (onAccount) graph.actions.createAccountPlaylist(name, private, null) else graph.library.createPlaylist(name)

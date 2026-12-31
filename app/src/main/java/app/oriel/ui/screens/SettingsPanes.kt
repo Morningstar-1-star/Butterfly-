@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.oriel.core.extras.SponsorBlock
 import app.oriel.data.Accent
+import app.oriel.data.AmbientMode
 import app.oriel.data.AudioQuality
 import app.oriel.data.MiniPlayer
 import app.oriel.data.ThemeMode
@@ -105,17 +106,20 @@ internal fun PlaybackSettings(p: SettingsPage) {
     SheetSwitch("Resume where I left off", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } })
     SheetChoice("Double tap skips", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
     SheetSwitch("Swipe gestures in full screen", s.sideSwipes, { v -> p.set { it.copy(sideSwipes = v) } }, detail = "Left: brightness · Right: volume · Top: speed")
-    SheetSwitch("Watch later & Queue on thumbnails", s.showThumbQuickActions, { v -> p.set { it.copy(showThumbQuickActions = v) } }, detail = "Quick icons at top-left of feed cards")
+    SheetSwitch("Force 1.0× speed for music", s.forceMusicNormalSpeed, { v -> p.set { it.copy(forceMusicNormalSpeed = v) } }, detail = "Drops songs to 1.0× and restores your speed on the next video")
+    SheetChoice("Ambient mode (video only)", AmbientMode.entries, s.ambientMode, { it.label }) { v -> p.set { it.copy(ambientMode = v) } }
+    SheetSwitch("Watch later & Queue on thumbnails", s.showThumbQuickActions, { v -> p.set { it.copy(showThumbQuickActions = v) } }, detail = "Quick icons at top-right (hold Watch later for playlists)")
     SheetSwitch("Scrolling comments (NicoNico)", s.danmakuEnabled, { v -> p.set { it.copy(danmakuEnabled = v) } }, detail = "Overlay YouTube comments sliding across the video")
     SeekbarCustomization(p)
+    GeminiKeySetting(p)
     // Changing it outranks a track picked in the player earlier this session.
     SheetSwitch("Original sound over dubs", s.preferOriginalAudio, { v -> p.graph.sessionAudio = null; p.set { it.copy(preferOriginalAudio = v) } })
     SheetSwitch("Captions", s.captions, { v -> p.set { it.copy(captions = v) } })
     CaptionStyle(p)
     SheetSwitch("Keep playing in background", s.backgroundPlay, { v -> p.set { it.copy(backgroundPlay = v) } })
-    SheetSwitch("Float when I leave Oriel", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
+    SheetSwitch("Float when I leave Butterfly", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
     SheetSwitch(
-        "Float inside Oriel", s.miniPlayer == MiniPlayer.WINDOW, { v -> p.set { it.copy(miniPlayer = if (v) MiniPlayer.WINDOW else MiniPlayer.BAR) } },
+        "Float inside Butterfly", s.miniPlayer == MiniPlayer.WINDOW, { v -> p.set { it.copy(miniPlayer = if (v) MiniPlayer.WINDOW else MiniPlayer.BAR) } },
         detail = "A small window instead of a bar on the dock",
     )
     SheetSwitch("Ready the next video", s.prefetchNext, { v -> p.set { it.copy(prefetchNext = v) } }, detail = "It starts at once, for a little more data")
@@ -130,6 +134,26 @@ private val SEEKBAR_COLORS = listOf(
     "Pink" to 0xFFFF66C4L,
     "Purple" to 0xFFBF5AF2L,
 )
+
+@Composable
+private fun GeminiKeySetting(p: SettingsPage) {
+    var draft by remember(p.s.geminiApiKey) { mutableStateOf(p.s.geminiApiKey) }
+    Column(Modifier.rowLine().fillMaxWidth().padding(horizontal = SHEET_GUTTER, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("AI Q&A Gemini key (optional)", style = MaterialTheme.typography.bodyLarge)
+        Text("Leave blank for free on-device summary & transcript Q&A.", style = MaterialTheme.typography.bodySmall, color = quietInk())
+        androidx.compose.material3.OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = { Text("AIza…") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceChip("Save key", selected = false) { p.set { it.copy(geminiApiKey = draft.trim()) }; p.app.notice("Gemini key saved") }
+            if (p.s.geminiApiKey.isNotBlank()) ChoiceChip("Clear", selected = false) { draft = ""; p.set { it.copy(geminiApiKey = "") } }
+        }
+    }
+}
 
 @Composable
 private fun SeekbarCustomization(p: SettingsPage) {
@@ -198,6 +222,7 @@ internal fun AppearanceSettings(p: SettingsPage) {
         Accent.entries.forEach { a -> AccentSwatch(a, selected = s.accent == a) { p.set { it.copy(accent = a) } } }
     }
     SheetSwitch("True black", s.trueBlack, { v -> p.set { it.copy(trueBlack = v) } })
+    SheetSwitch("Hide Shorts (use Explore tab)", s.hideShorts, { v -> p.set { it.copy(hideShorts = v) } }, detail = "Hides Shorts from feeds and replaces the Shorts tab with Explore & Sources")
     SheetChoice("Light behind pages", Wash.entries, s.wash, { it.label }) { v -> p.set { it.copy(wash = v) } }
     SheetSwitch("Solid surfaces", s.reduceBlur, { v -> p.set { it.copy(reduceBlur = v) } }, detail = "Turns the glass off")
     SheetSwitch(
@@ -300,7 +325,7 @@ internal fun PrivacySettings(p: SettingsPage) {
             ))
         },
         "Clear searches" to {
-            app.alert = AlertSpec("Clear search history?", "This clears the searches Oriel remembers on this device.", listOf(
+            app.alert = AlertSpec("Clear search history?", "This clears the searches Butterfly remembers on this device.", listOf(
                 AlertAction("Cancel"),
                 AlertAction("Clear", destructive = true) { graph.library.clearSearches(); app.notice("Search history cleared") },
             ))

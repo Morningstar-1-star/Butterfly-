@@ -1,5 +1,7 @@
 package app.oriel.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -21,13 +23,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import app.oriel.core.model.ShelfKind
 import app.oriel.core.model.Video
 import app.oriel.sources.HomeSourceMixer
 import androidx.compose.ui.Alignment
@@ -123,32 +125,61 @@ fun HomeScreen() {
             emptyList()
         }
     }
-    val displayFeed = remember(feed, mixedVideos, selected) {
-        if (feed == null || selected != null || mixedVideos.isEmpty()) feed
+    val hideShorts by graph.settings.state.collectSlice { it.hideShorts }
+    val displayFeed = remember(feed, mixedVideos, selected, hideShorts) {
+        val base = if (feed == null || selected != null || mixedVideos.isEmpty()) feed
         else HomeSourceMixer.mixIntoFeed(feed, mixedVideos)
+        if (base == null || !hideShorts) base
+        else base.copy(
+            shelves = base.shelves.mapNotNull { shelf ->
+                if (shelf.kind == ShelfKind.SHORTS || shelf.kind == ShelfKind.SHORTS_GRID) null
+                else {
+                    val kept = shelf.items.filterNot { it is Video && it.isShort }
+                    if (kept.isEmpty()) null else shelf.copy(items = kept)
+                }
+            },
+        )
     }
     val layout = LocalWindowLayout.current
     val columns = layout.columns(PageWidth.Feed)
 
-    // YouTube-style auto-hide topic bar on scroll down, reappear on swipe down (scroll up).
-    val barMaxOffsetPx = with(LocalDensity.current) { 104.dp.toPx() }
-    val barOffsetPx = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(listState, barMaxOffsetPx) {
-        var prevIdx = listState.firstVisibleItemIndex
-        var prevOff = listState.firstVisibleItemScrollOffset
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (idx, off) ->
-                if (idx == 0 && off < 16) {
-                    barOffsetPx.floatValue = 0f
-                } else {
-                    val delta = (idx - prevIdx) * 600f + (off - prevOff).toFloat()
-                    if (kotlin.math.abs(delta) > 4f) {
-                        barOffsetPx.floatValue = (barOffsetPx.floatValue + delta).coerceIn(0f, barMaxOffsetPx)
+    // Smooth, jitter-free auto-hide topic bar using true visible-item pixel deltas + hysteresis.
+    val barMaxOffsetPx = with(LocalDensity.current) { 108.dp.toPx() }
+    val hysteresisPx = with(LocalDensity.current) { 18.dp.toPx() }
+    var barHidden by remember { mutableStateOf(false) }
+    val barFraction by animateFloatAsState(
+        targetValue = if (barHidden) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "topicBarHide",
+    )
+    LaunchedEffect(listState, hysteresisPx) {
+        var prevKey: Any? = null
+        var prevOffset = 0
+        var accumulated = 0f
+        snapshotFlow {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            Triple(first?.key, first?.offset ?: 0, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+        }.collect { (key, itemOffset, pos) ->
+            val (idx, scrollOff) = pos
+            if (idx == 0 && scrollOff < 24) {
+                barHidden = false
+                accumulated = 0f
+            } else if (key != null && key == prevKey) {
+                val dy = (prevOffset - itemOffset).toFloat() // positive = scrolled down
+                if (kotlin.math.abs(dy) in 1f..220f) {
+                    accumulated = if (accumulated * dy < 0f) dy else accumulated + dy
+                    if (accumulated > hysteresisPx && !barHidden) {
+                        barHidden = true
+                        accumulated = 0f
+                    } else if (accumulated < -hysteresisPx && barHidden) {
+                        barHidden = false
+                        accumulated = 0f
                     }
                 }
-                prevIdx = idx
-                prevOff = off
             }
+            prevKey = key
+            prevOffset = itemOffset
+        }
     }
 
     fun loaderFor(chip: Chip?): (suspend (Boolean) -> Feed)? {
@@ -192,7 +223,7 @@ fun HomeScreen() {
                 chips,
                 onSelect = { chip ->
                     // Another feed starts at its top.
-                    barOffsetPx.floatValue = 0f
+                    barHidden = false
                     if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(0)
                     val first = chips.firstOrNull()
                     if (chip.title == first?.title || chip.title == selected) {
@@ -206,15 +237,15 @@ fun HomeScreen() {
                 layout = feedLayout,
                 onLayout = { if (!turn(-1)) turn(2) },
                 modifier = Modifier.align(Alignment.TopCenter).graphicsLayer {
-                    translationY = -barOffsetPx.floatValue
-                    alpha = (1f - barOffsetPx.floatValue / barMaxOffsetPx).coerceIn(0f, 1f)
+                    translationY = -barFraction * barMaxOffsetPx
+                    alpha = (1f - barFraction).coerceIn(0f, 1f)
                 },
                 onSources = { app.navigate(SourcesRoute) },
             )
         },
         if (columns == 1) Modifier.feedPinch(pinch, ::turn) else Modifier,
     )
-    CompositionLocalProvider(LocalPinnedBar provides pinned, LocalAmbient provides displayFeed?.lead()?.let { Thumbnails.of(it, 320) }) {
+    CompositionLocalProvider(LocalPinnedBar provides pinned) {
         PageScaffold(
             title = null,
             state = listState,

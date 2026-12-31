@@ -77,7 +77,7 @@ fun ChannelScreen(id: String, params: String?) {
     val columns = layout.columns(PageWidth.Feed)
     val mosaic = rememberMosaic(state.selectedTab)
 
-    CompositionLocalProvider(LocalAmbient provides (state.page?.banner?.let { Thumbnails.sized(it, 320) } ?: channel?.avatar)) { PageScaffold(
+    CompositionLocalProvider(LocalAmbient provides null) { PageScaffold(
         title = channel?.title ?: "",
         onBack = app::back,
         state = listState,

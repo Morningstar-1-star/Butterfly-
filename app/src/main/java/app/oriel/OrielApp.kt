@@ -47,12 +47,11 @@ open class OrielApp : Application(), SingletonImageLoader.Factory {
                     host.contains("hdslb.") || host.contains("bilibili.") -> "https://www.bilibili.com/"
                     host.contains("imggle.") || host.contains("sextb.") -> "https://sextb.net/"
                     host.contains("ol-am.") || host.contains("olamovies.") -> "https://v8.olamovies.mov/"
-                    host.contains("hstream.") -> "https://hstream.moe/"
+                    host.contains("moviesmod.") -> "https://moviesmod.bot/"
                     host.contains("phncdn.") || host.contains("pornhub.") -> "https://www.pornhub.com/"
                     host.contains("xhcdn.") || host.contains("xhamster.") -> "https://xhamster.com/"
                     host.contains("eporner.") -> "https://www.eporner.com/"
                     host.contains("sb-cd.") || host.contains("spankcdn") || host.contains("spankbang.") -> "https://spankbang.com/"
-                    host.contains("rule34video.") -> "https://rule34video.com/"
                     host.contains("externulls.") || host.contains("beeg.") -> "https://beeg.com/"
                     host.contains("dmcdn.") || host.contains("dailymotion.") -> "https://www.dailymotion.com/"
                     else -> null

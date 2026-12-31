@@ -38,6 +38,7 @@ data class SourceStreamOption(
     val quality: String = "Auto",
     val isHls: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
+    val audioUrl: String? = null,
 )
 
 data class ServerStatus(

@@ -100,12 +100,25 @@ object CommentPages {
         val toolbarState = vm["toolbarStateKey"].string?.let { entities[it]?.get("engagementToolbarStateEntityPayload") }
         val surface = vm["toolbarSurfaceKey"].string?.let { entities[it]?.get("engagementToolbarSurfaceEntityPayload") }
         val own = Own(surface)
+        val rawText = props.at("content", "content").string ?: ""
+        val attachUrl = entity.at("attachment", "imageAttachment", "image", "sources").arr.lastOrNull()?.get("url").string
+            ?: entity.at("attachment", "animatedImage", "sources").arr.lastOrNull()?.get("url").string
+            ?: props.at("content", "attachmentRuns").arr.firstNotNullOfOrNull { run ->
+                run.at("element", "type", "imageType", "image", "sources").arr.lastOrNull()?.get("url").string
+            }
+            ?: Regex("""https?://[^\s]+\.gif(?:\?[^\s]*)?""", RegexOption.IGNORE_CASE).find(rawText)?.value
+        val isGif = attachUrl != null && (
+            attachUrl.contains(".gif", ignoreCase = true) ||
+                attachUrl.contains("giphy.com", ignoreCase = true) ||
+                attachUrl.contains("tenor.com", ignoreCase = true) ||
+                entity.at("attachment", "animatedImage") != null
+            )
         return Comment(
             id = props["commentId"].string ?: key,
             author = author["displayName"].string ?: "",
             authorAvatar = author["avatarThumbnailUrl"].string,
             authorChannelId = author["channelId"].string,
-            text = props.at("content", "content").string ?: "",
+            text = rawText,
             published = props["publishedTime"].string,
             likes = toolbar["likeCountNotliked"].string?.takeIf { it.isNotBlank() && it != "0" },
             replyCount = toolbar["replyCount"].string?.filter(Char::isDigit)?.toIntOrNull() ?: 0,
@@ -120,6 +133,8 @@ object CommentPages {
             editToken = own.edit,
             editText = own.typed,
             deleteToken = own.delete.takeIf { own.edit != null },
+            attachmentImageUrl = attachUrl?.let(Text::absolute),
+            attachmentIsGif = isGif,
         )
     }
 

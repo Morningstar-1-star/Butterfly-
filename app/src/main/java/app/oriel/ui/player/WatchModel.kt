@@ -105,7 +105,23 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         if (app.oriel.sources.ExternalStreams.isExternalId(video.id)) {
             _captions.value = CaptionsState(known = true)
             _storyboard.value = null
-            _state.value = WatchState(video = video, loading = false)
+            _state.value = WatchState(video = video, loading = true)
+            val entry = app.oriel.sources.ExternalStreams.lookup(app.oriel.sources.ExternalStreams.tokenOf(video.id))
+            val pid = entry?.providerId?.takeIf { it.isNotBlank() }
+            if (pid != null) {
+                loadJob = scope.launch {
+                    val items = withContext(Dispatchers.IO) {
+                        runCatching { app.oriel.sources.OnDeviceSources.loadHome(graph.context, pid, limit = 16, page = 1) }
+                            .getOrDefault(emptyList())
+                    }
+                    if (_state.value.video?.id != video.id) return@launch
+                    val relatedVideos = app.oriel.sources.HomeSourceMixer.registerRelated(pid, items)
+                        .filterNot { it.title == video.title }
+                    _state.update { it.copy(loading = false, related = relatedVideos) }
+                }
+            } else {
+                _state.value = WatchState(video = video, loading = false)
+            }
             return
         }
         _state.value = WatchState(video = video, loading = true)
@@ -123,6 +139,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
                 // A playlist that no longer contains this video stops being the context.
                 if (p.playlist == null) this@WatchModel.playlistId = null
                 _state.update { it.copy(page = p, loading = false, related = p.related, relatedContinuation = p.relatedContinuation, video = mergeVideo(video, p)) }
+                connection.onWatchMetadata(p)
             }.onFailure { e ->
                 graph.notePageFailure("Loading a watch page", e)
                 _state.update { it.copy(loading = false, error = friendlyError(e)) }

@@ -46,7 +46,7 @@ internal fun NotificationSettings(rules: NotificationRules, english: Boolean, ch
     SheetSwitch("New uploads", rules.uploads, { v -> change { it.copy(uploads = v) } }, enabled = rules.on)
     SheetSwitch("Live streams", rules.live, { v -> change { it.copy(live = v) } }, enabled = rules.on)
     SheetSwitch("Replies to you", rules.replies, { v -> change { it.copy(replies = v) } }, enabled = rules.on)
-    if (!english) SheetNote("Oriel can only tell uploads from live streams while its language is English. In others, both keep showing unless a channel is off.")
+    if (!english) SheetNote("Butterfly can only tell uploads from live streams while its language is English. In others, both keep showing unless a channel is off.")
     SheetLabel("Channels with their own bell")
     rules.channels.forEachIndexed { i, c ->
         SheetChoice(c.name, listOf(null) + Bell.entries, c.bell, { it?.label ?: "As above" }, line = i > 0) { bell ->
@@ -100,7 +100,7 @@ internal fun ChannelBellSheet(channel: Channel, rules: NotificationRules, change
         }
         if (rules.channels.any { it.id == channel.id }) SheetActions(listOf("Use my usual setting" to { change { it.with(channel, null) }; close {} }))
         SheetNote(
-            if (rules.on) "What Oriel shows from this channel, on this phone. You keep following it, and YouTube's own bell isn't changed."
+            if (rules.on) "What Butterfly shows from this channel, on this phone. You keep following it, and YouTube's own bell isn't changed."
             else "Notifications are off for this account, so nothing shows until they're back on in Settings.",
             Modifier.padding(bottom = 6.dp),
         )

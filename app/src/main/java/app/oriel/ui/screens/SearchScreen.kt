@@ -186,14 +186,11 @@ fun SearchScreen(initial: String?) {
     }
     if (deck) SearchDeck(deckState, focused, state.query.length, list)
     else if (bottomField) {
-        val lead = page?.feed?.lead()?.let { it.thumbnail ?: Thumbnails.frame(it.id, 320) }
-        CompositionLocalProvider(LocalAmbient provides lead) {
-            Box(Modifier.fillMaxSize().imePadding()) {
-                PageScaffold(
-                    title = state.submitted, onBack = app::back, state = listState, largeTitle = false, width = kind,
-                    actions = { FeedLayoutAction() }, content = list,
-                )
-            }
+        Box(Modifier.fillMaxSize().imePadding()) {
+            PageScaffold(
+                title = state.submitted, onBack = app::back, state = listState, largeTitle = false, width = kind,
+                actions = { FeedLayoutAction() }, content = list,
+            )
         }
     } else Column(
         Modifier.fillMaxSize().then(if (showResults) Modifier.background(MaterialTheme.colorScheme.background) else Modifier.searchGlow(focused, state.query.length, fromTop = true)),

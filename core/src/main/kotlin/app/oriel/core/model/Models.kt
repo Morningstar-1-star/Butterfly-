@@ -92,6 +92,7 @@ data class Post(
     val images: List<String> = emptyList(),
     val video: Video? = null,
     val pollChoices: List<String> = emptyList(),
+    val commentsToken: String? = null,
 ) : Item
 
 @Serializable
@@ -335,6 +336,9 @@ data class Comment(
     val editText: String? = null,
     /** What taking it down is sent with; only beside [editToken]. */
     val deleteToken: String? = null,
+    /** Image / animated GIF URL attached to a comment, when present. */
+    val attachmentImageUrl: String? = null,
+    val attachmentIsGif: Boolean = false,
 )
 
 @Serializable

@@ -478,25 +478,12 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isRule34 = providerId == "rule34video" || urlOrId.contains("rule34video.com")
-        if (isRule34) {
-            val r34Data = Rule34VideoProvider.getStreamData(urlOrId, context)
-            if (r34Data != null) {
-                Log.i(TAG, "Resolved via Rule34VideoProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(r34Data)
-            } else if (context != null) {
-                Log.i(TAG, "Routing Rule34Video to YtDlpResolver for $urlOrId")
-                return@withContext (kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                    YtDlpResolver.extractStreamInfo(context, urlOrId)
-                } ?: ExtractionResult.Error(
-                    ExtractorErrorDetails(
-                        errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
-                        message = "Rule34Video stream resolution timed out",
-                        rawExceptionName = "TimeoutException",
-                        fullStackTrace = "yt-dlp timed out after 10s",
-                        urlOrId = urlOrId
-                    )
-                ))
+        val isMoviesMod = providerId == "moviesmod" || providerId == "mod" || urlOrId.contains("moviesmod.", ignoreCase = true)
+        if (isMoviesMod) {
+            val mmData = MoviesModProvider.getStreamData(urlOrId, context)
+            if (mmData != null) {
+                Log.i(TAG, "Resolved via MoviesModProvider for $urlOrId")
+                return@withContext ExtractionResult.Success(mmData)
             }
         }
 
@@ -557,26 +544,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isNoodleMagazine = providerId == "noodlemagazine" || providerId == "noodlemag" || urlOrId.contains("noodlemagazine.com") ||
-                urlOrId.startsWith("noodlemagazine:", ignoreCase = true) || urlOrId.startsWith("noodlemag:", ignoreCase = true)
-        if (isNoodleMagazine) {
-            val nmData = NoodleMagazineProvider.getStreamData(urlOrId, context)
-            if (nmData != null && nmData.availableStreamOptions.any { !it.videoUrl.isNullOrBlank() && !it.format.equals("embed", true) }) {
-                Log.i(TAG, "Resolved via NoodleMagazineProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(nmData)
-            } else {
-                return@withContext ExtractionResult.Error(
-                    ExtractorErrorDetails(
-                        errorType = ExtractorErrorType.NO_PLAYABLE_STREAMS,
-                        message = "NoodleMagazine video could not be resolved. yt-dlp reported 403 anti-bot or no available formats for this video.",
-                        rawExceptionName = "NoodleExtractionException",
-                        fullStackTrace = "No direct stream formats available from yt-dlp",
-                        urlOrId = urlOrId
-                    )
-                )
-            }
-        }
-
         val isTencent = providerId == "tencent" || providerId == "vqq" || providerId == "qq" || providerId == "wetv" ||
                 urlOrId.contains("v.qq.com") || urlOrId.contains("video.qq.com") ||
                 urlOrId.startsWith("tencent:", ignoreCase = true) || urlOrId.startsWith("vqq:", ignoreCase = true) ||
@@ -621,15 +588,6 @@ object YouTubeExtractorHelper {
             }
         }
 
-        val isHstream = providerId == "hstream" || urlOrId.contains("hstream.moe", ignoreCase = true)
-        if (isHstream) {
-            val hData = HstreamProvider.getStreamData(urlOrId, context)
-            if (hData != null) {
-                Log.i(TAG, "Resolved via HstreamProvider for $urlOrId")
-                return@withContext ExtractionResult.Success(hData)
-            }
-        }
-
         val isXHamster = providerId == "xhamster" || urlOrId.contains("xhamster.com") || urlOrId.contains("xhcdn.com")
         if (isXHamster) {
             val xhData = XHamsterProvider.getStreamData(urlOrId, context)
@@ -660,27 +618,6 @@ object YouTubeExtractorHelper {
                     return@withContext ExtractionResult.Success(
                         ytdlResult.streamData.copy(providerId = BeegProvider.PROVIDER_ID)
                     )
-                }
-            }
-        }
-
-        val isHanime1 = providerId == "hanime1" || providerId == "hanime" || urlOrId.contains("hanime1") || urlOrId.contains("hanime.tv") ||
-                urlOrId.startsWith("hanimetv:", ignoreCase = true) || urlOrId.startsWith("hanime1:", ignoreCase = true) || urlOrId.startsWith("hanime:", ignoreCase = true)
-        if (isHanime1) {
-            val h1Data = Hanime1Provider.getStreamData(urlOrId, context)
-            if (h1Data != null) {
-                Log.i(TAG, "Resolved via Hanime1Provider for $urlOrId")
-                return@withContext ExtractionResult.Success(h1Data)
-            } else if (context != null) {
-                val videoId = Hanime1Provider.extractVideoId(urlOrId)
-                val fullUrl = when {
-                    urlOrId.startsWith("http") -> urlOrId
-                    urlOrId.startsWith("hanimetv:", ignoreCase = true) -> "https://hanime.tv/videos/hentai/$videoId"
-                    else -> "https://hanime1.me/watch?v=$videoId"
-                }
-                val ytdlResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) { YtDlpResolver.extractStreamInfo(context, fullUrl) }
-                if (ytdlResult is ExtractionResult.Success) {
-                    return@withContext ExtractionResult.Success(ytdlResult.streamData.copy(providerId = "hanime1"))
                 }
             }
         }

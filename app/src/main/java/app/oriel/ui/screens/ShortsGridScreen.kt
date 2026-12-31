@@ -90,7 +90,7 @@ fun ShortsGridScreen() {
     val rows = remember(ids, columns) { ids.chunked(columns) }
     CompositionLocalProvider(
         LocalPinnedBar provides PinnedBar(list = Modifier.feedPinch(pinch, ::turn)),
-        LocalAmbient provides ids.firstOrNull()?.let { Thumbnails.short(Video(it, "", isShort = true)) },
+        LocalAmbient provides null,
     ) {
         PageScaffold(
             title = "Shorts", state = rememberPageState(), tab = Tab.SHORTS, refreshing = refreshing, onRefresh = model::refresh, onNearEnd = model::loadMore,

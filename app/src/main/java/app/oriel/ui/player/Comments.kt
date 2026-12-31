@@ -8,17 +8,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,6 +60,7 @@ import app.oriel.ui.components.Avatar
 import app.oriel.ui.components.LoadingRow
 import app.oriel.ui.components.MessageState
 import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.RemoteImage
 import app.oriel.ui.components.SHEET_GUTTER
 import app.oriel.ui.components.SegmentedControl
 import app.oriel.ui.components.SheetActions
@@ -207,6 +211,7 @@ private fun CommentRow(comment: Comment, creator: String?, open: Boolean, taps: 
         Column(Modifier.padding(start = FACE_GAP).weight(1f)) {
             Author(comment, taps)
             LinkedText(comment.text, taps.text, Modifier.padding(top = 3.dp), style = commentStyle(), foldAt = 8)
+            comment.attachmentImageUrl?.let { url -> CommentAttachment(url, comment.attachmentIsGif) }
             Reception(comment, creator, open, taps)
         }
     }
@@ -219,6 +224,7 @@ private fun ReplyRow(reply: Comment, creator: String?, taps: CommentTaps, modifi
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             Author(reply, taps)
             LinkedText(reply.text, taps.text, Modifier.padding(top = 2.dp), style = commentStyle(), foldAt = 8)
+            reply.attachmentImageUrl?.let { url -> CommentAttachment(url, reply.attachmentIsGif) }
             Reception(reply, creator, open = false, taps)
         }
     }
@@ -305,6 +311,23 @@ private fun RepliesButton(comment: Comment, open: Boolean, onClick: () -> Unit) 
         val replies = if (comment.replyCount == 1) "1 reply" else "${comment.replyCount} replies"
         Text(if (open) "Hide replies" else replies, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         Icon(OrielIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 6.dp).size(12.dp).graphicsLayer { rotationZ = turn.value })
+    }
+}
+
+@Composable
+private fun CommentAttachment(url: String, isGif: Boolean) {
+    Box(Modifier.padding(top = 6.dp).widthIn(max = 220.dp)) {
+        RemoteImage(url, Modifier.fillMaxWidth().aspectRatio(1.35f), RoundedCornerShape(10.dp), border = false)
+        if (isGif) {
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+            ) {
+                Text("GIF", style = MaterialTheme.typography.labelSmall, color = Color.White)
+            }
+        }
     }
 }
 

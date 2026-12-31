@@ -124,9 +124,9 @@ class ReadyVideos(context: Context, graph: AppGraph) {
     }
 
     private companion object {
-        const val MOST = 3
+        const val MOST = 2
         /** As much as the player waits for before it starts, and a little over. */
-        const val OPENING_MS = 1_200L
+        const val OPENING_MS = 1_000L
         const val FRESH_NS = 20L * 60 * 1_000_000_000
     }
 }

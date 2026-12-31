@@ -100,8 +100,9 @@ class QueueController(
      * near the end, and a fetch that keeps failing would otherwise be asked for again every time.
      */
     private var extendTried: Pair<String, Long>? = null
-    /** Playing at the live edge, where any other speed only runs into it or falls behind. */
+    /** Playing at the live edge, or forcing 1.0x for music tracks. */
     private var liveSpeed: Boolean? = null
+    private var musicSpeedActive: Boolean = false
     private var saveJob: Job? = null
     /** The active profile's saved queue: each profile comes back to what it was playing. */
     @Volatile
@@ -214,16 +215,39 @@ class QueueController(
         player.play()
     }
 
-    /** The speed the player was last left at, or normal for a live stream. */
+    /** The speed the player was last left at, or 1.0x for live streams & music when enabled. */
     private fun applySpeed() {
-        val live = MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS
+        val currentItem = player.currentMediaItem
+        val live = MediaItems.kind(currentItem) == MediaItems.KIND_HLS
+        val isMusic = !live && graph.settings.current.forceMusicNormalSpeed &&
+            MusicDetector.isMusic(MediaItems.video(currentItem))
         liveSpeed = live
-        player.setPlaybackSpeed(if (live) 1f else graph.settings.current.defaultSpeed)
+        musicSpeedActive = isMusic
+        player.setPlaybackSpeed(if (live || isMusic) 1f else graph.settings.current.defaultSpeed)
     }
 
-    /** Only for the first video, and into or out of a live stream: otherwise the speed carries on by itself, a held one too. */
+    /** Called once full watch metadata loads, catching music videos marked only in their description. */
+    fun onWatchMetadata(page: app.oriel.core.model.WatchPage) {
+        val currentItem = player.currentMediaItem ?: return
+        if (currentItem.mediaId != page.video.id) return
+        if (MediaItems.kind(currentItem) == MediaItems.KIND_HLS) return
+        val shouldForce = graph.settings.current.forceMusicNormalSpeed && MusicDetector.isMusic(page.video, page)
+        if (shouldForce && !musicSpeedActive) {
+            musicSpeedActive = true
+            player.setPlaybackSpeed(1f)
+        } else if (!shouldForce && musicSpeedActive) {
+            musicSpeedActive = false
+            player.setPlaybackSpeed(graph.settings.current.defaultSpeed)
+        }
+    }
+
+    /** Updates speed on every track transition (live <-> VOD and music <-> non-music). */
     private fun followLive() {
-        if (liveSpeed != (MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS)) applySpeed()
+        val currentItem = player.currentMediaItem
+        val live = MediaItems.kind(currentItem) == MediaItems.KIND_HLS
+        val isMusic = !live && graph.settings.current.forceMusicNormalSpeed &&
+            MusicDetector.isMusic(MediaItems.video(currentItem))
+        if (liveSpeed != live || musicSpeedActive != isMusic) applySpeed()
     }
 
     /** Loads [video] ahead of a tap, if it's one Auto would play: its opening, or, not [full], just its tracks. */

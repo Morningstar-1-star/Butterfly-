@@ -131,7 +131,7 @@ object ProblemReport {
 
     fun compose(input: ReportInput, maxChars: Int = MAX_CHARS): String {
         val text = buildString {
-            appendLine("Oriel problem report: ${input.kind.label}")
+            appendLine("Butterfly problem report: ${input.kind.label}")
             appendLine()
             appendLine("What happened:")
             appendLine(input.description.trim().ifEmpty { "(not described)" })
@@ -226,9 +226,9 @@ object ProblemReport {
  * to be pasted from the clipboard; [Link.truncated] says the caller must put it there.
  */
 object IssueLink {
-    const val NEW_ISSUE = "https://github.com/khush2003/oriel/issues/new"
+    const val NEW_ISSUE = "https://github.com/Morningstar-1-star/Butterfly-/issues/new"
     const val MAX_URL = 7_000
-    const val PASTE_NOTE = "[Cut to fit in a link. Oriel copied the full report: paste it here in place of this part.]"
+    const val PASTE_NOTE = "[Cut to fit in a link. Butterfly copied the full report: paste it here in place of this part.]"
     private const val MAX_DESCRIPTION_ENCODED = 2_500
 
     data class Link(val url: String, val truncated: Boolean)
@@ -258,7 +258,7 @@ object IssueLink {
                 }
                 else -> {
                     add("what" to when {
-                        kind == ReportKind.CRASH && what.isEmpty() -> "Oriel closed unexpectedly."
+                        kind == ReportKind.CRASH && what.isEmpty() -> "Butterfly closed unexpectedly."
                         link != null -> "$what\n\nVideo: $link".trim()
                         else -> what
                     })
@@ -283,7 +283,7 @@ object IssueLink {
         val first = description.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
         val short = if (first.length > 72) first.take(71).trimEnd() + "…" else first
         return when (kind) {
-            ReportKind.CRASH -> "Crash: " + (signature?.substringBefore(" @ ") ?: short.ifEmpty { "Oriel closed unexpectedly" })
+            ReportKind.CRASH -> "Crash: " + (signature?.substringBefore(" @ ") ?: short.ifEmpty { "Butterfly closed unexpectedly" })
             ReportKind.PLAYBACK -> "Playback: " + short.ifEmpty { "a video won't play" }
             ReportKind.BROKEN -> short
         }

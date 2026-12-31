@@ -52,16 +52,17 @@ private class Glass(val bend: Dp, val bezel: Dp, val frost: Dp, private val tint
     fun color(dark: Boolean) = if (dark) Color(0xFF0E0E10).copy(alpha = tint) else Color(0xFFF9F9F9).copy(alpha = lightTint)
 }
 
-private val BAR_GLASS = Glass(bend = 22.dp, bezel = 17.dp, frost = 2.8.dp, tint = 0.34f, lightTint = 0.52f)
-private val CIRCLE_GLASS = Glass(bend = 15.dp, bezel = 12.dp, frost = 2.0.dp, tint = 0.27f, lightTint = 0.45f)
+// +10% more transparent & crisper refraction inspired by liquid-glass-studio / vaso / sudarshanmg/liquid-glass.
+private val BAR_GLASS = Glass(bend = 24.dp, bezel = 18.dp, frost = 1.8.dp, tint = 0.24f, lightTint = 0.40f)
+private val CIRCLE_GLASS = Glass(bend = 17.dp, bezel = 13.dp, frost = 1.4.dp, tint = 0.19f, lightTint = 0.34f)
 /** Read from rather than tapped: what's behind still colours it without competing with the words. */
-private val PANEL_GLASS = Glass(bend = 28.dp, bezel = 22.dp, frost = 12.dp, tint = 0.56f, lightTint = 0.66f)
+private val PANEL_GLASS = Glass(bend = 30.dp, bezel = 24.dp, frost = 8.dp, tint = 0.46f, lightTint = 0.56f)
 
-/** The backdrop is recorded and processed at a third of the resolution; the blur hides the upscale. */
-private const val GLASS_RESOLUTION_SCALE = 0.33f
+/** Quarter-scale backdrop recording lowers GPU/battery overhead while keeping refraction silky. */
+private const val GLASS_RESOLUTION_SCALE = 0.25f
 
-/** Glass gathers the colour behind it. */
-private const val GLASS_SATURATION = 1.45f
+/** Glass gathers crisp colour behind it. */
+private const val GLASS_SATURATION = 1.60f
 
 /** The hairline along every floating surface, and what stands in for the rim where glass isn't drawn. */
 val GLASS_EDGE_WIDTH = 0.5.dp
@@ -113,7 +114,8 @@ fun Modifier.glassSurface(shape: CornerBasedShape, panel: Boolean = false, lens:
     }
     val tint = glass.color(dark)
     val inner = remember { InnerLens() }
-    val sheen = Color.White.copy(alpha = if (dark) 0.045f else 0f)
+    val sheen = Color.White.copy(alpha = if (dark) 0.085f else 0.14f)
+    val rimGlow = Color.White.copy(alpha = if (dark) 0.03f else 0.06f)
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
@@ -130,14 +132,15 @@ fun Modifier.glassSurface(shape: CornerBasedShape, panel: Boolean = false, lens:
         shadow = { if (dark) DARK_SHADOW else LIGHT_SHADOW },
         onDrawSurface = {
             drawRect(tint)
-            if (dark) drawRect(Brush.verticalGradient(0f to sheen, 0.3f to Color.Transparent, 1f to Color.Transparent))
+            // Dual specular top sheen + faint bottom bounce for liquid-glass depth.
+            drawRect(Brush.verticalGradient(0f to sheen, 0.28f to Color.Transparent, 0.78f to Color.Transparent, 1f to rimGlow))
         },
         backdropScale = GLASS_RESOLUTION_SCALE,
     )
 }
 
-private val DARK_RIM = Highlight(width = 1.2.dp, blurRadius = 0.35.dp, style = HighlightStyle.Rim())
-private val LIGHT_RIM = Highlight(width = 1.2.dp, blurRadius = 0.35.dp, style = HighlightStyle.Rim(Color.White.copy(alpha = 0.95f)))
+private val DARK_RIM = Highlight(width = 1.15.dp, blurRadius = 0.45.dp, style = HighlightStyle.Rim(Color.White.copy(alpha = 0.78f)))
+private val LIGHT_RIM = Highlight(width = 1.2.dp, blurRadius = 0.4.dp, style = HighlightStyle.Rim(Color.White.copy(alpha = 0.96f)))
 private val DARK_SHADOW = Shadow(radius = 22.dp, offset = DpOffset(0.dp, 10.dp), color = Color.Black.copy(alpha = 0.32f))
 private val LIGHT_SHADOW = Shadow(radius = 22.dp, offset = DpOffset(0.dp, 8.dp), color = Color.Black.copy(alpha = 0.16f))
 

@@ -87,6 +87,7 @@ data class NotificationRules(
 private const val UPLOADED = " uploaded: "
 private const val WENT_LIVE = " is live: "
 private const val REPLIED = " replied: "
+private val LIKED_COMMENT = Regex("""(liked your comment|liked your reply|hearted your comment|mentioned you|replied to your|commented on your)""", RegexOption.IGNORE_CASE)
 private val COMMENT_LINK = Regex("[?&]lc=")
 
 /** Where [phrase] ends the sender's name. The first phrase wins: a title after it can say anything. */
@@ -95,10 +96,11 @@ private fun InboxNotification.phrase(): String? = listOf(UPLOADED, WENT_LIVE, RE
 
 /**
  * YouTube says what a notification is only in its words, so uploads and live streams are told apart
- * in English alone; a reply also links to its comment, in any language.
+ * in English alone; replies/likes on your comments also link with `lc=` in any language.
  */
 internal fun InboxNotification.kind(): NotificationKind = when {
     url?.let(COMMENT_LINK::containsMatchIn) == true -> NotificationKind.REPLY
+    LIKED_COMMENT.containsMatchIn(message) -> NotificationKind.REPLY
     else -> when (phrase()) {
         UPLOADED -> NotificationKind.UPLOAD
         WENT_LIVE -> NotificationKind.LIVE
