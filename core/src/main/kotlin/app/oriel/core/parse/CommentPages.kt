@@ -30,7 +30,7 @@ object CommentPages {
 
     fun comments(root: JsonElement): CommentsPage {
         val entities = entities(root)
-        val items = root["onResponseReceivedEndpoints"].arr.flatMap { ep ->
+        val items = (root["onResponseReceivedEndpoints"].arr + root["onResponseReceivedActions"].arr).flatMap { ep ->
             (ep.at("reloadContinuationItemsCommand", "continuationItems") ?: ep.at("appendContinuationItemsAction", "continuationItems")).arr
         }
         var countText: String? = null

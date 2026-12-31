@@ -167,16 +167,17 @@ object SextbResolver {
         if (btnPlayers.isNotEmpty()) {
             Log.d(TAG, "SEXТB resolver: Found ${btnPlayers.size} player buttons in details page (filmId=$globalFilmId, hasToken=${currentPt.isNotBlank() && currentPk.isNotBlank()})")
             val seenEpisodes = mutableSetOf<String>()
-            // Prefer real server buttons over VIP login buttons, and skip negative IDs like -1000000
+            // Prefer full main server buttons over VIP login buttons and trailer/preview buttons.
             val orderedButtons = btnPlayers.sortedBy { btn ->
-                val text = btn.text().lowercase()
+                val text = "${btn.text()} ${btn.attr("class")} ${btn.attr("data-type")} ${btn.attr("title")}".lowercase()
                 when {
+                    text.contains("trailer") || text.contains("preview") || text.contains("sample") -> 99
+                    text.contains("vip") -> 50
                     text.contains("f4") -> 0
                     text.contains("st") || text.contains("stb") -> 1
                     text.contains("sw") -> 2
                     text.contains("dd") -> 3
                     text.contains("fl") -> 4
-                    text.contains("vip") -> 10
                     else -> 5
                 }
             }

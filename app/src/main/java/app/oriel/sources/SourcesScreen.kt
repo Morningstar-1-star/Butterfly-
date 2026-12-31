@@ -2,6 +2,7 @@ package app.oriel.sources
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,7 +99,69 @@ fun SourcesScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<ServerStatus?>(null) }
     var selectedItem by remember { mutableStateOf<SourceMediaItem?>(null) }
+    var resolvingId by remember { mutableStateOf<String?>(null) }
     var showConfig by remember { mutableStateOf(false) }
+
+    fun openExternalStream(item: SourceMediaItem, stream: SourceStreamOption) {
+        val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
+        val video = ExternalStreams.register(
+            url = stream.url,
+            title = item.title,
+            sourceName = "${stream.server} · ${stream.quality}",
+            isHls = stream.isHls,
+            headers = stream.headers,
+            thumbnail = item.image,
+            audioUrl = stream.audioUrl,
+            providerId = pid,
+            sourceLink = item.link,
+            channelName = stream.channelName,
+            channelAvatar = stream.channelAvatar,
+            description = stream.description,
+            viewsText = stream.viewsText,
+            likesText = stream.likesText,
+            publishedText = stream.publishedText,
+            durationSec = stream.durationSec,
+            tags = stream.tags,
+            cast = stream.cast,
+            dislikesText = stream.dislikesText,
+            previewThumbnails = stream.previewThumbnails,
+        )
+        app.openVideo(video)
+    }
+
+    fun quickPlay(item: SourceMediaItem, preferTrailer: Boolean = false) {
+        if (resolvingId != null) return
+        resolvingId = item.id
+        scope.launch {
+            try {
+                val streams = runCatching {
+                    when {
+                        item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, item.link)
+                        item.provider == "sextb" -> {
+                            val local = runCatching { OnDeviceSources.resolve(context, "sextb", item.link) }.getOrDefault(emptyList())
+                            if (local.isNotEmpty()) local else client.resolveSextb(item.link)
+                        }
+                        else -> client.resolveProviderStreams(item.provider, item.link, item.type)
+                    }
+                }.getOrDefault(emptyList())
+                val chosen = if (preferTrailer) {
+                    streams.firstOrNull { st ->
+                        val low = "${st.url} ${st.server} ${st.quality}".lowercase()
+                        low.contains("trailer") || low.contains("preview") || low.contains("sample")
+                    } ?: run {
+                        app.notice("No separate trailer stream on this title")
+                        return@launch
+                    }
+                } else {
+                    streams.firstOrNull()
+                }
+                if (chosen != null) openExternalStream(item, chosen)
+                else selectedItem = item
+            } finally {
+                if (resolvingId == item.id) resolvingId = null
+            }
+        }
+    }
 
     var subResults by remember { mutableStateOf<List<SubtitleItem>>(emptyList()) }
     var subLoading by remember { mutableStateOf(false) }
@@ -367,7 +431,15 @@ fun SourcesScreen() {
                     }
                 } else {
                     items(items, key = { it.id }) { item ->
-                        SourceItemRow(item) { selectedItem = item }
+                        val isSextb = item.provider.contains("sextb", ignoreCase = true)
+                        SourceItemRow(
+                            item = item,
+                            loading = resolvingId == item.id,
+                            swipeForTrailer = isSextb,
+                            onClick = { quickPlay(item) },
+                            onMore = { selectedItem = item },
+                            onTrailerSwipe = { quickPlay(item, preferTrailer = true) },
+                        )
                     }
                     if (canLoadMore && (tab == SourceTab.ON_DEVICE || tab == SourceTab.SEXTB)) {
                         item(key = "load-more") {
@@ -392,30 +464,7 @@ fun SourcesScreen() {
                 client = client,
                 onPlay = { stream ->
                     selectedItem = null
-                    val pid = item.provider.removePrefix("ondevice:").takeIf { it.isNotBlank() }
-                    val video = ExternalStreams.register(
-                        url = stream.url,
-                        title = item.title,
-                        sourceName = "${stream.server} · ${stream.quality}",
-                        isHls = stream.isHls,
-                        headers = stream.headers,
-                        thumbnail = item.image,
-                        audioUrl = stream.audioUrl,
-                        providerId = pid,
-                        sourceLink = item.link,
-                        channelName = stream.channelName,
-                        channelAvatar = stream.channelAvatar,
-                        description = stream.description,
-                        viewsText = stream.viewsText,
-                        likesText = stream.likesText,
-                        publishedText = stream.publishedText,
-                        durationSec = stream.durationSec,
-                        tags = stream.tags,
-                        cast = stream.cast,
-                        dislikesText = stream.dislikesText,
-                        previewThumbnails = stream.previewThumbnails,
-                    )
-                    app.openVideo(video)
+                    openExternalStream(item, stream)
                 },
                 onDownload = { stream ->
                     downloadsRepo.enqueueDownload(
@@ -464,23 +513,63 @@ private fun DownloadRow(dl: OfflineDownloadEntity, onPlay: () -> Unit, onDelete:
 }
 
 @Composable
-private fun SourceItemRow(item: SourceMediaItem, onClick: () -> Unit) {
+private fun SourceItemRow(
+    item: SourceMediaItem,
+    loading: Boolean = false,
+    swipeForTrailer: Boolean = false,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
+    onTrailerSwipe: () -> Unit = {},
+) {
     val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f)
+    var dragDx by remember(item.id) { mutableStateOf(0f) }
+    val swipeMod = if (swipeForTrailer) {
+        Modifier.pointerInput(item.id) {
+            detectHorizontalDragGestures(
+                onDragStart = { dragDx = 0f },
+                onHorizontalDrag = { _, dx -> dragDx += dx },
+                onDragEnd = {
+                    if (dragDx > 110f) onTrailerSwipe()
+                    dragDx = 0f
+                },
+                onDragCancel = { dragDx = 0f },
+            )
+        }
+    } else Modifier
     Row(
         Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
             .clip(RoundedCornerShape(CARD_CORNER)).background(bg)
-            .clickable(onClick = onClick).padding(10.dp),
+            .then(swipeMod)
+            .clickable(onClick = onClick).padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!item.image.isNullOrBlank()) {
-            RemoteImage(item.image, Modifier.width(104.dp).aspectRatio(16f / 9f), RoundedCornerShape(10.dp), border = false)
+            Box {
+                RemoteImage(item.image, Modifier.width(108.dp).aspectRatio(16f / 9f), RoundedCornerShape(10.dp), border = false)
+                if (loading) {
+                    Box(
+                        Modifier.matchParentSize().clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center,
+                    ) { ActivityIndicator(size = 20.dp) }
+                }
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            item.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val sub = if (swipeForTrailer) listOfNotNull(item.subtitle, "Swipe → for trailer").joinToString(" · ") else item.subtitle
+            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        Icon(OrielIcons.Chevron, null, tint = quietInk(), modifier = Modifier.size(16.dp))
+        if (loading && item.image.isNullOrBlank()) {
+            ActivityIndicator(size = 18.dp)
+        } else {
+            Box(
+                Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onMore),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(OrielIcons.More, "Servers & Download", tint = quietInk(), modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 

@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -249,13 +250,16 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
         }
         if (showQuick && !sideways && !HomeSourceMixer.isMixedId(video.id) && !ExternalStreams.isExternalId(video.id)) {
             val haptics = rememberHaptics()
+            val library by app.graph.library.state.collectAsState()
+            val isSaved = remember(library.watchLater, video.id) { library.watchLater.any { it.id == video.id } }
             Column(
                 Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp),
             ) {
                 ThumbQuickButton(
-                    icon = OrielIcons.WatchLater,
-                    label = "Watch later (hold for playlists)",
+                    icon = if (isSaved) OrielIcons.Check else OrielIcons.WatchLater,
+                    label = if (isSaved) "Saved to Watch later (hold for playlists)" else "Watch later (hold for playlists)",
+                    tint = if (isSaved) Color(0xFF4ADE80) else Color.White,
                     onClick = {
                         haptics.play(Haptic.Tap)
                         val saved = app.graph.actions.toggleWatchLater(video)
@@ -277,6 +281,13 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
                 )
             }
         }
+        val resolvingIds by HomeSourceMixer.resolving.collectAsState()
+        if (video.id in resolvingIds) {
+            Box(
+                Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.52f)),
+                contentAlignment = Alignment.Center,
+            ) { ActivityIndicator(size = 28.dp, color = Color.White) }
+        }
         LengthTag(video, Modifier.align(Alignment.BottomStart).padding(start = if (sideways) 9.dp else 11.dp, bottom = if (sideways) 9.dp else 8.dp))
     }
 }
@@ -286,6 +297,7 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
 private fun ThumbQuickButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    tint: Color = Color.White,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -293,7 +305,7 @@ private fun ThumbQuickButton(
         Modifier.size(32.dp)
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.56f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .border(0.6.dp, tint.copy(alpha = if (tint == Color.White) 0.24f else 0.65f), CircleShape)
             .combinedClickable(
                 interactionSource = null,
                 indication = GlyphPress,
@@ -304,7 +316,7 @@ private fun ThumbQuickButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(17.dp))
+        Icon(icon, label, tint = tint, modifier = Modifier.size(17.dp))
     }
 }
 

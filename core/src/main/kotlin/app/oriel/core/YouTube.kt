@@ -427,7 +427,9 @@ class YouTube(
     suspend fun comments(token: String): CommentsPage = CommentPages.comments(post("next") { put("continuation", token) })
 
     /** Resolves a community post's comments continuation token on demand when the feed card omitted it. */
-    suspend fun postCommentsToken(postId: String): String? = cache.get("post-comments:$postId", ttlMs = 10 * MINUTE) {
+    suspend fun postCommentsToken(postId: String): String? {
+        val cacheKey = "post-comments:$postId"
+        cache.get(cacheKey, ttlMs = 10 * MINUTE) { "" }.takeIf { it.isNotBlank() }?.let { return it }
         val url = "https://www.youtube.com/post/$postId"
         val resolved = runCatching {
             val endpoint = post("navigation/resolve_url") { put("url", url) }["endpoint"]
@@ -439,9 +441,7 @@ class YouTube(
                 extractPostCommentsToken(page)
             } else null
         }.getOrNull()
-        if (!resolved.isNullOrBlank()) return@get resolved
-
-        val htmlFallback = runCatching {
+        val finalToken = if (!resolved.isNullOrBlank()) resolved else runCatching {
             val html = http.get(url) {
                 header(HttpHeaders.UserAgent, USER_AGENT)
                 header(HttpHeaders.Cookie, "SOCS=CAI")
@@ -452,7 +452,11 @@ class YouTube(
                     .find(html)?.groupValues?.getOrNull(1)
             if (marker != null) extractPostCommentsToken(Json.parseToJsonElement(marker)) else null
         }.getOrNull()
-        htmlFallback
+        if (!finalToken.isNullOrBlank()) {
+            cache.remove(cacheKey)
+            cache.get(cacheKey, ttlMs = 10 * MINUTE) { finalToken }
+        }
+        return finalToken
     }
 
     private fun extractPostCommentsToken(root: JsonElement): String? {
@@ -462,13 +466,15 @@ class YouTube(
         val sections = root.findAll("itemSectionRenderer")
         for (sec in sections) {
             val secId = sec["sectionIdentifier"].string.orEmpty()
-            if (secId.contains("comment", ignoreCase = true)) {
+            val targetId = sec["targetId"].string.orEmpty()
+            if (secId.contains("comment", ignoreCase = true) || targetId.contains("comment", ignoreCase = true)) {
                 sec.findFirst("continuationCommand")?.get("token")?.string?.let { return it }
             }
         }
         return root.findFirst("commentSectionRenderer")?.findFirst("continuationCommand")?.get("token")?.string
-            ?: root.findAll("continuationCommand")
-                .firstNotNullOfOrNull { it["token"].string?.takeIf { t -> t.length > 24 } }
+            ?: root.findAll("continuationItemRenderer").firstNotNullOfOrNull { item ->
+                item.at("continuationEndpoint", "continuationCommand", "token")?.string?.takeIf { t -> t.length > 24 }
+            }
     }
 
     // ---- channels & playlists ------------------------------------------------------------

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -301,8 +302,50 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
         }
         if (post.pollChoices.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            post.pollChoices.forEach { choice ->
-                Text(choice, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)).padding(horizontal = 12.dp, vertical = 9.dp))
+            var votedIndex by remember(post.id) { mutableStateOf<Int?>(null) }
+            post.pollChoices.forEachIndexed { idx, choice ->
+                val selected = votedIndex == idx
+                val hasVote = votedIndex != null
+                Row(
+                    Modifier.padding(vertical = 3.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                        )
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable {
+                            votedIndex = if (selected) null else idx
+                            if (votedIndex != null) {
+                                app.notice("Vote recorded locally · Sign in on YouTube to sync")
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selected) {
+                        Icon(
+                            OrielIcons.Check,
+                            "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp).padding(end = 4.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        choice,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (hasVote && !selected) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -328,17 +371,29 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
         if (commentsOpen) {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             var resolvedToken by remember(post.id, post.commentsToken) { mutableStateOf(post.commentsToken) }
+            var triedResolve by remember(post.id) { mutableStateOf(false) }
             var resolving by remember(post.id) { mutableStateOf(post.commentsToken == null) }
             var resolveFailed by remember(post.id) { mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(post.id, post.commentsToken) {
-                if (resolvedToken == null) {
+            val postModel = remember(post.id, resolvedToken) {
+                resolvedToken?.let { tok -> CommentsModel(app.graph.yt, scope).also { it.load(tok) } }
+            }
+            val modelState = postModel?.state?.collectAsState()?.value
+            androidx.compose.runtime.LaunchedEffect(post.id, resolvedToken, modelState?.loading, modelState?.comments?.size) {
+                val needFresh = resolvedToken == null || (
+                    !triedResolve && modelState != null && !modelState.loading && modelState.comments.isEmpty() && !post.commentsText.isNullOrBlank()
+                    )
+                if (needFresh && !triedResolve) {
+                    triedResolve = true
                     resolving = true
                     resolveFailed = false
                     val fetched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { app.graph.yt.postCommentsToken(post.id) }.getOrNull()
                     }
-                    resolvedToken = fetched
-                    resolveFailed = fetched.isNullOrBlank()
+                    if (!fetched.isNullOrBlank() && fetched != resolvedToken) {
+                        resolvedToken = fetched
+                    } else if (resolvedToken == null) {
+                        resolveFailed = true
+                    }
                     resolving = false
                 }
             }
@@ -351,11 +406,7 @@ fun PostCard(post: Post, modifier: Modifier = Modifier, inset: Boolean = true) {
                             ActivityIndicator()
                         }
                     }
-                    resolvedToken != null -> {
-                        val tok = resolvedToken!!
-                        val postModel = remember(post.id, tok) {
-                            CommentsModel(app.graph.yt, scope).also { it.load(tok) }
-                        }
+                    postModel != null -> {
                         CommentList(app, postModel, list, creator = post.author?.name)
                     }
                     resolveFailed -> {

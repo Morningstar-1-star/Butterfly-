@@ -55,8 +55,8 @@ private class Glass(val bend: Dp, val bezel: Dp, val frost: Dp, private val tint
 // High-clarity Apple-style liquid glass: crisp 0.5x backdrop scale, lighter transparent tint, tight optical frost, vibrant refraction.
 private val BAR_GLASS = Glass(bend = 26.dp, bezel = 18.dp, frost = 1.0.dp, tint = 0.13f, lightTint = 0.26f)
 private val CIRCLE_GLASS = Glass(bend = 20.dp, bezel = 14.dp, frost = 0.8.dp, tint = 0.10f, lightTint = 0.22f)
-/** Read from rather than tapped: deeper frost keeps text crisp while letting colours glow cleanly through. */
-private val PANEL_GLASS = Glass(bend = 32.dp, bezel = 24.dp, frost = 4.5.dp, tint = 0.28f, lightTint = 0.42f)
+/** Read from rather than tapped: deeper frost & contrast so sheets (Comments, About, Settings) read effortlessly. */
+private val PANEL_GLASS = Glass(bend = 28.dp, bezel = 22.dp, frost = 10.dp, tint = 0.52f, lightTint = 0.62f)
 
 /** Half-scale backdrop eliminates blocky/muddy glass refraction while staying light on GPU/battery. */
 private const val GLASS_RESOLUTION_SCALE = 0.50f

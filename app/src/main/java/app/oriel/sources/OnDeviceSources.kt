@@ -180,6 +180,11 @@ object OnDeviceSources {
         )
     }
 
+    private fun isTrailerStream(url: String, label: String): Boolean {
+        val low = "$url $label".lowercase()
+        return low.contains("trailer") || low.contains("preview") || low.contains("sample") || low.contains("/short/")
+    }
+
     private fun StreamData.toStreamOptions(defaultServer: String): List<SourceStreamOption> {
         val out = mutableListOf<SourceStreamOption>()
         val desc = description?.takeIf { it.isNotBlank() }
@@ -200,8 +205,17 @@ object OnDeviceSources {
             )
             PreviewFrameResolver.resolvePreviewFrames(dummy).filter { it.startsWith("http") }.distinct()
         }
-        // Prefer muxed streams first so external playback starts instantly without needing a second stream.
-        availableStreamOptions.sortedByDescending { it.isMuxed }.forEach { opt ->
+        // Keep full-length main streams strictly ahead of any trailer/preview/sample clip,
+        // and prefer HLS / higher quality over a short progressive trailer.
+        availableStreamOptions.sortedWith(
+            compareBy<com.example.model.PlayableStreamOption> { opt ->
+                val u = opt.videoUrl ?: opt.videoStream?.content.orEmpty()
+                if (isTrailerStream(u, "${opt.sourceName} ${opt.qualityLabel}")) 1 else 0
+            }.thenByDescending { opt ->
+                val u = opt.videoUrl ?: opt.videoStream?.content.orEmpty()
+                ExternalStreams.looksLikeHls(u) || opt.format.contains("m3u8", true)
+            }.thenByDescending { it.isMuxed }
+        ).forEach { opt ->
             val u = opt.videoUrl ?: opt.videoStream?.content ?: return@forEach
             val audio = opt.audioUrl ?: opt.audioStream?.content
             if (u.startsWith("http")) {

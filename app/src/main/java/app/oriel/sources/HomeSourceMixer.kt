@@ -13,6 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -158,43 +161,52 @@ object HomeSourceMixer {
         return feed.copy(shelves = finalShelves)
     }
 
+    private val _resolving = MutableStateFlow<Set<String>>(emptySet())
+    val resolving: StateFlow<Set<String>> = _resolving.asStateFlow()
+
     fun openMixedVideo(app: AppState, video: Video) {
         val ref = refOf(video.id)
         if (ref == null) {
             app.notice("Source item expired — pull to refresh")
             return
         }
+        if (video.id in _resolving.value) return
+        _resolving.value = _resolving.value + video.id
         app.scope.launch {
-            val streams = runCatching {
-                OnDeviceSources.resolve(app.graph.context, ref.providerId, ref.link)
-            }.getOrDefault(emptyList())
-            val best = streams.firstOrNull()
-            if (best == null) {
-                app.notice("No playable stream found on ${ref.label}")
-            } else {
-                val extVideo = ExternalStreams.register(
-                    url = best.url,
-                    title = ref.title,
-                    sourceName = "${ref.label} · ${best.quality}",
-                    isHls = best.isHls,
-                    headers = best.headers,
-                    thumbnail = ref.image,
-                    audioUrl = best.audioUrl,
-                    providerId = ref.providerId,
-                    sourceLink = ref.link,
-                    channelName = best.channelName,
-                    channelAvatar = best.channelAvatar,
-                    description = best.description,
-                    viewsText = best.viewsText,
-                    likesText = best.likesText,
-                    publishedText = best.publishedText,
-                    durationSec = best.durationSec,
-                    tags = best.tags,
-                    cast = best.cast,
-                    dislikesText = best.dislikesText,
-                    previewThumbnails = best.previewThumbnails,
-                )
-                app.openVideo(extVideo)
+            try {
+                val streams = runCatching {
+                    OnDeviceSources.resolve(app.graph.context, ref.providerId, ref.link)
+                }.getOrDefault(emptyList())
+                val best = streams.firstOrNull()
+                if (best == null) {
+                    app.notice("No playable stream found on ${ref.label}")
+                } else {
+                    val extVideo = ExternalStreams.register(
+                        url = best.url,
+                        title = ref.title,
+                        sourceName = "${ref.label} · ${best.quality}",
+                        isHls = best.isHls,
+                        headers = best.headers,
+                        thumbnail = ref.image,
+                        audioUrl = best.audioUrl,
+                        providerId = ref.providerId,
+                        sourceLink = ref.link,
+                        channelName = best.channelName,
+                        channelAvatar = best.channelAvatar,
+                        description = best.description,
+                        viewsText = best.viewsText,
+                        likesText = best.likesText,
+                        publishedText = best.publishedText,
+                        durationSec = best.durationSec,
+                        tags = best.tags,
+                        cast = best.cast,
+                        dislikesText = best.dislikesText,
+                        previewThumbnails = best.previewThumbnails,
+                    )
+                    app.openVideo(extVideo)
+                }
+            } finally {
+                _resolving.value = _resolving.value - video.id
             }
         }
     }

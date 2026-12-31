@@ -236,8 +236,8 @@ object Items {
             }
         }
         val author = r.at("authorText", "runs", 0)
-        val commentsToken = r?.findFirst("continuationCommand")?.get("token").string
-            ?: r.at("actionButtons", "commentActionButtonsRenderer", "replyButton", "buttonRenderer", "navigationEndpoint", "continuationCommand", "token").string
+        val commentsToken = r.at("actionButtons", "commentActionButtonsRenderer", "replyButton", "buttonRenderer", "navigationEndpoint", "continuationCommand", "token").string
+            ?: r.at("actionButtons", "commentActionButtonsRenderer", "replyButton", "buttonRenderer", "command", "continuationCommand", "token").string
         return Post(
             id = id,
             title = r["contentText"].text.orEmpty(),
