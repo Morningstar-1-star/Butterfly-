@@ -55,15 +55,9 @@ object ChannelLogoHelper {
 
     private fun computeBrandInfo(uploaderName: String?, rawAvatarUrl: String?, videoTitle: String? = null): BrandLogoInfo {
         val trimmed = uploaderName?.trim().orEmpty()
-        val isTencentSpecific = trimmed.contains("tencent", ignoreCase = true) ||
-                trimmed.contains("腾讯") ||
-                trimmed.contains("wetv", ignoreCase = true) ||
-                trimmed.contains("v.qq", ignoreCase = true)
-
         val cleanName = when {
             trimmed.isBlank() -> "Official Creator"
             trimmed.lowercase() == "tv network" -> "Verified Studio"
-            isTencentSpecific -> com.example.extractor.TencentProvider.sanitizeTencentChannelName(trimmed)
             else -> trimmed
         }
 
