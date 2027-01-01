@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sextb-android-${{ github.ref }}
+  group: sextb-android-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -45,3 +45,12 @@ jobs:
 
       - name: Run unit tests and compile the app
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK for device testing
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Elio-Sextb-Repair-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
