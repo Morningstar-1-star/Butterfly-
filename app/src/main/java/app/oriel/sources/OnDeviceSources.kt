@@ -32,6 +32,7 @@ object OnDeviceSources {
 
     private val MIXED_IDS = listOf("pornhub", "beeg", "xhamster", "eporner")
     private const val STREAM_CACHE_TTL_MS = 5 * 60_000L
+    private const val SEXTB_STREAM_CACHE_TTL_MS = 30_000L
     private const val HOME_CACHE_TTL_MS = 5 * 60_000L
     private val streamCache = ConcurrentHashMap<String, Pair<Long, List<SourceStreamOption>>>()
     private val homeCache = ConcurrentHashMap<String, Pair<Long, List<SourceMediaItem>>>()
@@ -212,8 +213,9 @@ object OnDeviceSources {
             val pid = providerRaw.removePrefix("ondevice:").lowercase()
             val cacheKey = "$pid|$link"
             val now = System.currentTimeMillis()
+            val cacheTtl = if (pid == "sextb") SEXTB_STREAM_CACHE_TTL_MS else STREAM_CACHE_TTL_MS
             streamCache[cacheKey]?.let { (ts, cached) ->
-                if (now - ts < STREAM_CACHE_TTL_MS && cached.isNotEmpty()) return@withContext cached
+                if (now - ts < cacheTtl && cached.isNotEmpty()) return@withContext cached
             }
             if (pid == "sextb" && link.startsWith("http")) {
                 val slug = link.substringBefore('?').trimEnd('/').substringAfterLast('/')
@@ -236,36 +238,46 @@ object OnDeviceSources {
             }.getOrNull()
 
             val rawOptions = sd?.toStreamOptions(labelOf(pid)).orEmpty()
-            // For Sextb, probe HLS playlist durations briefly so short ~2-min preview clips never beat full-length servers.
-            val options = if (pid == "sextb" && rawOptions.size > 1) {
-                prioritizeFullLengthStreams(rawOptions)
+            // Probe even a single Sextb source: a lone preview must not become the primary movie.
+            val options = if (pid == "sextb" && rawOptions.isNotEmpty()) {
+                prioritizeFullLengthStreams(rawOptions, sd?.durationSeconds?.takeIf { it > 0L })
             } else rawOptions
             if (options.isNotEmpty()) streamCache[cacheKey] = now to options
             options
         }
 
-    private suspend fun prioritizeFullLengthStreams(options: List<SourceStreamOption>): List<SourceStreamOption> = coroutineScope {
+    internal fun isLikelyFullLength(expectedDurationSec: Long?, streamDurationSec: Int?): Boolean {
+        if (expectedDurationSec == null || expectedDurationSec < 20 * 60L || streamDurationSec == null || streamDurationSec <= 0) return true
+        // Allow generous upstream variance while excluding obvious 1–3 minute preview clips.
+        return streamDurationSec >= (expectedDurationSec * 0.55).toInt()
+    }
+
+    private suspend fun prioritizeFullLengthStreams(
+        options: List<SourceStreamOption>,
+        expectedDurationSec: Long?,
+    ): List<SourceStreamOption> = coroutineScope {
         val probed = options.mapIndexed { idx, opt ->
             async {
-                val dur = if (idx < 5 && opt.isHls) {
+                val dur = if (idx < 6 && opt.isHls) {
                     withTimeoutOrNull(2_400L) { probeHlsDurationSec(opt.url, opt.headers) }
                 } else null
                 opt.copy(durationSec = dur ?: opt.durationSec)
             }
         }.awaitAll()
-        probed.sortedWith(
-            compareBy<SourceStreamOption> { opt ->
-                val low = "${opt.url} ${opt.server} ${opt.quality}".lowercase()
-                val isShortClip = opt.durationSec != null && opt.durationSec in 1..300
-                when {
-                    low.contains("trailer") || low.contains("preview") || low.contains("sample") -> 2
-                    isShortClip -> 1
-                    else -> 0
-                }
-            }.thenByDescending { it.durationSec ?: 0 }
-                .thenBy { opt -> if (opt.server.contains("f4", ignoreCase = true)) 1 else 0 }
-                .thenByDescending { it.isHls }
-        )
+        probed.filter { isLikelyFullLength(expectedDurationSec, it.durationSec) }
+            .sortedWith(
+                compareBy<SourceStreamOption> { opt ->
+                    val low = "${opt.url} ${opt.server} ${opt.quality}".lowercase()
+                    val isShortClip = opt.durationSec != null && opt.durationSec in 1..300
+                    when {
+                        low.contains("trailer") || low.contains("preview") || low.contains("sample") -> 2
+                        isShortClip -> 1
+                        else -> 0
+                    }
+                }.thenByDescending { it.durationSec ?: 0 }
+                    .thenBy { opt -> if (opt.server.contains("f4", ignoreCase = true)) 1 else 0 }
+                    .thenByDescending { it.isHls }
+            )
     }
 
     private fun probeHlsDurationSec(url: String, headers: Map<String, String>): Int? = runCatching {
@@ -427,14 +439,20 @@ object OnDeviceSources {
                 )
             }
         }
-        videoUrl.takeIf { it.startsWith("http") }?.let { u ->
-            if (out.none { it.url == u }) {
-                out += SourceStreamOption(
-                    defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers,
-                    channelName = chName, channelAvatar = chAvatar, description = desc,
-                    viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
-                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
-                )
+        // Sextb's StreamData.videoUrl is the watch-page URL, not a media URL.
+        // Exposing it as an "Auto" stream makes Media3 try to play HTML and fail at 0:00.
+        val isSextbPage = providerId.equals("sextb", ignoreCase = true) ||
+            runCatching { java.net.URI(videoUrl).host?.equals("sextb.net", ignoreCase = true) == true }.getOrDefault(false)
+        if (!isSextbPage) {
+            videoUrl.takeIf { it.startsWith("http") }?.let { u ->
+                if (out.none { it.url == u }) {
+                    out += SourceStreamOption(
+                        defaultServer, u, "Auto", ExternalStreams.looksLikeHls(u), headers,
+                        channelName = chName, channelAvatar = chAvatar, description = desc,
+                        viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
+                        cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
+                    )
+                }
             }
         }
         return out.distinctBy { it.url }
