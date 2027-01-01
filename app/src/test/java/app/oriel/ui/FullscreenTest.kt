@@ -189,7 +189,7 @@ class FullscreenTest {
     }
 
     @Test fun aSidewaysDragWithoutASeekableVideoIsIgnored() {
-        assertNull(screenDrag(Offset(20f, 5f), 500f, 1000f, seeks = false, levels = true))
+        assertNull(screenDrag(Offset(20f, 5f), 500f, 1000f, width = 1000f, height = 2000f, seeks = false, levels = true))
     }
 
     @Test fun theQueueComesBeforeSuggestions() {
