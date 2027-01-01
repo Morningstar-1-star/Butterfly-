@@ -133,7 +133,7 @@ object SextbWebViewFallback {
                 addJavascriptInterface(
                     FallbackBridge(
                         onMedia = { mediaUrl ->
-                            if (!isSextbWatchPage(webView?.url?.toString()) && isResolved.compareAndSet(false, true)) {
+                            if (isResolved.compareAndSet(false, true)) {
                                 Log.i(TAG, "SEXТB fallback: Found media stream via JS Bridge: $mediaUrl")
                                 val isHls = mediaUrl.contains(".m3u8", ignoreCase = true) || mediaUrl.contains("playlist.txt", ignoreCase = true) || mediaUrl.contains("/index.txt", ignoreCase = true)
                                 val clean = StbturboExtractor.httpsify(mediaUrl)
@@ -160,7 +160,7 @@ object SextbWebViewFallback {
                             }
                         },
                         onIframe = { iframeUrl ->
-                            if (!isResolved.get()) {
+                            if (!isResolved.get() && SextbResolver.isEmbedPlayerUrl(iframeUrl)) {
                                 val cleanIframe = SextbResolver.normalizeEmbedUrlPreservingQuery(iframeUrl)
                                 Log.i(TAG, "SEXТB fallback: Detected player iframe via JS Bridge: $cleanIframe")
                                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
@@ -205,12 +205,14 @@ object SextbWebViewFallback {
                     ): WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return null
 
-                        // 1. Direct media stream interception (.m3u8, playlist.txt, .mp4)
-                        if (isMediaStreamUrl(reqUrl) && !isSextbWatchPage(view?.url?.toString()) && isResolved.compareAndSet(false, true)) {
+                        // 1. Accept media only when it came from an external player frame.
+                        // Preview requests initiated by the Sextb watch page itself are ignored.
+                        val refererFromReq = request.requestHeaders?.entries
+                            ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                        val fromWatchPage = isSextbWatchPage(refererFromReq)
+                        if (isMediaStreamUrl(reqUrl) && !refererFromReq.isNullOrBlank() && !fromWatchPage && isResolved.compareAndSet(false, true)) {
                             Log.i(TAG, "SEXТB fallback: Detected playable stream via request interception: ${sanitizeLogUrl(reqUrl)}")
 
-                            val refererFromReq = request.requestHeaders?.entries
-                                ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
                             val originFromReq = request.requestHeaders?.entries
                                 ?.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value
                             val fallbackHost = StbturboExtractor.extractHost(reqUrl).ifBlank { "stbturbo.xyz" }
@@ -296,7 +298,7 @@ object SextbWebViewFallback {
                                                                     var m = matches[i].replace(/\\\//g, '/');
                                                                     if (!/(^|\.)sextb\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
                                                                         window.SextbBridge.onMediaFound(m);
-                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1) {
+                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1 || m.indexOf('audinifer') !== -1 || m.indexOf('flaswish') !== -1 || m.indexOf('vidhide') !== -1) {
                                                                         window.SextbBridge.onIframeFound(m);
                                                                     }
                                                                 }
