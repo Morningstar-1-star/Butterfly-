@@ -125,7 +125,15 @@ object SecureDnsManager {
             lowerHost.contains("workers.dev") || lowerHost.contains("ol-am.top") ||
             lowerHost.contains("imggle.net") || lowerHost.contains("hstream.moe") ||
             lowerHost.contains("turboviplay") || lowerHost.contains("emturbovid") ||
-            lowerHost.contains("f4player") || lowerHost.contains("f4cdn")
+            lowerHost.contains("f4player") || lowerHost.contains("f4cdn") ||
+            lowerHost.contains("f4splay") || lowerHost.contains("f4scdn") ||
+            lowerHost.contains("f4stream") || lowerHost.contains("audinifer") ||
+            lowerHost.contains("flaswish") || lowerHost.contains("streamwish") ||
+            lowerHost.contains("vidhide") || lowerHost.contains("streamhg") ||
+            lowerHost.contains("wishembed") || lowerHost.contains("filelions") ||
+            lowerHost.contains("hglink") || lowerHost.contains("ryderjet") ||
+            lowerHost.contains("playmogo") || lowerHost.contains("streamtape") ||
+            lowerHost.contains("dood")
     }
 
     private fun isFastUnblockedMediaHost(lowerHost: String): Boolean {

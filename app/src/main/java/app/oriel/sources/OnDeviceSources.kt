@@ -260,16 +260,64 @@ object OnDeviceSources {
         return streamDurationSec >= (expectedDurationSec * 0.55).toInt()
     }
 
+    internal data class HlsProbeInfo(
+        val durationSec: Int? = null,
+        val qualityLabel: String? = null,
+        val bestVariantUrl: String? = null,
+    )
+
+    internal fun qualityLabelFromHeight(height: Int): String = when {
+        height >= 2000 -> "4K"
+        height >= 1350 -> "1440p"
+        height >= 1000 -> "1080p"
+        height >= 680 -> "720p"
+        height >= 440 -> "480p"
+        height >= 320 -> "360p"
+        height > 0 -> "${height}p"
+        else -> "Auto"
+    }
+
+    internal fun parseMasterPlaylistInfo(body: String, baseUrl: String): HlsProbeInfo {
+        val lines = body.lineSequence().toList()
+        var bestHeight = -1
+        var bestBw = -1L
+        var bestUrl: String? = null
+        for (i in lines.indices) {
+            val line = lines[i].trim()
+            if (!line.startsWith("#EXT-X-STREAM-INF:")) continue
+            val uriLine = lines.drop(i + 1).map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: continue
+            val height = Regex("""RESOLUTION\s*=\s*\d+x(\d+)""", RegexOption.IGNORE_CASE)
+                .find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val bw = Regex("""BANDWIDTH\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            if (height > bestHeight || (height == bestHeight && bw > bestBw)) {
+                bestHeight = height
+                bestBw = bw
+                bestUrl = runCatching {
+                    if (uriLine.startsWith("http")) uriLine else java.net.URI(baseUrl).resolve(uriLine).toString()
+                }.getOrNull()
+            }
+        }
+        val quality = if (bestHeight > 0) qualityLabelFromHeight(bestHeight) else null
+        return HlsProbeInfo(qualityLabel = quality, bestVariantUrl = bestUrl)
+    }
+
     private suspend fun prioritizeFullLengthStreams(
         options: List<SourceStreamOption>,
         expectedDurationSec: Long?,
     ): List<SourceStreamOption> = coroutineScope {
         val probed = options.mapIndexed { idx, opt ->
             async {
-                val dur = if (idx < 6 && opt.isHls) {
-                    withTimeoutOrNull(2_400L) { probeHlsDurationSec(opt.url, opt.headers) }
+                val info = if (idx < 6 && opt.isHls) {
+                    withTimeoutOrNull(3_500L) { probeHlsInfo(opt.url, opt.headers) }
                 } else null
-                opt.copy(durationSec = dur ?: opt.durationSec)
+                val nextQuality = if (opt.quality.equals("Auto", ignoreCase = true) && !info?.qualityLabel.isNullOrBlank()) {
+                    info!!.qualityLabel!!
+                } else opt.quality
+                opt.copy(
+                    durationSec = info?.durationSec ?: opt.durationSec,
+                    quality = nextQuality,
+                )
             }
         }.awaitAll()
         probed.filter { isLikelyFullLength(expectedDurationSec, it.durationSec) }
@@ -288,7 +336,7 @@ object OnDeviceSources {
             )
     }
 
-    private fun probeHlsDurationSec(url: String, headers: Map<String, String>): Int? = runCatching {
+    private fun probeHlsInfo(url: String, headers: Map<String, String>): HlsProbeInfo? = runCatching {
         val client = com.example.util.NetworkManager.scraperClient
         fun fetch(target: String): String? {
             val req = okhttp3.Request.Builder().url(target).apply {
@@ -303,18 +351,19 @@ object OnDeviceSources {
         }
 
         var body = fetch(url) ?: return null // Network failure: keep as unknown, don't discard.
-        if (!body.trimStart().startsWith("#EXTM3U")) return -1 // HTTP 200 HTML/error page.
+        if (!body.trimStart().startsWith("#EXTM3U")) return HlsProbeInfo(durationSec = -1) // HTTP 200 HTML/error page.
+        var qualityLabel: String? = null
         if (body.contains("#EXT-X-STREAM-INF")) {
-            val childLine = body.lineSequence().map { it.trim() }
-                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
-            val childUrl = if (childLine.startsWith("http")) childLine else java.net.URI(url).resolve(childLine).toString()
-            body = fetch(childUrl) ?: return null
-            if (!body.trimStart().startsWith("#EXTM3U")) return -1
+            val master = parseMasterPlaylistInfo(body, url)
+            qualityLabel = master.qualityLabel
+            val childUrl = master.bestVariantUrl ?: return HlsProbeInfo(qualityLabel = qualityLabel)
+            body = fetch(childUrl) ?: return HlsProbeInfo(qualityLabel = qualityLabel)
+            if (!body.trimStart().startsWith("#EXTM3U")) return HlsProbeInfo(durationSec = -1, qualityLabel = qualityLabel)
         }
 
         // A live/rolling playlist describes only its current window, not the feature's full runtime.
         // Leave its duration unknown so it cannot be mistaken for a short trailer.
-        if (!body.contains("#EXT-X-ENDLIST")) return null
+        if (!body.contains("#EXT-X-ENDLIST")) return HlsProbeInfo(qualityLabel = qualityLabel)
 
         var total = 0.0
         for (line in body.lineSequence()) {
@@ -323,7 +372,10 @@ object OnDeviceSources {
                 if (sec != null && sec > 0.0) total += sec
             }
         }
-        total.toInt().takeIf { it > 0 }
+        HlsProbeInfo(
+            durationSec = total.toInt().takeIf { it > 0 },
+            qualityLabel = qualityLabel,
+        )
     }.getOrNull()
 
     private fun VideoItem.toSourceItem(providerId: String): SourceMediaItem {
@@ -403,10 +455,12 @@ object OnDeviceSources {
                 }
             }.thenByDescending { opt ->
                 val srv = opt.sourceName.lowercase()
+                fun hasToken(token: String) = Regex("(?:^|[^a-z])$token(?:$|[^a-z])").containsMatchIn(srv)
                 when {
-                    srv.contains("st") || srv.contains("sw") -> 3
-                    srv.contains("dd") || srv.contains("fl") -> 2
-                    srv.contains("f4") -> 0
+                    listOf("st", "stb", "stbturbo", "streamtape", "streamtb").any(::hasToken) -> 3
+                    listOf("sw", "streamwish", "wish", "vidhide", "streamhg", "audinifer").any(::hasToken) -> 3
+                    listOf("dd", "dood", "doodstream", "fl", "flaswish", "filelions").any(::hasToken) -> 2
+                    hasToken("f4") -> 0
                     else -> 1
                 }
             }.thenByDescending { it.isMuxed }

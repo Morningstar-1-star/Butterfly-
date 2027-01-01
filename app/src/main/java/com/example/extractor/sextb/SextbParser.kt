@@ -78,7 +78,7 @@ object SextbParser {
                     VideoItem(
                         id = id,
                         title = title.trim(),
-                        uploaderName = "SEXТB",
+                        uploaderName = "SEXTB",
                         uploaderUrl = rawHref,
                         thumbnailUrl = thumb,
                         providerId = "sextb",
@@ -129,7 +129,7 @@ object SextbParser {
             val durationText = el.selectFirst(".duration, .time, span[class*=\"duration\"], span[class*=\"time\"]")?.text()?.trim() ?: ""
             val durationSec = parseDurationToSeconds(durationText)
 
-            val uploader = el.selectFirst(".uploader, .studio, .channel, .author, span:contains(Studio) ~ a")?.text()?.trim() ?: "SEXТB"
+            val uploader = el.selectFirst(".uploader, .studio, .channel, .author, span:contains(Studio) ~ a")?.text()?.trim() ?: "SEXTB"
 
             val qualityBadge = el.selectFirst(".quality, .hd, .badge, span[class*=\"badge\"]")?.text()?.trim()
             val tags = mutableListOf<String>()
@@ -183,9 +183,10 @@ object SextbParser {
         val htmlDate = doc.selectFirst("time[datetime], .release-date, .date, span:contains(Date) ~ span, span:contains(Release) ~ span")?.text()?.trim()
         val releaseDate = ogDate ?: htmlDate
 
-        // 5. Duration
-        val ogDuration = doc.selectFirst("meta[property=\"og:video:duration\"]")?.attr("content")?.trim()?.toLongOrNull() ?: -1L
-        val htmlDuration = doc.selectFirst(".tray-item-runtime, .duration, span[class*=\"duration\"], span:contains(Duration) ~ span")?.text()?.trim() ?: ""
+        // 5. Duration (supports OG seconds, ISO-8601 PT#H#M#S, HH:MM:SS, and Runtime/Length labels)
+        val ogDurationRaw = doc.selectFirst("meta[property=\"og:video:duration\"], meta[itemprop=\"duration\"]")?.attr("content")?.trim().orEmpty()
+        val ogDuration = ogDurationRaw.toLongOrNull() ?: parseIsoDurationSeconds(ogDurationRaw)
+        val htmlDuration = doc.selectFirst(".tray-item-runtime, .duration, span[class*=\"duration\"], span:contains(Duration) ~ span, span:contains(Runtime) ~ span, span:contains(Length) ~ span")?.text()?.trim() ?: ""
         val durationSeconds = if (ogDuration > 0) ogDuration else parseDurationToSeconds(htmlDuration)
 
         // 6. Actors
@@ -554,13 +555,25 @@ object SextbParser {
         return false
     }
 
+    internal fun parseIsoDurationSeconds(value: String): Long {
+        val m = Regex("""^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$""", RegexOption.IGNORE_CASE).matchEntire(value.trim()) ?: return -1L
+        val d = m.groupValues[1].toLongOrNull() ?: 0L
+        val h = m.groupValues[2].toLongOrNull() ?: 0L
+        val min = m.groupValues[3].toLongOrNull() ?: 0L
+        val s = m.groupValues[4].toLongOrNull() ?: 0L
+        val total = d * 86400L + h * 3600L + min * 60L + s
+        return if (total > 0L) total else -1L
+    }
+
     private fun isValidEmbedUrl(url: String?): Boolean {
         if (url.isNullOrBlank() || !url.startsWith("http")) return false
         val lower = url.lowercase()
         return lower.contains("streamtb") || lower.contains("stbturbo") ||
                 lower.contains("f4scdn") || lower.contains("f4splay") || lower.contains("f4stream") ||
                 lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
-                lower.contains("streamwish") || lower.contains("filelions") || lower.contains("dood") ||
+                lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("flaswish") ||
+                lower.contains("audinifer") || lower.contains("vidhide") || lower.contains("streamhg") ||
+                lower.contains("filelions") || lower.contains("dood") ||
                 lower.contains("streamtape") || lower.contains("embed") || lower.contains("player") ||
                 lower.contains("stream") || lower.contains("video")
     }

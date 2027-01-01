@@ -38,7 +38,7 @@ object SextbProvider {
 
     private const val TAG = "SextbProvider"
     const val PROVIDER_ID = "sextb"
-    const val DISPLAY_NAME = "SEXТB"
+    const val DISPLAY_NAME = "SEXTB"
 
     const val DEFAULT_BASE_URL = "https://sextb.net"
 
