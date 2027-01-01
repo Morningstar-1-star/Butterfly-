@@ -67,7 +67,8 @@ object SextbWebViewFallback {
 
     private class FallbackBridge(
         private val onMedia: (String) -> Unit,
-        private val onIframe: (String) -> Unit
+        private val onIframe: (String) -> Unit,
+        private val onPlayerActivated: () -> Unit
     ) {
         @android.webkit.JavascriptInterface
         fun onMediaFound(url: String) {
@@ -78,6 +79,11 @@ object SextbWebViewFallback {
         fun onIframeFound(url: String) {
             onIframe(url)
         }
+
+        @android.webkit.JavascriptInterface
+        fun onPlayerActivated() {
+            onPlayerActivated()
+        }
     }
 
     private suspend fun runHeadlessCapture(
@@ -85,6 +91,7 @@ object SextbWebViewFallback {
         targetUrl: String
     ): VideoSource? = suspendCancellableCoroutine { continuation ->
         val isResolved = AtomicBoolean(false)
+        val playerActivated = AtomicBoolean(false)
         var webView: WebView? = null
 
         fun cleanupWebView() {
@@ -161,6 +168,7 @@ object SextbWebViewFallback {
                         },
                         onIframe = { iframeUrl ->
                             if (!isResolved.get() && SextbResolver.isEmbedPlayerUrl(iframeUrl)) {
+                                playerActivated.set(true)
                                 val cleanIframe = SextbResolver.normalizeEmbedUrlPreservingQuery(iframeUrl)
                                 Log.i(TAG, "SEXТB fallback: Detected player iframe via JS Bridge: $cleanIframe")
                                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
@@ -182,7 +190,8 @@ object SextbWebViewFallback {
                                     }
                                 }
                             }
-                        }
+                        },
+                        onPlayerActivated = { playerActivated.set(true) }
                     ),
                     "SextbBridge"
                 )
@@ -205,12 +214,14 @@ object SextbWebViewFallback {
                     ): WebResourceResponse? {
                         val reqUrl = request?.url?.toString() ?: return null
 
-                        // 1. Accept media only when it came from an external player frame.
-                        // Preview requests initiated by the Sextb watch page itself are ignored.
+                        // Only capture external media after a real server button was activated.
+                        // Some legitimate players send the Sextb page as their HTTP Referer.
                         val refererFromReq = request.requestHeaders?.entries
                             ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
-                        val fromWatchPage = isSextbWatchPage(refererFromReq)
-                        if (isMediaStreamUrl(reqUrl) && !refererFromReq.isNullOrBlank() && !fromWatchPage && isResolved.compareAndSet(false, true)) {
+                        val requestHost = runCatching { java.net.URI(reqUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+                        val isExternalMediaHost = requestHost.isNotBlank() &&
+                            requestHost != "sextb.net" && !requestHost.endsWith(".sextb.net")
+                        if (isMediaStreamUrl(reqUrl) && isExternalMediaHost && playerActivated.get() && isResolved.compareAndSet(false, true)) {
                             Log.i(TAG, "SEXТB fallback: Detected playable stream via request interception: ${sanitizeLogUrl(reqUrl)}")
 
                             val originFromReq = request.requestHeaders?.entries
@@ -394,7 +405,12 @@ object SextbWebViewFallback {
                                     }
                                     var btnIdx = 0;
                                     if (validBtns.length > 0) {
-                                        try { playerButtonActivated = true; validBtns[0].click(); btnIdx = 1; } catch(e) {}
+                                        try {
+                                            playerButtonActivated = true;
+                                            if (window.SextbBridge) window.SextbBridge.onPlayerActivated();
+                                            validBtns[0].click();
+                                            btnIdx = 1;
+                                        } catch(e) {}
                                     }
                                     var attempts = 0;
                                     var timer = setInterval(function() {
@@ -404,7 +420,11 @@ object SextbWebViewFallback {
                                             return;
                                         }
                                         if (attempts % 8 === 0 && btnIdx < validBtns.length) {
-                                            try { validBtns[btnIdx++].click(); } catch(e) {}
+                                            try {
+                                                playerButtonActivated = true;
+                                                if (window.SextbBridge) window.SextbBridge.onPlayerActivated();
+                                                validBtns[btnIdx++].click();
+                                            } catch(e) {}
                                         }
                                     }, 250);
                                 }
