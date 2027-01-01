@@ -47,6 +47,10 @@ data class Video(
     val progress: Float? = null,
     /** A line of description, as search results show it. */
     val snippet: String? = null,
+    /** Optional preview frame sequence for supported 18+ sources (swipe L->R preview). */
+    val previewThumbnails: List<String> = emptyList(),
+    /** Optional muted preview clip URL for supported 18+ sources (swipe L->R preview). */
+    val previewClipUrl: String? = null,
 ) : Item
 
 @Serializable
@@ -211,6 +215,8 @@ data class WatchPage(
     val playlist: PlaylistPanel? = null,
     /** Opens the chat of a stream that's live now. */
     val chatToken: String? = null,
+    /** Normalized 0..1 "Most Replayed" heatmap curve when provided by YouTube or an external source. */
+    val heatmap: List<Float> = emptyList(),
 )
 
 // ---- channels & playlists ----------------------------------------------------------------

@@ -22,6 +22,8 @@ data class SourceMediaItem(
     val directUrl: String? = null,
     val isHls: Boolean = false,
     val rawTitle: String? = null,
+    val previewThumbnails: List<String> = emptyList(),
+    val previewClipUrl: String? = null,
 )
 
 @Serializable
@@ -51,6 +53,7 @@ data class SourceStreamOption(
     val cast: List<String> = emptyList(),
     val dislikesText: String? = null,
     val previewThumbnails: List<String> = emptyList(),
+    val heatmap: List<Float> = emptyList(),
 )
 
 data class ServerStatus(

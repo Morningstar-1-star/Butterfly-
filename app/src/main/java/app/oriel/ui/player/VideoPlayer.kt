@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.oriel.playback.PlayerConnection
+import app.oriel.sources.HomeSourceMixer
 import app.oriel.ui.AppState
 import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.popIn
@@ -130,6 +131,12 @@ fun VideoControls(
     val duration by connection.duration.collectAsState()
     val isLive by connection.isLive.collectAsState()
     val error by connection.error.collectAsState()
+    val mixResolving by app.sourcesResolving()
+    val mixErrors by app.sourcesErrors()
+    val currentVid = app.watch.state.collectAsState().value.video
+    val activeMixResolving = currentVid?.id?.let { it in mixResolving } == true
+    val activeMixError = currentVid?.id?.let { mixErrors[it] }
+    val effectiveError = error ?: activeMixError
     val audioOnly by connection.audioOnly.collectAsState()
     val speed by connection.speed.collectAsState()
     val captions by app.watch.captions.collectAsState()
@@ -142,6 +149,10 @@ fun VideoControls(
     }
     val chapters = watch.page?.chapters.orEmpty()
     val exploring by rememberTouchExploration(app.activity)
+    // Pre-warm the persistent scrub-preview engine as soon as an external video opens (v0.0.6 parity).
+    LaunchedEffect(watch.video?.id) {
+        ExternalScrubEngine.prewarm(app.graph.context, watch.video?.id)
+    }
 
     var visible by remember { mutableStateOf(true) }
     // Built the frame after the page lands, not in it, and faded in.
@@ -382,7 +393,7 @@ fun VideoControls(
     ) {
         val space = remember(fullscreen) { ControlSpace(fullscreen) }
         // A panel beside the picture has the controls' place; one below it leaves them theirs.
-        val shown = landed && !(fullscreen && (shelf.shown || sheetOpen)) && (visible || error != null || ended)
+        val shown = landed && !(fullscreen && (shelf.shown || sheetOpen)) && (visible || effectiveError != null || ended)
         // Never beside a cut-out's inset as well as the margin: whichever is wider.
         val insets = if (fullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets(left = space.gutter, right = space.gutter))) else Modifier
         // Captions sit above the bottom row when the controls show, near the bottom when they don't.
@@ -414,20 +425,30 @@ fun VideoControls(
                     CompositionLocalProvider(LocalLayoutDirection provides direction) {
                         TopBar(app, space, onCollapse, onLock = { haptics.play(Haptic.Select); locked = true; visible = false }, onSettings = onSettings, stay = ::scheduleHide)
                     }
-                    if (error == null) Transport(
+                    if (effectiveError == null && !activeMixResolving) Transport(
                         app, position, space, shown = !scrub.on && !rail, steps = step.takeIf { exploring && !isLive },
                         stay = ::scheduleHide, modifier = Modifier.align(Alignment.Center),
                     )
+                    if (activeMixResolving && effectiveError == null) {
+                        ActivityIndicator(Modifier.align(Alignment.Center), size = 38.dp, color = Color.White)
+                    }
                     BottomBar(
                         app, position, scrub, ruler, rail, { rail = it }, space,
                         BottomActions(onChapters, { haptics.play(Haptic.Expand); shelf.move(true, reduceMotion) }, onFullscreen, stay = ::scheduleHide, keep = { hideJob?.cancel() }),
                         Modifier.align(Alignment.BottomCenter),
                     )
-                    error?.let { message ->
+                    effectiveError?.let { message ->
                         CompositionLocalProvider(LocalLayoutDirection provides direction) {
                             ErrorOverlay(
                                 message, Modifier.align(Alignment.Center),
-                                onRetry = { haptics.play(Haptic.Tap); connection.retry() },
+                                onRetry = {
+                                    haptics.play(Haptic.Tap)
+                                    if (activeMixError != null && currentVid != null) {
+                                        HomeSourceMixer.retryMixedVideo(app, currentVid)
+                                    } else {
+                                        connection.retry()
+                                    }
+                                },
                                 onReport = { haptics.play(Haptic.Tap); app.reportProblem(ReportKind.PLAYBACK, watch.video?.id ?: connection.current.value?.id) },
                             )
                         }
@@ -479,3 +500,9 @@ private fun rememberTouchExploration(activity: Activity): State<Boolean> {
     }
     return on
 }
+
+@Composable
+private fun AppState.sourcesResolving() = HomeSourceMixer.resolving.collectAsState()
+
+@Composable
+private fun AppState.sourcesErrors() = HomeSourceMixer.errors.collectAsState()

@@ -233,7 +233,27 @@ private fun CardPicture(video: Video, url: String, tint: State<Color>, origin: O
             }
         }
         val fitPoster = remember(video.id, video.channel?.name) { HomeSourceMixer.isSextb(video) }
-        RemoteImage(url, veiled, RectangleShape, border = false, fitWithBackdrop = fitPoster, onLoaded = onLoaded)
+        val supportsPreview = remember(video.previewThumbnails, video.previewClipUrl) {
+            hasInlinePreview(video.previewThumbnails, video.previewClipUrl)
+        }
+        var previewActive by remember(video.id) { mutableStateOf(false) }
+        var previewFraction by remember(video.id) { mutableStateOf(0f) }
+        val previewBoxMod = veiled.inlineSwipePreview(
+            enabled = supportsPreview,
+            key = video.id,
+            onActive = { previewActive = it },
+            onFraction = { previewFraction = it },
+        )
+        RemoteImage(url, previewBoxMod, RectangleShape, border = false, fitWithBackdrop = fitPoster, onLoaded = onLoaded)
+        if (supportsPreview) {
+            InlineSwipePreviewOverlay(
+                previewThumbnails = video.previewThumbnails,
+                previewClipUrl = video.previewClipUrl,
+                fraction = previewFraction,
+                active = previewActive,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         val app = LocalAppState.current
         val showQuick by app.graph.settings.state.collectSlice { it.showThumbQuickActions }
         val sourceBadge = remember(video.id) { HomeSourceMixer.badgeOf(video) }

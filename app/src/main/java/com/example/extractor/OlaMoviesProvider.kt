@@ -922,24 +922,11 @@ object OlaMoviesProvider {
             poster = cardImage(doc, baseUrl)
         }
 
-        var imdbId = ""
-        val combinedSource = "$poster\n$blob\n$html"
-        val imdbPatterns = listOf(
-            Pattern.compile("/posters/(tt\\d{7,10})/"),
-            Pattern.compile("imdb\\.com/title/(tt\\d{7,10})"),
-            Pattern.compile("\"imdb(?:Id|_id)\"\\s*:\\s*\"(tt\\d{7,10})\""),
-            Pattern.compile("\\b(tt\\d{7,10})\\b")
-        )
-        for (pat in imdbPatterns) {
-            val m = pat.matcher(combinedSource)
-            if (m.find()) {
-                val candidateTt = m.group(1).orEmpty()
-                if (candidateTt.isNotBlank() && !candidateTt.equals("tt0076009", ignoreCase = true)) {
-                    imdbId = candidateTt
-                    break
-                }
-            }
-        }
+        // Only trust IMDb IDs scoped to THIS title's poster, main article link, or its own JSON/release block.
+        // Never scan the entire page HTML with a bare `tt\d+` regex — sidebars/trending cards leak unrelated movies (e.g. Spider-Man).
+        val scopedReleaseJson = releases.joinToString("\n") { it.toString() }
+        val mainContentHtml = doc.select("main a[href*=imdb.com/title/], article a[href*=imdb.com/title/], .movie-info a[href*=imdb.com/title/], h1 ~ * a[href*=imdb.com/title/]").joinToString("\n") { it.attr("href") }
+        val imdbId = extractScopedImdbId(posterUrl = poster, scopedLinksHtml = mainContentHtml, releaseJson = scopedReleaseJson)
         if (poster.isBlank() && imdbId.isNotBlank()) {
             poster = "https://images.metahub.space/poster/medium/$imdbId/img"
         }
@@ -1182,6 +1169,34 @@ object OlaMoviesProvider {
         }
 
         return Triple(403, url, "")
+    }
+
+    /**
+     * Extracts an IMDb ID strictly from metadata belonging to the current OlaMovies entry
+     * (its poster path, main-article IMDb link, or release JSON block). Ignores unrelated
+     * sidebar/trending/related `tt...` IDs elsewhere on the page.
+     */
+    internal fun extractScopedImdbId(
+        posterUrl: String,
+        scopedLinksHtml: String,
+        releaseJson: String,
+    ): String {
+        val sources = listOf(
+            posterUrl to Pattern.compile("/posters/(tt\\d{7,10})/"),
+            scopedLinksHtml to Pattern.compile("imdb\\.com/title/(tt\\d{7,10})"),
+            releaseJson to Pattern.compile("\"imdb(?:Id|_id)\"\\s*:\\s*\"(tt\\d{7,10})\"")
+        )
+        for ((text, pat) in sources) {
+            if (text.isBlank()) continue
+            val m = pat.matcher(text)
+            if (m.find()) {
+                val candidate = m.group(1).orEmpty()
+                if (candidate.isNotBlank() && !candidate.equals("tt0076009", ignoreCase = true)) {
+                    return candidate
+                }
+            }
+        }
+        return ""
     }
 
     /**

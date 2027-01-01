@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,19 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.oriel.core.Storyboard
-import app.oriel.graph
 import app.oriel.sources.ExternalStreams
 import app.oriel.util.Format
 import coil3.SingletonImageLoader
@@ -141,6 +130,7 @@ fun ScrubPreview(
                 Spacer(Modifier.height(6.dp))
             }
             previewThumbnails.size > 1 -> {
+                PrefetchPreviewThumbnails(previewThumbnails)
                 val frameUrl = remember(previewThumbnails, ms, durationMs) {
                     if (durationMs > 0L) {
                         val frac = (ms.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.9999f)
@@ -243,11 +233,10 @@ fun ScrubPreview(
 }
 
 /**
- * Ephemeral muted preview ExoPlayer created strictly while the user drags the seekbar on any
- * external video (HLS `.m3u8` or MP4), picking the lowest video rung with audio disabled so
- * frame previews match the exact timestamp over the app's DoH / header / TLS-routing stack.
+ * Displays live hardware-decoded scrub frames from the persistent pre-warmed [ExternalScrubEngine]
+ * (ported from Butterfly v0.0.6), showing instant LRU-cached frames or the cover thumbnail until
+ * the first frame lands.
  */
-@OptIn(UnstableApi::class)
 @Composable
 private fun LiveExternalScrubBox(
     videoId: String,
@@ -258,68 +247,13 @@ private fun LiveExternalScrubBox(
 ) {
     val context = LocalContext.current
     val token = remember(videoId) { ExternalStreams.tokenOf(videoId) }
-    val entry = remember(token) { ExternalStreams.lookup(token) }
+    val hasFrame by ExternalScrubEngine.hasFrame.collectAsState()
+    val cacheGen by ExternalScrubEngine.cacheGen.collectAsState()
     val fallbackBmp = fallbackThumbnail?.takeIf { it.isNotBlank() }?.let { rememberSheet(it) }
-    var hasFrame by remember(videoId) { mutableStateOf(false) }
+    val cachedBmp = remember(token, ms, cacheGen) { ExternalScrubEngine.cachedFrame(token, ms) }
 
-    val previewPlayer = remember(videoId, entry?.url) {
-        entry ?: return@remember null
-        val selector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .setMaxVideoSize(320, 180)
-                .setForceLowestBitrate(true)
-                .build()
-        }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(500, 2_500, 80, 150)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        val dataSources = context.graph.externalDataSources
-        val kind = if (entry.isHls) ExternalStreams.KIND_HLS else ExternalStreams.KIND_PROGRESSIVE
-        val uri = "${ExternalStreams.URI_SCHEME}://$kind/$token".toUri()
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .apply { if (entry.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .build()
-        val source = if (entry.isHls) {
-            HlsMediaSource.Factory(dataSources).setAllowChunklessPreparation(true).createMediaSource(mediaItem)
-        } else {
-            ProgressiveMediaSource.Factory(dataSources).createMediaSource(mediaItem)
-        }
-        ExoPlayer.Builder(context)
-            .setTrackSelector(selector)
-            .setLoadControl(loadControl)
-            .build()
-            .apply {
-                volume = 0f
-                playWhenReady = false
-                setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                setMediaSource(source, ms.coerceAtLeast(0L))
-                prepare()
-            }
-    }
-
-    DisposableEffect(previewPlayer) {
-        val p = previewPlayer ?: return@DisposableEffect onDispose {}
-        val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                hasFrame = true
-            }
-        }
-        p.addListener(listener)
-        onDispose {
-            p.removeListener(listener)
-            p.release()
-        }
-    }
-
-    val bucketMs = (ms / 1_000L) * 1_000L
-    LaunchedEffect(previewPlayer, bucketMs) {
-        val p = previewPlayer ?: return@LaunchedEffect
-        delay(80L)
-        p.seekTo(bucketMs.coerceAtLeast(0L))
+    LaunchedEffect(videoId, ms) {
+        ExternalScrubEngine.requestPreviewAt(context, videoId, ms)
     }
 
     Box(
@@ -330,7 +264,31 @@ private fun LiveExternalScrubBox(
             .background(Color.Black.copy(alpha = 0.6f))
             .border(1.1.dp, Color.White.copy(alpha = 0.78f), shape),
     ) {
-        if (!hasFrame && fallbackBmp != null) {
+        val backing = cachedBmp ?: fallbackBmp
+        if (backing != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawImage(
+                    backing,
+                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).also { tv ->
+                    ExternalScrubEngine.attachTextureView(tv, ctx, videoId)
+                }
+            },
+            update = { tv ->
+                ExternalScrubEngine.attachTextureView(tv, context, videoId)
+            },
+            onRelease = { tv ->
+                ExternalScrubEngine.detachTextureView(tv)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!hasFrame && cachedBmp == null && fallbackBmp != null) {
             Canvas(Modifier.fillMaxSize()) {
                 drawImage(
                     fallbackBmp,
@@ -339,13 +297,21 @@ private fun LiveExternalScrubBox(
                 )
             }
         }
-        if (previewPlayer != null) {
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).also { tv -> previewPlayer.setVideoTextureView(tv) }
-                },
-                update = { tv -> previewPlayer.setVideoTextureView(tv) },
-                modifier = Modifier.fillMaxSize(),
+    }
+}
+
+@Composable
+private fun PrefetchPreviewThumbnails(urls: List<String>) {
+    val context = LocalContext.current
+    LaunchedEffect(urls) {
+        val loader = SingletonImageLoader.get(context)
+        urls.take(24).forEach { u ->
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(u)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build(),
             )
         }
     }
@@ -404,7 +370,8 @@ private fun rememberSheet(url: String): ImageBitmap? {
             .data(url)
             .size(Size.ORIGINAL)
             .allowHardware(false)
-            .memoryCachePolicy(CachePolicy.DISABLED)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
             .build()
         val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@LaunchedEffect
         val image = result.image.toBitmap().asImageBitmap()

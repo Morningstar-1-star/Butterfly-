@@ -844,6 +844,11 @@ object SextbResolver {
             val reqBuilder = Request.Builder().url(url)
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
             if (!headers.containsKey("User-Agent")) reqBuilder.header("User-Agent", DEFAULT_UA)
+            if (!headers.containsKey("Accept")) {
+                reqBuilder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            }
+            if (!headers.containsKey("Accept-Language")) reqBuilder.header("Accept-Language", "en-US,en;q=0.9")
+            if (!headers.containsKey("Upgrade-Insecure-Requests")) reqBuilder.header("Upgrade-Insecure-Requests", "1")
 
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.isSuccessful) {
@@ -851,7 +856,7 @@ object SextbResolver {
                     val finalUrl = resp.request.url.toString().ifBlank { url }
                     Pair(finalUrl, bodyStr)
                 } else {
-                    Log.w(TAG, "HTTP fetch failed for $url: ${resp.code}")
+                    Log.w(TAG, "HTTP fetch failed for $url: HTTP ${resp.code}")
                     null
                 }
             }

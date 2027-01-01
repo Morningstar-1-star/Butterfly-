@@ -1,5 +1,7 @@
 package app.oriel.sources
 
+import app.oriel.ui.components.hasInlinePreview
+import com.example.extractor.OlaMoviesProvider
 import com.example.extractor.sextb.SextbParser
 import com.example.extractor.sextb.SextbResolver
 import com.example.extractor.supjav.SupJavEmbedResolvers
@@ -120,5 +122,66 @@ class SextbSourceSelectionTest {
         assertEquals(50, SextbResolver.buttonPriorityRank("VIP1"))
         assertEquals(99, SextbResolver.buttonPriorityRank("Trailer"))
         assertEquals(9_061L, SextbParser.parseIsoDurationSeconds("PT2H31M1S"))
+    }
+
+    @Test
+    fun olaMoviesImdbExtractionIgnoresUnrelatedSidebarIds() {
+        // Bare page HTML / trending sidebar containing Spider-Man tt22084616 must never be picked.
+        assertEquals(
+            "",
+            OlaMoviesProvider.extractScopedImdbId(
+                posterUrl = "https://cdn.example.com/posters/generic.jpg",
+                scopedLinksHtml = "",
+                releaseJson = """{"kind":"release","heading":"1080p WEB-DL"}""",
+            ),
+        )
+        assertEquals(
+            "tt1375666",
+            OlaMoviesProvider.extractScopedImdbId(
+                posterUrl = "https://images.metahub.space/posters/tt1375666/img",
+                scopedLinksHtml = "https://www.imdb.com/title/tt22084616/",
+                releaseJson = "",
+            ),
+        )
+        assertEquals(
+            "tt0816692",
+            OlaMoviesProvider.extractScopedImdbId(
+                posterUrl = "",
+                scopedLinksHtml = """<a href="https://www.imdb.com/title/tt0816692/">IMDb</a>""",
+                releaseJson = "",
+            ),
+        )
+    }
+
+    @Test
+    fun tmdbCandidateScoringRejectsUnrelatedPopularMovies() {
+        val unrelated = MovieStreamFallback.scoreTmdbCandidate(
+            queryTitle = "Inception",
+            candidateTitle = "Spider-Man: Brand New Day",
+            originalTitle = "Spider-Man: Brand New Day",
+            candidateType = "movie",
+            wantType = "movie",
+            candidateYear = 2026,
+            wantYear = 2010,
+        )
+        val exact = MovieStreamFallback.scoreTmdbCandidate(
+            queryTitle = "Inception",
+            candidateTitle = "Inception",
+            originalTitle = "Inception",
+            candidateType = "movie",
+            wantType = "movie",
+            candidateYear = 2010,
+            wantYear = 2010,
+        )
+        assertTrue(unrelated < 50)
+        assertTrue(exact >= 120)
+    }
+
+    @Test
+    fun inlineSwipePreviewEnabledOnlyWhenSupported() {
+        assertFalse(hasInlinePreview(emptyList(), null))
+        assertFalse(hasInlinePreview(listOf("https://cdn.example.com/single.jpg"), ""))
+        assertTrue(hasInlinePreview(listOf("https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"), null))
+        assertTrue(hasInlinePreview(emptyList(), "https://cdn.example.com/preview.mp4"))
     }
 }

@@ -84,19 +84,83 @@ object MovieStreamFallback {
                 if (!resp.isSuccessful) return@use null
                 val arr = JSONObject(resp.body.string()).optJSONArray("results") ?: return@use null
                 val wantType = if (isSeries) "tv" else "movie"
-                var fallbackId: String? = null
+                var bestId: String? = null
+                var bestScore = -1
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val mt = o.optString("media_type").ifBlank { if (o.has("first_air_date")) "tv" else "movie" }
                     if (mt == "person") continue
                     val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    if (fallbackId == null) fallbackId = id
+                    val candTitle = o.optString("title").ifBlank { o.optString("name") }
+                    val origTitle = o.optString("original_title").ifBlank { o.optString("original_name") }
                     val itemYear = o.optString("release_date").ifBlank { o.optString("first_air_date") }.take(4).toIntOrNull()
-                    if (mt == wantType && (year == null || itemYear == year)) return@use id
+                    val score = scoreTmdbCandidate(
+                        queryTitle = clean,
+                        candidateTitle = candTitle,
+                        originalTitle = origTitle,
+                        candidateType = mt,
+                        wantType = wantType,
+                        candidateYear = itemYear,
+                        wantYear = year,
+                    )
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestId = id
+                    }
                 }
-                fallbackId
+                // Refuse completely unrelated fallback matches instead of playing a random popular movie.
+                if (bestScore >= 50) bestId else null
             }
         }.getOrNull()
+    }
+
+    internal fun scoreTmdbCandidate(
+        queryTitle: String,
+        candidateTitle: String,
+        originalTitle: String,
+        candidateType: String,
+        wantType: String,
+        candidateYear: Int?,
+        wantYear: Int?,
+    ): Int {
+        fun norm(s: String): String = s.lowercase(Locale.US).replace(Regex("""[^a-z0-9\s]+"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val q = norm(queryTitle)
+        if (q.isEmpty()) return -1
+        val qTokens = q.split(' ').filter { it.length >= 2 }.toSet()
+        val titles = listOf(norm(candidateTitle), norm(originalTitle)).filter { it.isNotEmpty() }.distinct()
+        var titleScore = 0
+        for (c in titles) {
+            if (c == q) {
+                titleScore = maxOf(titleScore, 100)
+                continue
+            }
+            if (c.contains(q) || q.contains(c)) {
+                val ratio = minOf(c.length, q.length).toFloat() / maxOf(c.length, q.length).coerceAtLeast(1)
+                if (ratio >= 0.55f) titleScore = maxOf(titleScore, 75)
+            }
+            val cTokens = c.split(' ').filter { it.length >= 2 }.toSet()
+            if (qTokens.isNotEmpty() && cTokens.isNotEmpty()) {
+                val overlap = qTokens.intersect(cTokens).size
+                val coverage = overlap.toFloat() / qTokens.size
+                val precision = overlap.toFloat() / cTokens.size
+                if (coverage >= 0.75f && precision >= 0.5f) {
+                    titleScore = maxOf(titleScore, (coverage * 70 + precision * 20).toInt())
+                } else if (overlap >= 2 && coverage >= 0.5f) {
+                    titleScore = maxOf(titleScore, 55)
+                }
+            }
+        }
+        if (titleScore == 0) return -1
+        var total = titleScore
+        if (candidateType == wantType) total += 20 else total -= 15
+        if (wantYear != null && candidateYear != null) {
+            when (kotlin.math.abs(candidateYear - wantYear)) {
+                0 -> total += 25
+                1 -> total += 10
+                else -> total -= 30
+            }
+        }
+        return total
     }
 
     suspend fun resolvePlayableOptions(

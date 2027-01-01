@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,7 @@ import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.CARD_CORNER
 import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.FEED_GAP
+import app.oriel.ui.components.InlineSwipePreviewOverlay
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.PAGE_GUTTER
@@ -57,6 +59,8 @@ import app.oriel.ui.components.SheetNote
 import app.oriel.ui.components.SheetRow
 import app.oriel.ui.components.SheetSwitch
 import app.oriel.ui.components.SheetTitle
+import app.oriel.ui.components.hasInlinePreview
+import app.oriel.ui.components.inlineSwipePreview
 import app.oriel.ui.components.quietInk
 import app.oriel.ui.screens.PageScaffold
 import app.oriel.ui.screens.rememberPageState
@@ -125,14 +129,21 @@ fun SourcesScreen() {
             tags = stream.tags,
             cast = stream.cast,
             dislikesText = stream.dislikesText,
-            previewThumbnails = stream.previewThumbnails,
+            previewThumbnails = stream.previewThumbnails.ifEmpty { item.previewThumbnails },
             rawTitle = item.rawTitle ?: item.title,
             altStreams = allStreams,
+            heatmap = stream.heatmap,
         )
         app.openVideo(video)
     }
 
     fun quickPlay(item: SourceMediaItem, preferTrailer: Boolean = false) {
+        if (!preferTrailer) {
+            // Instant-open player sheet immediately (<100ms) while resolving stream asynchronously.
+            val placeholder = HomeSourceMixer.registerItem(item)
+            HomeSourceMixer.openMixedVideo(app, placeholder)
+            return
+        }
         if (resolvingId != null) return
         resolvingId = item.id
         scope.launch {
@@ -147,19 +158,14 @@ fun SourcesScreen() {
                         else -> client.resolveProviderStreams(item.provider, item.link, item.type)
                     }
                 }.getOrDefault(emptyList())
-                val chosen = if (preferTrailer) {
-                    streams.firstOrNull { st ->
-                        val low = "${st.url} ${st.server} ${st.quality}".lowercase()
-                        low.contains("trailer") || low.contains("preview") || low.contains("sample")
-                    } ?: run {
-                        app.notice("No separate trailer stream on this title")
-                        return@launch
-                    }
-                } else {
-                    streams.firstOrNull()
+                val chosen = streams.firstOrNull { st ->
+                    val low = "${st.url} ${st.server} ${st.quality}".lowercase()
+                    low.contains("trailer") || low.contains("preview") || low.contains("sample")
+                } ?: run {
+                    app.notice("No separate trailer stream on this title")
+                    return@launch
                 }
-                if (chosen != null) openExternalStream(item, chosen, streams)
-                else selectedItem = item
+                openExternalStream(item, chosen, streams)
             } finally {
                 if (resolvingId == item.id) resolvingId = null
             }
@@ -369,10 +375,9 @@ fun SourcesScreen() {
                 SourceItemRow(
                     item = item,
                     loading = resolvingId == item.id,
-                    swipeForTrailer = isSextb,
+                    isSextb = isSextb,
                     onClick = { quickPlay(item) },
                     onMore = { selectedItem = item },
-                    onTrailerSwipe = { quickPlay(item, preferTrailer = true) },
                 )
             }
             if (canLoadMore) {
@@ -480,45 +485,49 @@ private fun DownloadRow(dl: OfflineDownloadEntity, onPlay: () -> Unit, onDelete:
 private fun SourceItemRow(
     item: SourceMediaItem,
     loading: Boolean = false,
-    swipeForTrailer: Boolean = false,
+    isSextb: Boolean = false,
     onClick: () -> Unit,
     onMore: () -> Unit,
-    onTrailerSwipe: () -> Unit = {},
 ) {
     val bg = MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalIsDark.current) 0.08f else 0.045f)
-    var dragDx by remember(item.id) { mutableStateOf(0f) }
-    val swipeMod = if (swipeForTrailer) {
-        Modifier.pointerInput(item.id) {
-            detectHorizontalDragGestures(
-                onDragStart = { dragDx = 0f },
-                onHorizontalDrag = { _, dx -> dragDx += dx },
-                onDragEnd = {
-                    if (dragDx > 110f) onTrailerSwipe()
-                    dragDx = 0f
-                },
-                onDragCancel = { dragDx = 0f },
-            )
-        }
-    } else Modifier
+    val supportsPreview = remember(item.previewThumbnails, item.previewClipUrl) {
+        hasInlinePreview(item.previewThumbnails, item.previewClipUrl)
+    }
+    var previewActive by remember(item.id) { mutableStateOf(false) }
+    var previewFraction by remember(item.id) { mutableStateOf(0f) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = FEED_GAP, vertical = 4.dp)
             .clip(RoundedCornerShape(CARD_CORNER)).background(bg)
-            .then(swipeMod)
+            .inlineSwipePreview(
+                enabled = supportsPreview,
+                key = item.id,
+                onActive = { previewActive = it },
+                onFraction = { previewFraction = it },
+            )
             .clickable(onClick = onClick).padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!item.image.isNullOrBlank()) {
-            Box {
+            Box(Modifier.width(108.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
                 RemoteImage(
                     item.image,
-                    Modifier.width(108.dp).aspectRatio(16f / 9f),
+                    Modifier.matchParentSize(),
                     RoundedCornerShape(10.dp),
                     border = false,
-                    fitWithBackdrop = swipeForTrailer,
+                    fitWithBackdrop = isSextb,
                 )
+                if (supportsPreview) {
+                    InlineSwipePreviewOverlay(
+                        previewThumbnails = item.previewThumbnails,
+                        previewClipUrl = item.previewClipUrl,
+                        fraction = previewFraction,
+                        active = previewActive,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 if (loading) {
                     Box(
-                        Modifier.matchParentSize().clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)),
+                        Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)),
                         contentAlignment = Alignment.Center,
                     ) { ActivityIndicator(size = 20.dp) }
                 }
@@ -527,8 +536,7 @@ private fun SourceItemRow(
         }
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val sub = if (swipeForTrailer) listOfNotNull(item.subtitle, "Swipe → for trailer").joinToString(" · ") else item.subtitle
-            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            item.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (loading && item.image.isNullOrBlank()) {
             ActivityIndicator(size = 18.dp)

@@ -39,6 +39,8 @@ object HomeSourceMixer {
         val title: String,
         val image: String?,
         val rawTitle: String? = null,
+        val previewThumbnails: List<String> = emptyList(),
+        val previewClipUrl: String? = null,
     )
 
     private const val MAX_REFS = 400
@@ -115,13 +117,15 @@ object HomeSourceMixer {
                     list.mapNotNull { item ->
                         if (item.link.isBlank() || item.title.isBlank()) return@mapNotNull null
                         val id = "$ID_PREFIX${sha1("$pid|${item.link}")}"
-                        refs[id] = Ref(pid, label, item.link, item.title, item.image, item.rawTitle ?: item.title)
+                        refs[id] = Ref(pid, label, item.link, item.title, item.image, item.rawTitle ?: item.title, item.previewThumbnails, item.previewClipUrl)
                         Video(
                             id = id,
                             title = item.title,
                             channel = ChannelRef(label),
                             thumbnail = item.image,
                             isLive = false,
+                            previewThumbnails = item.previewThumbnails,
+                            previewClipUrl = item.previewClipUrl,
                         )
                     }
                 }
@@ -150,15 +154,34 @@ object HomeSourceMixer {
         return items.mapNotNull { item ->
             if (item.link.isBlank() || item.title.isBlank()) return@mapNotNull null
             val id = "$ID_PREFIX${sha1("$providerId|${item.link}")}"
-            refs[id] = Ref(providerId, label, item.link, item.title, item.image, item.rawTitle ?: item.title)
+            refs[id] = Ref(providerId, label, item.link, item.title, item.image, item.rawTitle ?: item.title, item.previewThumbnails, item.previewClipUrl)
             Video(
                 id = id,
                 title = item.title,
                 channel = ChannelRef(label),
                 thumbnail = item.image,
                 isLive = false,
+                previewThumbnails = item.previewThumbnails,
+                previewClipUrl = item.previewClipUrl,
             )
         }
+    }
+
+    /** Creates or refreshes a `srcmix:` placeholder [Video] so SourcesScreen opens the player instantly. */
+    fun registerItem(item: SourceMediaItem): Video {
+        val pid = item.provider.removePrefix("ondevice:").ifBlank { "source" }
+        val label = OnDeviceSources.labelOf(pid)
+        val id = "$ID_PREFIX${sha1("$pid|${item.link.ifBlank { item.id }}")}"
+        refs[id] = Ref(pid, label, item.link, item.title, item.image, item.rawTitle ?: item.title, item.previewThumbnails, item.previewClipUrl)
+        return Video(
+            id = id,
+            title = item.title,
+            channel = ChannelRef(label),
+            thumbnail = item.image,
+            isLive = false,
+            previewThumbnails = item.previewThumbnails,
+            previewClipUrl = item.previewClipUrl,
+        )
     }
 
     fun mixIntoFeed(feed: Feed, mixed: List<Video>): Feed {
@@ -191,13 +214,30 @@ object HomeSourceMixer {
     private val _resolving = MutableStateFlow<Set<String>>(emptySet())
     val resolving: StateFlow<Set<String>> = _resolving.asStateFlow()
 
-    suspend fun resolveToExternalVideo(context: Context, videoId: String): Video? = withContext(Dispatchers.IO) {
-        resolvedOf(videoId)?.let { return@withContext it }
-        val ref = refOf(videoId) ?: return@withContext null
-        val streams = runCatching {
+    private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val errors: StateFlow<Map<String, String>> = _errors.asStateFlow()
+
+    suspend fun resolveToExternalVideoWithError(
+        context: Context,
+        videoId: String,
+        mediaServer: MediaServerClient? = null,
+    ): Pair<Video?, String?> = withContext(Dispatchers.IO) {
+        resolvedOf(videoId)?.let { return@withContext it to null }
+        val ref = refOf(videoId) ?: return@withContext null to "Source item expired — pull to refresh"
+        var lastErr: String? = null
+        val local = runCatching {
             OnDeviceSources.resolve(context, ref.providerId, ref.link)
-        }.getOrDefault(emptyList())
-        val best = streams.firstOrNull() ?: return@withContext null
+        }.onFailure { lastErr = it.message }.getOrDefault(emptyList())
+        val streams = if (local.isNotEmpty()) {
+            local
+        } else if (ref.providerId.equals("sextb", ignoreCase = true) && mediaServer != null) {
+            runCatching { mediaServer.resolveSextb(ref.link) }
+                .onFailure { lastErr = it.message }
+                .getOrDefault(emptyList())
+        } else {
+            local
+        }
+        val best = streams.firstOrNull() ?: return@withContext null to (lastErr ?: "No playable stream found on ${ref.label}")
         val extVideo = ExternalStreams.register(
             url = best.url,
             title = ref.title,
@@ -218,13 +258,17 @@ object HomeSourceMixer {
             tags = best.tags,
             cast = best.cast,
             dislikesText = best.dislikesText,
-            previewThumbnails = best.previewThumbnails,
+            previewThumbnails = best.previewThumbnails.ifEmpty { ref.previewThumbnails },
             rawTitle = ref.rawTitle ?: ref.title,
             altStreams = streams,
+            heatmap = best.heatmap,
         )
         resolvedVideos[videoId] = extVideo
-        extVideo
+        extVideo to null
     }
+
+    suspend fun resolveToExternalVideo(context: Context, videoId: String): Video? =
+        resolveToExternalVideoWithError(context, videoId, null).first
 
     /** Background pre-resolution triggered when adding a source card to Watch Later or Queue. */
     fun prefetch(app: AppState, video: Video) {
@@ -246,6 +290,10 @@ object HomeSourceMixer {
         }
     }
 
+    /**
+     * Opens the watch page IMMEDIATELY with the card's thumbnail & title (zero 3+s dead wait),
+     * then resolves the stream asynchronously and swaps the placeholder to the live `bfsrc:` item.
+     */
     fun openMixedVideo(app: AppState, video: Video) {
         resolvedOf(video.id)?.let { ready ->
             app.openVideo(ready)
@@ -256,20 +304,34 @@ object HomeSourceMixer {
             app.notice("Source item expired — pull to refresh")
             return
         }
+        _errors.value = _errors.value - video.id
+        app.openVideo(video)
         if (video.id in _resolving.value) return
         _resolving.value = _resolving.value + video.id
         app.scope.launch {
             try {
-                val extVideo = resolveToExternalVideo(app.graph.context, video.id)
+                val (extVideo, err) = resolveToExternalVideoWithError(app.graph.context, video.id, app.graph.mediaServer)
                 if (extVideo == null) {
-                    app.notice("No playable stream found on ${ref.label}")
+                    val msg = err ?: "No playable stream found on ${ref.label}"
+                    _errors.value = _errors.value + (video.id to msg)
+                    app.notice(msg)
                 } else {
-                    app.openVideo(extVideo)
+                    _errors.value = _errors.value - video.id
+                    app.connection.replaceQueuedMixed(video.id, extVideo)
+                    if (app.watch.state.value.video?.id == video.id) {
+                        app.watch.load(extVideo)
+                    }
                 }
             } finally {
                 _resolving.value = _resolving.value - video.id
             }
         }
+    }
+
+    fun retryMixedVideo(app: AppState, video: Video) {
+        resolvedVideos.remove(video.id)
+        _errors.value = _errors.value - video.id
+        openMixedVideo(app, video)
     }
 
     private fun sha1(value: String): String =

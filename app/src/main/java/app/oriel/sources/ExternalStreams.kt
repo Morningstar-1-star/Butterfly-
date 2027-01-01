@@ -64,6 +64,7 @@ object ExternalStreams {
         val previewThumbnails: List<String> = emptyList(),
         val rawTitle: String? = null,
         val altStreams: List<SourceStreamOption> = emptyList(),
+        val heatmap: List<Float> = emptyList(),
     )
 
     private const val MAX_ENTRIES = 128
@@ -112,6 +113,7 @@ object ExternalStreams {
         previewThumbnails: List<String> = emptyList(),
         rawTitle: String? = null,
         altStreams: List<SourceStreamOption> = emptyList(),
+        heatmap: List<Float> = emptyList(),
     ): Video {
         val tlsMode = headers.entries.firstOrNull { it.key.equals(TLS_MODE_HEADER, ignoreCase = true) }?.value?.lowercase()
         val cleanHeaders = headers.filterKeys { !it.equals(TLS_MODE_HEADER, ignoreCase = true) }
@@ -141,6 +143,7 @@ object ExternalStreams {
             previewThumbnails = previewThumbnails,
             rawTitle = rawTitle,
             altStreams = altStreams,
+            heatmap = heatmap,
         )
         rememberHostContext(url, cleanHeaders, tlsMode)
         audioUrl?.let { rememberHostContext(it, cleanHeaders, tlsMode) }

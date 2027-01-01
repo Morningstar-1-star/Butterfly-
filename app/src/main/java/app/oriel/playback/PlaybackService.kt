@@ -384,6 +384,12 @@ class PlaybackService : MediaLibraryService() {
         // googlevideo busy or briefly failing: the network's too, not the video's.
         val busy = http?.responseCode?.let { it == 408 || it == 429 || it in 500..599 } == true
         val resolveFailed = causes.any { it is ResolveNetworkIOException }
+        // Instant-open placeholders stay silent while HomeSourceMixer resolves the real stream.
+        if (mediaId?.startsWith(app.oriel.sources.HomeSourceMixer.ID_PREFIX) == true &&
+            causes.any { it.message?.contains("Resolving source stream") == true }
+        ) {
+            return
+        }
         CrashLog.note(this, "$mediaId ${error.errorCodeName}${http?.let { " HTTP ${it.responseCode} ${it.dataSpec.uri.host}" }.orEmpty()} ← " +
             causes.joinToString(" ← ") { "${it::class.simpleName}: ${it.message?.take(160)}" })
         causes.filterIsInstance<CodecMismatchIOException>().firstOrNull()?.let { if (queue.reopenFile(it.height)) return }

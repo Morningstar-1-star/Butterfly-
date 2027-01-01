@@ -306,10 +306,10 @@ object OnDeviceSources {
         options: List<SourceStreamOption>,
         expectedDurationSec: Long?,
     ): List<SourceStreamOption> = coroutineScope {
-        val probed = options.mapIndexed { idx, opt ->
+            val probed = options.mapIndexed { idx, opt ->
             async {
                 val info = if (idx < 6 && opt.isHls) {
-                    withTimeoutOrNull(3_500L) { probeHlsInfo(opt.url, opt.headers) }
+                    withTimeoutOrNull(2_200L) { probeHlsInfo(opt.url, opt.headers) }
                 } else null
                 val nextQuality = if (opt.quality.equals("Auto", ignoreCase = true) && !info?.qualityLabel.isNullOrBlank()) {
                     info!!.qualityLabel!!
@@ -399,6 +399,12 @@ object OnDeviceSources {
             }
         }
         val cleanTitle = cleanDisplayTitle(title, pid)
+        val safePreviewThumbs = previewThumbnails
+            .map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("//") }
+            .map { if (it.startsWith("//")) "https:$it" else it }
+            .distinct()
+        val safePreviewClip = previewClipUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         return SourceMediaItem(
             id = "od:$pid:${resolvedLink.hashCode()}:${title.hashCode()}",
             provider = "ondevice:$pid",
@@ -408,6 +414,8 @@ object OnDeviceSources {
             subtitle = uploaderName.ifBlank { labelOf(pid) },
             type = "video",
             rawTitle = title,
+            previewThumbnails = safePreviewThumbs,
+            previewClipUrl = safePreviewClip,
         )
     }
 
@@ -426,6 +434,7 @@ object OnDeviceSources {
         val chAvatar = channelAvatarUrl?.takeIf { it.startsWith("http") }
         val pubDate = uploadDate?.takeIf { it.isNotBlank() }
         val castNames = cast.map { it.name.trim() }.filter { it.isNotBlank() }.distinct()
+        val heatPoints = heatmap?.points?.filter { it.isFinite() }?.map { it.coerceIn(0f, 1f) }.orEmpty()
         val thumbs = previewThumbnails.filter { it.startsWith("http") }.distinct().ifEmpty {
             val dummy = VideoItem(
                 id = videoId,
@@ -485,6 +494,7 @@ object OnDeviceSources {
                     cast = castNames,
                     dislikesText = dislikes,
                     previewThumbnails = thumbs,
+                    heatmap = heatPoints,
                 )
             }
         }
@@ -494,7 +504,7 @@ object OnDeviceSources {
                     "$defaultServer (HLS)", u, "HLS", true, headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
                     viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
-                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
+                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs, heatmap = heatPoints,
                 )
             }
         }
@@ -509,7 +519,7 @@ object OnDeviceSources {
                     headers,
                     channelName = chName, channelAvatar = chAvatar, description = desc,
                     viewsText = views, likesText = likes, publishedText = pubDate, tags = tags,
-                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs,
+                    cast = castNames, dislikesText = dislikes, previewThumbnails = thumbs, heatmap = heatPoints,
                 )
             }
         }
