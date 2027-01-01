@@ -447,7 +447,7 @@ object SextbResolver {
         for (iframe in iframeElements) {
             val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
             if (src.isNotBlank()) {
-                val cleaned = cleanIframeUrl(src)
+                val cleaned = normalizeEmbedUrlPreservingQuery(src)
                 if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                     list.add(cleaned)
                 }
@@ -458,7 +458,7 @@ object SextbResolver {
         val iframeRegex = Regex("""(?:<iframe[^>]+src=|"iframe"\s*:\s*|src=)\\?["']([^"'\\]+)\\?["']""", RegexOption.IGNORE_CASE)
         for (match in iframeRegex.findAll(responseBody)) {
             val src = match.groupValues[1]
-            val cleaned = cleanIframeUrl(src)
+            val cleaned = normalizeEmbedUrlPreservingQuery(src)
             if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                 list.add(cleaned)
             }
@@ -471,7 +471,7 @@ object SextbResolver {
         )
         for (match in embedRegex.findAll(responseBody)) {
             val src = match.groupValues[0].replace("\\/", "/").trim()
-            val cleaned = cleanIframeUrl(src)
+            val cleaned = normalizeEmbedUrlPreservingQuery(src)
             if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                 list.add(cleaned)
             }
