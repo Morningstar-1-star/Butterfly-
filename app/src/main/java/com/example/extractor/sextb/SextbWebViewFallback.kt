@@ -298,7 +298,7 @@ object SextbWebViewFallback {
                                                                     var m = matches[i].replace(/\\\//g, '/');
                                                                     if (!/(^|\.)sextb\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
                                                                         window.SextbBridge.onMediaFound(m);
-                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1 || m.indexOf('audinifer') !== -1 || m.indexOf('flaswish') !== -1 || m.indexOf('vidhide') !== -1) {
+                                                                    } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1 || m.indexOf('audinifer') !== -1 || m.indexOf('flaswish') !== -1 || m.indexOf('vidhide') !== -1 || m.indexOf('streamhg') !== -1 || m.indexOf('streamwish') !== -1 || m.indexOf('wishembed') !== -1) {
                                                                         window.SextbBridge.onIframeFound(m);
                                                                     }
                                                                 }
@@ -329,7 +329,7 @@ object SextbWebViewFallback {
                                                             var m = matches[i].replace(/\\\//g, '/');
                                                             if (!/(^|\.)sextb\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
                                                                 window.SextbBridge.onMediaFound(m);
-                                                            } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1 || m.indexOf('audinifer') !== -1 || m.indexOf('flaswish') !== -1 || m.indexOf('vidhide') !== -1) {
+                                                            } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1 || m.indexOf('audinifer') !== -1 || m.indexOf('flaswish') !== -1 || m.indexOf('vidhide') !== -1 || m.indexOf('streamhg') !== -1 || m.indexOf('streamwish') !== -1 || m.indexOf('wishembed') !== -1) {
                                                                 window.SextbBridge.onIframeFound(m);
                                                             }
                                                         }
