@@ -47,7 +47,7 @@ data class AjaxPlayerDecryptResult(
 object SextbResolver {
 
     private const val TAG = "SextbResolver"
-    const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val MAIN_URL = "https://sextb.net"
     const val AJAX_PLAYER_URL = "https://sextb.net/ajax/player"
 
@@ -143,7 +143,7 @@ object SextbResolver {
                             "Referer" to effectivePageUrl,
                             "Origin" to "https://$streamHost"
                         ),
-                        sourceName = "SEXТB Player"
+                        sourceName = "SEXTB Player"
                     )
                 )
             }
@@ -179,20 +179,11 @@ object SextbResolver {
                 listOf(btn.text(), btn.attr("data-type"), btn.attr("data-server"), btn.attr("title"))
                     .filter { it.isNotBlank() }.joinToString(" ").lowercase()
             fun hasToken(value: String, token: String): Boolean =
-                Regex("\\b" + Regex.escape(token) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)
+                Regex("(?:^|[^a-z])" + Regex.escape(token) + "(?:$|[^a-z])", RegexOption.IGNORE_CASE).containsMatchIn(value)
 
             val orderedButtons = btnPlayers.sortedBy { btn ->
                 val label = buttonLabel(btn)
-                when {
-                    listOf("trailer", "preview", "sample").any { label.contains(it) } -> 99
-                    label.contains("vip") -> 50
-                    listOf("st", "stb", "streamtape", "streamtb").any { hasToken(label, it) } -> 0
-                    listOf("sw", "streamwish", "wish").any { hasToken(label, it) } -> 1
-                    hasToken(label, "dd") -> 2
-                    listOf("fl", "flaswish").any { hasToken(label, it) } -> 3
-                    hasToken(label, "f4") -> 4
-                    else -> 5
-                }
+                buttonPriorityRank(label)
             }
             var successfulButtons = 0
             for (btn in orderedButtons) {
@@ -515,12 +506,37 @@ object SextbResolver {
         return lower.contains("f4scdn.") || lower.contains("f4splay.") || lower.contains("f4stream.")
     }
 
+    internal fun buttonPriorityRank(label: String): Int {
+        val low = label.lowercase()
+        fun hasToken(token: String): Boolean =
+            Regex("(?:^|[^a-z])" + Regex.escape(token) + "(?:$|[^a-z])", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        return when {
+            listOf("trailer", "preview", "sample", "teaser").any { low.contains(it) } -> 99
+            low.contains("vip") -> 50
+            listOf("st", "stb", "streamtape", "streamtb").any(::hasToken) -> 0
+            listOf("sw", "streamwish", "wish").any(::hasToken) -> 1
+            listOf("dd", "dood", "doodstream").any(::hasToken) -> 2
+            listOf("fl", "flaswish", "filelions").any(::hasToken) -> 3
+            hasToken("f4") -> 4
+            else -> 5
+        }
+    }
+
     private fun isSupJavSupportedEmbed(lower: String): Boolean {
-        return lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
-            lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
-            lower.contains("dwish") || lower.contains("filelions") || lower.contains("dood") ||
-            lower.contains("ds2play") || lower.contains("voe.sx") || lower.contains("audinifer.com") ||
-            lower.contains("vidhide") || lower.contains("streamhg") || lower.contains("flaswish")
+        return lower.contains("hglink") || lower.contains("hgcloud") || lower.contains("ryderjet") ||
+            lower.contains("playmogo") || lower.contains("streamwish") || lower.contains("wishembed") ||
+            lower.contains("awish") || lower.contains("dwish") || lower.contains("embedwish") ||
+            lower.contains("strwish") || lower.contains("cdnwish") || lower.contains("sfastwish") ||
+            lower.contains("hlswish") || lower.contains("playerwish") || lower.contains("streamhls") ||
+            lower.contains("wishfast") || lower.contains("obeywish") || lower.contains("jodwish") ||
+            lower.contains("swhoi") || lower.contains("asnwish") || lower.contains("nekowish") ||
+            lower.contains("mwish") || lower.contains("swdyu") || lower.contains("multimovies") ||
+            lower.contains("filelions") || lower.contains("dood") || lower.contains("ds2play") ||
+            lower.contains("d000d") || lower.contains("d0000d") || lower.contains("voe.sx") ||
+            lower.contains("audinifer.com") || lower.contains("vidhide") || lower.contains("streamhg") ||
+            lower.contains("flaswish") || lower.contains("smoothpre") || lower.contains("dhtpre") ||
+            lower.contains("peytonepre") || lower.contains("earnvids") || lower.contains("minochinos") ||
+            lower.contains("cybervynx") || lower.contains("movearnpre")
     }
 
     private suspend fun resolveViaSupJavBridge(embedUrl: String, parentReferer: String): List<VideoSource> {
@@ -637,11 +653,11 @@ object SextbResolver {
             val json = JSONObject(jsonBody)
             var streamUrl = json.optString("src").trim()
             if (streamUrl.isBlank()) {
-                val relUrl = json.optString("url").trim()
-                if (relUrl.startsWith("http")) streamUrl = relUrl
-                else if (relUrl.startsWith("/")) streamUrl = "$finalOrigin$relUrl"
+                streamUrl = json.optString("url").trim()
             }
-            if (streamUrl.isBlank()) return emptyList()
+            if (streamUrl.startsWith("//")) streamUrl = "https:$streamUrl"
+            else if (streamUrl.startsWith("/")) streamUrl = "$finalOrigin$streamUrl"
+            if (streamUrl.isBlank() || (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://"))) return emptyList()
 
             val type = json.optString("type").lowercase()
             val isHls = type == "hls" ||
@@ -705,14 +721,36 @@ object SextbResolver {
     fun extractStreamUrlsFromText(text: String, referer: String): List<VideoSource> {
         val sources = mutableListOf<VideoSource>()
         val host = extractHost(referer)
+        val scheme = runCatching { URI(referer).scheme ?: "https" }.getOrDefault("https")
         val playbackHeaders = mapOf(
             "User-Agent" to DEFAULT_UA,
             "Referer" to referer,
-            "Origin" to "https://$host"
+            "Origin" to "$scheme://$host"
         )
+        val normalizedText = SupJavEmbedResolvers.unescapeEmbeddedUrl(text)
 
-        // 1. JSON sources block: sources: [{ file: "...", label: "1080p", type: "hls" }]
-        val sourcesMatcher = SOURCES_REGEX.matcher(text)
+        // 1. VidHide/StreamHG/FileLions hls4/hls2/hls3/hls declarations + file/src + relative /stream/...
+        val supSources = SupJavEmbedResolvers.extractSourcesFromPlayerScript(
+            rawText = normalizedText,
+            baseUrl = referer,
+            headers = playbackHeaders,
+            providerLabel = "SEXTB Player"
+        )
+        supSources.forEach { sup ->
+            sources.add(
+                VideoSource(
+                    url = sup.url,
+                    mimeType = sup.mimeType,
+                    quality = normalizeQualityFromText(sup.quality),
+                    isHls = sup.isHls,
+                    headers = playbackHeaders,
+                    sourceName = if (sup.isHls) "SEXTB HLS Master" else "SEXTB Direct MP4"
+                )
+            )
+        }
+
+        // 2. JSON sources block: sources: [{ file: "...", label: "1080p", type: "hls" }]
+        val sourcesMatcher = SOURCES_REGEX.matcher(normalizedText)
         if (sourcesMatcher.find()) {
             val jsonText = sourcesMatcher.group(1)
             if (jsonText != null) {
@@ -720,11 +758,13 @@ object SextbResolver {
                     val arr = JSONArray(jsonText)
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
-                        val file = obj.optString("file").ifBlank { obj.optString("src") }
+                        val rawFile = obj.optString("file").ifBlank { obj.optString("src") }
+                        val file = SupJavEmbedResolvers.resolveHttpUrl(rawFile, referer) ?: continue
+                        if (SupJavEmbedResolvers.isPreviewOrAssetUrl(file)) continue
                         val label = obj.optString("label", "Auto")
                         val type = obj.optString("type")
-                        if (file.isNotBlank() && file.startsWith("http")) {
-                            val isHls = file.contains(".m3u8") || type.equals("hls", ignoreCase = true)
+                        if (!sources.any { it.url == file }) {
+                            val isHls = SupJavEmbedResolvers.isHlsLikeUrl(file) || type.equals("hls", ignoreCase = true)
                             sources.add(
                                 VideoSource(
                                     url = file,
@@ -732,7 +772,7 @@ object SextbResolver {
                                     quality = SextbParser.normalizeQualityLabel(label),
                                     isHls = isHls,
                                     headers = playbackHeaders,
-                                    sourceName = "SEXТB Player"
+                                    sourceName = "SEXTB Player"
                                 )
                             )
                         }
@@ -741,43 +781,7 @@ object SextbResolver {
             }
         }
 
-        // 2. Direct regex search for .m3u8
-        val m3u8Matcher = M3U8_URL_REGEX.matcher(text)
-        while (m3u8Matcher.find()) {
-            val url = m3u8Matcher.group(0)
-            if (!url.isNullOrBlank() && !sources.any { it.url == url }) {
-                sources.add(
-                    VideoSource(
-                        url = url,
-                        mimeType = "application/x-mpegURL",
-                        quality = "Auto",
-                        isHls = true,
-                        headers = playbackHeaders,
-                        sourceName = "SEXТB HLS Master"
-                    )
-                )
-            }
-        }
-
-        // 3. Direct regex search for .mp4
-        val mp4Matcher = MP4_URL_REGEX.matcher(text)
-        while (mp4Matcher.find()) {
-            val url = mp4Matcher.group(0)
-            if (!url.isNullOrBlank() && !sources.any { it.url == url }) {
-                sources.add(
-                    VideoSource(
-                        url = url,
-                        mimeType = "video/mp4",
-                        quality = "Auto",
-                        isHls = false,
-                        headers = playbackHeaders,
-                        sourceName = "SEXТB Direct MP4"
-                    )
-                )
-            }
-        }
-
-        return sources
+        return sources.distinctBy { it.url }
     }
 
     fun cleanIframeUrl(raw: String): String {

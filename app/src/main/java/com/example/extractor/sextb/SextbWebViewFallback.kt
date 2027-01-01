@@ -140,8 +140,8 @@ object SextbWebViewFallback {
                 addJavascriptInterface(
                     FallbackBridge(
                         onMedia = { mediaUrl ->
-                            if (isResolved.compareAndSet(false, true)) {
-                                Log.i(TAG, "SEXТB fallback: Found media stream via JS Bridge: $mediaUrl")
+                            if (!isSextbWatchPage(mediaUrl) && playerActivated.get() && isResolved.compareAndSet(false, true)) {
+                                Log.i(TAG, "SEXTB fallback: Found media stream via JS Bridge: ${sanitizeLogUrl(mediaUrl)}")
                                 val isHls = mediaUrl.contains(".m3u8", ignoreCase = true) || mediaUrl.contains("playlist.txt", ignoreCase = true) || mediaUrl.contains("/index.txt", ignoreCase = true)
                                 val clean = StbturboExtractor.httpsify(mediaUrl)
                                 val streamHost = StbturboExtractor.extractHost(clean)
@@ -156,7 +156,7 @@ object SextbWebViewFallback {
                                         "User-Agent" to SextbResolver.DEFAULT_UA,
                                         "Origin" to "https://$playbackHost"
                                     ),
-                                    sourceName = "SEXТB Direct"
+                                    sourceName = "SEXTB Direct"
                                 )
                                 Handler(Looper.getMainLooper()).post {
                                     cleanupWebView()
@@ -250,7 +250,7 @@ object SextbWebViewFallback {
                                 quality = "Auto",
                                 isHls = isHls,
                                 headers = reqHeaders,
-                                sourceName = "SEXТB Stream"
+                                sourceName = "SEXTB Stream"
                             )
 
                             Handler(Looper.getMainLooper()).post {
@@ -261,8 +261,8 @@ object SextbWebViewFallback {
                             }
                         }
 
-                        // 2. Iframe player embed URL interception
-                        if (SextbResolver.isEmbedPlayerUrl(reqUrl) && !isResolved.get()) {
+                        // 2. Iframe player embed URL interception (gated on user/button activation to avoid capturing page trailers)
+                        if (SextbResolver.isEmbedPlayerUrl(reqUrl) && playerActivated.get() && !isResolved.get()) {
                             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                                 val streams = SextbResolver.resolveIframeEmbed(reqUrl, targetUrl)
                                 if (streams.isNotEmpty() && isResolved.compareAndSet(false, true)) {
@@ -403,6 +403,19 @@ object SextbWebViewFallback {
                                             validBtns.push(btn);
                                         }
                                     }
+                                    var btnRank = function(label) {
+                                        var s = (label || '').toLowerCase();
+                                        var has = function(tok) { return new RegExp('(?:^|[^a-z])' + tok + '(?:$|[^a-z])', 'i').test(s); };
+                                        if (has('st') || has('stb') || has('streamtape') || has('streamtb')) return 0;
+                                        if (has('sw') || has('streamwish') || has('wish')) return 1;
+                                        if (has('dd') || has('dood')) return 2;
+                                        if (has('fl') || has('flaswish') || has('filelions')) return 3;
+                                        if (has('f4')) return 4;
+                                        return 5;
+                                    };
+                                    validBtns.sort(function(a, b) {
+                                        return btnRank(a.innerText || a.getAttribute('title') || '') - btnRank(b.innerText || b.getAttribute('title') || '');
+                                    });
                                     var btnIdx = 0;
                                     if (validBtns.length > 0) {
                                         try {

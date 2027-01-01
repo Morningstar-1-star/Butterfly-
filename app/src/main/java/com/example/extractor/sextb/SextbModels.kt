@@ -39,7 +39,7 @@ data class VideoSource(
     val subtitles: List<CaptionOption> = emptyList(),
     val resolution: String? = null,
     val bitrate: Long = 0L,
-    val sourceName: String = "SEXТB StreamTB",
+    val sourceName: String = "SEXTB StreamTB",
     val sizeText: String = ""
 ) {
     fun toPlayableStreamOption(releaseTitle: String = ""): PlayableStreamOption {
@@ -73,7 +73,7 @@ data class SextbEpisode(
         return VideoItem(
             id = id,
             title = if (title.isNotBlank()) "$seriesTitle - $title" else "$seriesTitle - Episode $episodeNumber",
-            uploaderName = "SEXТB",
+            uploaderName = "SEXTB",
             uploaderUrl = pageUrl,
             thumbnailUrl = thumbnailUrl,
             providerId = "sextb",
@@ -110,7 +110,7 @@ data class SextbVideoDetails(
             id = id,
             title = title,
             originalTitle = originalTitle,
-            uploaderName = studio ?: director ?: "SEXТB",
+            uploaderName = studio ?: director ?: "SEXTB",
             uploaderUrl = pageUrl,
             uploaderAvatarUrl = thumbnailUrl,
             thumbnailUrl = thumbnailUrl,
@@ -132,7 +132,7 @@ data class SextbVideoDetails(
             videoId = id,
             videoUrl = pageUrl,
             title = title,
-            channelName = studio ?: director ?: "SEXТB",
+            channelName = studio ?: director ?: "SEXTB",
             channelAvatarUrl = thumbnailUrl,
             uploadDate = releaseDate,
             description = buildDescription(),

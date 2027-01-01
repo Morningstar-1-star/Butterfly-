@@ -139,11 +139,11 @@ fun SourcesScreen() {
             try {
                 val streams = runCatching {
                     when {
-                        item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, item.link)
-                        item.provider == "sextb" -> {
+                        item.provider.equals("ondevice:sextb", ignoreCase = true) || item.provider == "sextb" -> {
                             val local = runCatching { OnDeviceSources.resolve(context, "sextb", item.link) }.getOrDefault(emptyList())
                             if (local.isNotEmpty()) local else client.resolveSextb(item.link)
                         }
+                        item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, item.link)
                         else -> client.resolveProviderStreams(item.provider, item.link, item.type)
                     }
                 }.getOrDefault(emptyList())
@@ -563,11 +563,11 @@ internal fun ColumnScope.SourceItemSheet(
             error = null
             runCatching {
                 when {
-                    item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, link)
-                    item.provider == "sextb" -> {
+                    item.provider.equals("ondevice:sextb", ignoreCase = true) || item.provider == "sextb" -> {
                         val local = runCatching { OnDeviceSources.resolve(context, "sextb", link) }.getOrDefault(emptyList())
                         if (local.isNotEmpty()) local else client.resolveSextb(link)
                     }
+                    item.provider.startsWith("ondevice:") -> OnDeviceSources.resolve(context, item.provider, link)
                     else -> client.resolveProviderStreams(item.provider, link, type)
                 }
             }.onSuccess { streams = it }
