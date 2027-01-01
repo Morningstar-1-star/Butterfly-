@@ -39,6 +39,11 @@ object SextbWebViewFallback {
     private const val TAG = "SextbWebViewFallback"
     private const val FALLBACK_TIMEOUT_MS = 15000L
 
+    private fun isSextbWatchPage(url: String?): Boolean {
+        val host = runCatching { java.net.URI(url.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host == "sextb.net" || host.endsWith(".sextb.net")
+    }
+
     /**
      * Attempts to resolve media URL by loading the page/player inside a headless WebView
      * and intercepting media requests or extracting video elements.
@@ -128,16 +133,16 @@ object SextbWebViewFallback {
                 addJavascriptInterface(
                     FallbackBridge(
                         onMedia = { mediaUrl ->
-                            if (isResolved.compareAndSet(false, true)) {
+                            if (!isSextbWatchPage(webView?.url?.toString()) && isResolved.compareAndSet(false, true)) {
                                 Log.i(TAG, "SEXТB fallback: Found media stream via JS Bridge: $mediaUrl")
-                                val isHls = mediaUrl.contains(".m3u8") || !mediaUrl.contains(".mp4")
+                                val isHls = mediaUrl.contains(".m3u8", ignoreCase = true) || mediaUrl.contains("playlist.txt", ignoreCase = true) || mediaUrl.contains("/index.txt", ignoreCase = true)
                                 val clean = StbturboExtractor.httpsify(mediaUrl)
                                 val streamHost = StbturboExtractor.extractHost(clean)
                                 val playbackHost = if (streamHost.isNotBlank()) streamHost else "stbturbo.xyz"
                                 val source = VideoSource(
                                     url = clean,
                                     mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                                    quality = "1080p",
+                                    quality = "Auto",
                                     isHls = isHls,
                                     headers = mapOf(
                                         "Referer" to "https://$playbackHost/",
@@ -201,7 +206,7 @@ object SextbWebViewFallback {
                         val reqUrl = request?.url?.toString() ?: return null
 
                         // 1. Direct media stream interception (.m3u8, playlist.txt, .mp4)
-                        if (isMediaStreamUrl(reqUrl) && isResolved.compareAndSet(false, true)) {
+                        if (isMediaStreamUrl(reqUrl) && !isSextbWatchPage(view?.url?.toString()) && isResolved.compareAndSet(false, true)) {
                             Log.i(TAG, "SEXТB fallback: Detected playable stream via request interception: ${sanitizeLogUrl(reqUrl)}")
 
                             val refererFromReq = request.requestHeaders?.entries
@@ -289,7 +294,7 @@ object SextbWebViewFallback {
                                                             if (matches) {
                                                                 for (var i = 0; i < matches.length; i++) {
                                                                     var m = matches[i].replace(/\\\//g, '/');
-                                                                    if (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1) {
+                                                                    if (!/(^|\\.)sextb\\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
                                                                         window.SextbBridge.onMediaFound(m);
                                                                     } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1) {
                                                                         window.SextbBridge.onIframeFound(m);
@@ -334,27 +339,34 @@ object SextbWebViewFallback {
                                     };
                                 } catch(e) {}
 
+                                var playerButtonActivated = false;
                                 function scan() {
                                     try {
-                                        var vp = document.querySelector('#video_player') || document.querySelector('[data-hash]') || document.querySelector('.player-wrapper');
-                                        if (vp) {
-                                            var hash = vp.getAttribute('data-hash') || vp.getAttribute('data-src');
-                                            if (hash && hash.length > 5) {
-                                                window.SextbBridge.onMediaFound(hash);
-                                                return true;
+                                        var isSextbWatchPage = /(^|\\.)sextb\\.net$/i.test(location.hostname);
+                                        // The Sextb detail page's own player area is a preview. Only inspect
+                                        // direct media after a server button was activated or on an embed host.
+                                        if (!isSextbWatchPage) {
+                                            var vp = document.querySelector('#video_player') || document.querySelector('[data-hash]') || document.querySelector('.player-wrapper');
+                                            if (vp) {
+                                                var hash = vp.getAttribute('data-hash') || vp.getAttribute('data-src');
+                                                if (hash && hash.length > 5) {
+                                                    window.SextbBridge.onMediaFound(hash);
+                                                    return true;
+                                                }
+                                            }
+                                            var v = document.querySelector('video');
+                                            if (v) {
+                                                if (v.src && v.src.indexOf('http') === 0) {
+                                                    window.SextbBridge.onMediaFound(v.src);
+                                                    return true;
+                                                }
+                                                if (v.currentSrc && v.currentSrc.indexOf('http') === 0) {
+                                                    window.SextbBridge.onMediaFound(v.currentSrc);
+                                                    return true;
+                                                }
                                             }
                                         }
-                                        var v = document.querySelector('video');
-                                        if (v) {
-                                            if (v.src && v.src.indexOf('http') === 0) {
-                                                window.SextbBridge.onMediaFound(v.src);
-                                                return true;
-                                            }
-                                            if (v.currentSrc && v.currentSrc.indexOf('http') === 0) {
-                                                window.SextbBridge.onMediaFound(v.currentSrc);
-                                                return true;
-                                            }
-                                        }
+                                        if (isSextbWatchPage && !playerButtonActivated) return false;
                                         var ifrs = document.querySelectorAll('iframe');
                                         for (var j = 0; j < ifrs.length; j++) {
                                             var src = ifrs[j].src || ifrs[j].getAttribute('data-src') || '';
@@ -380,7 +392,7 @@ object SextbWebViewFallback {
                                     }
                                     var btnIdx = 0;
                                     if (validBtns.length > 0) {
-                                        try { validBtns[0].click(); btnIdx = 1; } catch(e) {}
+                                        try { playerButtonActivated = true; validBtns[0].click(); btnIdx = 1; } catch(e) {}
                                     }
                                     var attempts = 0;
                                     var timer = setInterval(function() {
