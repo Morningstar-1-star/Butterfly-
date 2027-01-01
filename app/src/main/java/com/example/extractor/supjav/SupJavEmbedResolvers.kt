@@ -186,7 +186,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = streamUrl,
                             mimeType = "video/mp4",
-                            quality = "720p HD • TVLogy MP4",
+                            quality = "Auto",
                             isHls = false,
                             headers = headers,
                             sourceName = "TVLogy (SupJav MP4)"
@@ -468,7 +468,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = url,
                             mimeType = "video/mp4",
-                            quality = "720p HD • MP4",
+                            quality = "Auto",
                             isHls = false,
                             headers = headers,
                             sourceName = "SupJav Host ($host)"
