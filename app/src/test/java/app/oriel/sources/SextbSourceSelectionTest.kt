@@ -116,6 +116,7 @@ class SextbSourceSelectionTest {
         assertTrue(SextbResolver.buttonPriorityRank("SW1") < SextbResolver.buttonPriorityRank("DD1"))
         assertTrue(SextbResolver.buttonPriorityRank("DD1") < SextbResolver.buttonPriorityRank("FL2"))
         assertTrue(SextbResolver.buttonPriorityRank("FL2") < SextbResolver.buttonPriorityRank("F4HD"))
+        assertEquals(4, SextbResolver.buttonPriorityRank("F4HD"))
         assertEquals(50, SextbResolver.buttonPriorityRank("VIP1"))
         assertEquals(99, SextbResolver.buttonPriorityRank("Trailer"))
         assertEquals(9_061L, SextbParser.parseIsoDurationSeconds("PT2H31M1S"))
