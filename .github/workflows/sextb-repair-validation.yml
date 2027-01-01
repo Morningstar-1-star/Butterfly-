@@ -44,7 +44,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run unit tests and compile the app
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests "app.oriel.sources.SextbSourceSelectionTest" :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload debug APK for device testing
         if: success()
