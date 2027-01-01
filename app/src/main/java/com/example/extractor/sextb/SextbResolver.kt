@@ -465,7 +465,10 @@ object SextbResolver {
         }
 
         // 3. Direct embed player URLs anywhere in response
-        val embedRegex = Regex("""https?://[^"'\s<>]*(?:stbturbo|streamtape|streamtb|f4scdn|f4splay|f4stream|hglink|ryderjet|playmogo)[^"'\s<>]*""", RegexOption.IGNORE_CASE)
+        val embedRegex = Regex(
+            """https?://[^"'\\s<>]*(?:stbturbo|streamtape|streamtb|f4scdn|f4splay|f4stream|hglink|ryderjet|playmogo|audinifer|vidhide|streamhg|flaswish|streamwish|wishembed)[^"'\\s<>]*""",
+            RegexOption.IGNORE_CASE
+        )
         for (match in embedRegex.findAll(responseBody)) {
             val src = match.groupValues[0].replace("\\/", "/").trim()
             val cleaned = cleanIframeUrl(src)
