@@ -1,0 +1,47 @@
+name: Sextb Repair Validation
+
+on:
+  push:
+    branches:
+      - fix/sextb-native-full-length-playback
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "app/src/main/java/app/oriel/sources/**"
+      - "app/src/main/java/com/example/extractor/sextb/**"
+      - "app/src/main/java/com/example/extractor/supjav/**"
+      - "app/src/main/java/com/example/model/YouTubeModels.kt"
+      - "app/src/test/java/app/oriel/sources/SextbSourceSelectionTest.kt"
+      - ".github/workflows/sextb-repair-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sextb-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android unit tests and debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests and compile the app
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
