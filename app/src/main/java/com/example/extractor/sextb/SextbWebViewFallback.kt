@@ -534,7 +534,7 @@ object SextbWebViewFallback {
                                                     var title = titleEl ? titleEl.innerText.trim() : (a.getAttribute('title') || a.innerText.trim());
                                                     var img = el.querySelector('.tray-item-thumbnail') || el.querySelector('img');
                                                     var thumb = img ? (img.getAttribute('data-src') || img.getAttribute('src') || '') : '';
-                                                    var durEl = el.querySelector('.tray-film-views, .duration, .time');
+                                                    var durEl = el.querySelector('.tray-item-runtime, .duration, .time');
                                                     var dur = durEl ? durEl.innerText.trim() : '';
                                                     items.push({
                                                         href: a.href,
