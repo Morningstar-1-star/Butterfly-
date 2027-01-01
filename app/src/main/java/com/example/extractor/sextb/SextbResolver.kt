@@ -516,7 +516,8 @@ object SextbResolver {
         return lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
             lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
             lower.contains("dwish") || lower.contains("filelions") || lower.contains("dood") ||
-            lower.contains("ds2play") || lower.contains("voe.sx")
+            lower.contains("ds2play") || lower.contains("voe.sx") || lower.contains("audinifer.com") ||
+            lower.contains("vidhide") || lower.contains("streamhg") || lower.contains("flaswish")
     }
 
     private suspend fun resolveViaSupJavBridge(embedUrl: String, parentReferer: String): List<VideoSource> {
