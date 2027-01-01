@@ -457,10 +457,10 @@ object OnDeviceSources {
                 val srv = opt.sourceName.lowercase()
                 fun hasToken(token: String) = Regex("(?:^|[^a-z])$token(?:$|[^a-z])").containsMatchIn(srv)
                 when {
-                    listOf("st", "stb", "stbturbo", "streamtape", "streamtb").any(::hasToken) -> 3
-                    listOf("sw", "streamwish", "wish", "vidhide", "streamhg", "audinifer").any(::hasToken) -> 3
-                    listOf("dd", "dood", "doodstream", "fl", "flaswish", "filelions").any(::hasToken) -> 2
-                    hasToken("f4") -> 0
+                    listOf("st", "stb", "stbturbo", "streamtape", "streamtb").any { hasToken(it) } -> 3
+                    listOf("sw", "streamwish", "wish", "vidhide", "streamhg", "audinifer").any { hasToken(it) } -> 3
+                    listOf("dd", "dood", "doodstream", "fl", "flaswish", "filelions").any { hasToken(it) } -> 2
+                    hasToken("f4") || Regex("(?:^|[^a-z])f4(?:hd|sd|cam|\\d+)(?:$|[^a-z])").containsMatchIn(srv) -> 0
                     else -> 1
                 }
             }.thenByDescending { it.isMuxed }

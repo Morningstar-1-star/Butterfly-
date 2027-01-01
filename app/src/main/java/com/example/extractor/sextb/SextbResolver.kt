@@ -9,6 +9,10 @@ import com.example.util.JsUnpacker
 import com.example.util.SecureDnsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -178,12 +182,8 @@ object SextbResolver {
             fun buttonLabel(btn: org.jsoup.nodes.Element): String =
                 listOf(btn.text(), btn.attr("data-type"), btn.attr("data-server"), btn.attr("title"))
                     .filter { it.isNotBlank() }.joinToString(" ").lowercase()
-            fun hasToken(value: String, token: String): Boolean =
-                Regex("(?:^|[^a-z])" + Regex.escape(token) + "(?:$|[^a-z])", RegexOption.IGNORE_CASE).containsMatchIn(value)
-
             val orderedButtons = btnPlayers.sortedBy { btn ->
-                val label = buttonLabel(btn)
-                buttonPriorityRank(label)
+                buttonPriorityRank(buttonLabel(btn))
             }
             var successfulButtons = 0
             for (btn in orderedButtons) {
@@ -513,11 +513,11 @@ object SextbResolver {
         return when {
             listOf("trailer", "preview", "sample", "teaser").any { low.contains(it) } -> 99
             low.contains("vip") -> 50
-            listOf("st", "stb", "streamtape", "streamtb").any(::hasToken) -> 0
-            listOf("sw", "streamwish", "wish").any(::hasToken) -> 1
-            listOf("dd", "dood", "doodstream").any(::hasToken) -> 2
-            listOf("fl", "flaswish", "filelions").any(::hasToken) -> 3
-            hasToken("f4") -> 4
+            listOf("st", "stb", "streamtape", "streamtb").any { hasToken(it) } -> 0
+            listOf("sw", "streamwish", "wish").any { hasToken(it) } -> 1
+            listOf("dd", "dood", "doodstream").any { hasToken(it) } -> 2
+            listOf("fl", "flaswish", "filelions").any { hasToken(it) } -> 3
+            hasToken("f4") || Regex("(?:^|[^a-z])f4(?:hd|sd|cam|\\d+)(?:$|[^a-z])").containsMatchIn(low) -> 4
             else -> 5
         }
     }
@@ -650,22 +650,25 @@ object SextbResolver {
     ): List<VideoSource> {
         if (jsonBody.isBlank()) return emptyList()
         return try {
-            val json = JSONObject(jsonBody)
-            var streamUrl = json.optString("src").trim()
+            val json = Json { ignoreUnknownKeys = true; isLenient = true }
+                .parseToJsonElement(jsonBody) as? JsonObject ?: return emptyList()
+            fun strField(key: String): String =
+                runCatching { json[key]?.jsonPrimitive?.contentOrNull?.trim().orEmpty() }.getOrDefault("")
+            var streamUrl = strField("src")
             if (streamUrl.isBlank()) {
-                streamUrl = json.optString("url").trim()
+                streamUrl = strField("url")
             }
             if (streamUrl.startsWith("//")) streamUrl = "https:$streamUrl"
             else if (streamUrl.startsWith("/")) streamUrl = "$finalOrigin$streamUrl"
             if (streamUrl.isBlank() || (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://"))) return emptyList()
 
-            val type = json.optString("type").lowercase()
+            val type = strField("type").lowercase()
             val isHls = type == "hls" ||
                 streamUrl.contains(".m3u8", ignoreCase = true) ||
                 streamUrl.contains("playlist.txt", ignoreCase = true) ||
                 streamUrl.contains("/index.txt", ignoreCase = true)
             val declaredQuality = listOf("quality", "label", "resolution")
-                .firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() && it != "null" } }
+                .firstNotNullOfOrNull { key -> strField(key).takeIf { it.isNotBlank() && it != "null" } }
                 ?: "Auto"
 
             listOf(
@@ -683,7 +686,7 @@ object SextbResolver {
                 )
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Failed parsing F4 API JSON: ${e.message}")
+            runCatching { Log.w(TAG, "Failed parsing F4 API JSON: ${e.message}") }
             emptyList()
         }
     }
