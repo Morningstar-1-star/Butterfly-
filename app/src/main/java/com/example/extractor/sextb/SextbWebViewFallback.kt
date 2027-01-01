@@ -386,7 +386,7 @@ object SextbWebViewFallback {
                                         var btn = rawBtns[b];
                                         var did = btn.getAttribute('data-id') || '';
                                         var txt = (btn.innerText || '').toLowerCase();
-                                        if (did && parseInt(did, 10) > 0 && txt.indexOf('vip') === -1) {
+                                        if (did && parseInt(did, 10) > 0 && txt.indexOf('vip') === -1 && txt.indexOf('trailer') === -1 && txt.indexOf('preview') === -1 && txt.indexOf('sample') === -1) {
                                             validBtns.push(btn);
                                         }
                                     }
