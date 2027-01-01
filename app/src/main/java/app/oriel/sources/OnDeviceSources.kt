@@ -246,6 +246,12 @@ object OnDeviceSources {
             options
         }
 
+    internal fun shouldAddVideoUrlFallback(providerId: String?, videoUrl: String): Boolean {
+        if (providerId.equals("sextb", ignoreCase = true)) return false
+        val host = runCatching { java.net.URI(videoUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host != "sextb.net" && !host.endsWith(".sextb.net")
+    }
+
     internal fun isLikelyFullLength(expectedDurationSec: Long?, streamDurationSec: Int?): Boolean {
         if (expectedDurationSec == null || expectedDurationSec < 20 * 60L || streamDurationSec == null || streamDurationSec <= 0) return true
         // Allow generous upstream variance while excluding obvious 1–3 minute preview clips.
@@ -441,9 +447,7 @@ object OnDeviceSources {
         }
         // Sextb's StreamData.videoUrl is the watch-page URL, not a media URL.
         // Exposing it as an "Auto" stream makes Media3 try to play HTML and fail at 0:00.
-        val isSextbPage = providerId.equals("sextb", ignoreCase = true) ||
-            runCatching { java.net.URI(videoUrl).host?.equals("sextb.net", ignoreCase = true) == true }.getOrDefault(false)
-        if (!isSextbPage) {
+        if (shouldAddVideoUrlFallback(providerId, videoUrl)) {
             videoUrl.takeIf { it.startsWith("http") }?.let { u ->
                 if (out.none { it.url == u }) {
                     out += SourceStreamOption(
