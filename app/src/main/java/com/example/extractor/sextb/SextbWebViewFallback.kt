@@ -68,7 +68,7 @@ object SextbWebViewFallback {
     private class FallbackBridge(
         private val onMedia: (String) -> Unit,
         private val onIframe: (String) -> Unit,
-        private val onPlayerActivated: () -> Unit
+        private val onPlayerActivation: () -> Unit
     ) {
         @android.webkit.JavascriptInterface
         fun onMediaFound(url: String) {
@@ -82,7 +82,7 @@ object SextbWebViewFallback {
 
         @android.webkit.JavascriptInterface
         fun onPlayerActivated() {
-            onPlayerActivated()
+            onPlayerActivation()
         }
     }
 
@@ -191,7 +191,7 @@ object SextbWebViewFallback {
                                 }
                             }
                         },
-                        onPlayerActivated = { playerActivated.set(true) }
+                        onPlayerActivation = { playerActivated.set(true) }
                     ),
                     "SextbBridge"
                 )
