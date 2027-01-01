@@ -65,7 +65,7 @@ object SextbParser {
                     continue
                 }
 
-                val durationText = el.selectFirst(".tray-film-views, .tray-item-runtime, .duration, .time, span[class*=\"duration\"]")?.text()?.trim() ?: ""
+                val durationText = el.selectFirst(".tray-item-runtime, .duration, .time, span[class*=\"duration\"]")?.text()?.trim() ?: ""
                 val durationSec = parseDurationToSeconds(durationText)
 
                 val qualityBadge = el.selectFirst(".tray-item-quality, .quality, .hd, .badge")?.text()?.trim()
