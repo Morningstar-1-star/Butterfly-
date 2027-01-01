@@ -63,7 +63,7 @@ object SupJavEmbedResolvers {
 
                 // 2. VidHide / StreamHG family (including the audinifer host used by some Sextb SW buttons).
                 lower.contains("audinifer.com") || lower.contains("vidhide") || lower.contains("streamhg") -> {
-                    sources.addAll(resolveStreamwish(embedUrl, parentPageUrl, "VidHide/StreamHG"))
+                    sources.addAll(resolveVidHideFamily(embedUrl, parentPageUrl))
                 }
 
                 // 3. StreamWish-compatible hosts, including Flaswish.
@@ -198,6 +198,25 @@ object SupJavEmbedResolvers {
             Log.w(TAG, "TVLogy resolution error for $embedUrl: ${e.message}")
         }
         sources
+    }
+
+    private fun normalizeVidHideEmbedUrl(rawUrl: String): String = runCatching {
+        val uri = java.net.URI(rawUrl)
+        val path = uri.rawPath ?: return@runCatching rawUrl
+        val normalizedPath = when {
+            path.contains("/download/") -> path.replaceFirst("/download/", "/v/")
+            path.contains("/file/") -> path.replaceFirst("/file/", "/v/")
+            path.contains("/d/") -> path.replaceFirst("/d/", "/v/")
+            path.contains("/f/") -> path.replaceFirst("/f/", "/v/")
+            else -> path
+        }
+        if (normalizedPath == path) rawUrl
+        else java.net.URI(uri.scheme, uri.rawAuthority, normalizedPath, uri.rawQuery, uri.rawFragment).toASCIIString()
+    }.getOrDefault(rawUrl)
+
+    private suspend fun resolveVidHideFamily(embedUrl: String, parentPageUrl: String): List<SupJavSource> {
+        val normalized = normalizeVidHideEmbedUrl(embedUrl)
+        return resolveStreamwish(normalized, parentPageUrl, "VidHide/StreamHG")
     }
 
     // ----------------------------------------------------
