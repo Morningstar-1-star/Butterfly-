@@ -291,7 +291,11 @@ class MediaServerClient(
 
     suspend fun resolveSextb(url: String): List<SourceStreamOption> {
         val root = getJson("/sextb/resolve?url=${enc(url)}")
-        return parseStreams(root, "Sextb", proxyFallbackBase = config.current.cleanBaseUrl)
+        val options = parseStreams(root, "Sextb", proxyFallbackBase = config.current.cleanBaseUrl)
+        val pageDurationSec = (root as? JsonObject)?.int("durationSec")
+        return if (pageDurationSec != null && pageDurationSec >= 20 * 60) {
+            options.filter { it.durationSec == null || it.durationSec >= (pageDurationSec * 0.55).toInt() }
+        } else options
     }
 
     private fun parseStreams(root: JsonElement, fallbackName: String, proxyFallbackBase: String? = null): List<SourceStreamOption> {
@@ -306,7 +310,14 @@ class MediaServerClient(
             val server = o.str("server") ?: o.str("name") ?: o.str("provider") ?: fallbackName
             val type = o.str("type").orEmpty().lowercase()
             val isHls = type == "m3u8" || type == "hls" || ExternalStreams.looksLikeHls(finalUrl)
-            out += SourceStreamOption(server, finalUrl, quality, isHls, o.headersMap())
+            out += SourceStreamOption(
+                server = server,
+                url = finalUrl,
+                quality = quality,
+                isHls = isHls,
+                headers = o.headersMap(),
+                durationSec = o.int("durationSec")
+            )
         }
         return out.distinctBy { it.url }
     }
