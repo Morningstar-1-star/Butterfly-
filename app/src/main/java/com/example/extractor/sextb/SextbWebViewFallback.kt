@@ -234,7 +234,7 @@ object SextbWebViewFallback {
                             val source = VideoSource(
                                 url = reqUrl,
                                 mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                                quality = "1080p",
+                                quality = "Auto",
                                 isHls = isHls,
                                 headers = reqHeaders,
                                 sourceName = "SEXТB Stream"
@@ -294,7 +294,7 @@ object SextbWebViewFallback {
                                                             if (matches) {
                                                                 for (var i = 0; i < matches.length; i++) {
                                                                     var m = matches[i].replace(/\\\//g, '/');
-                                                                    if (!/(^|\\.)sextb\\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
+                                                                    if (!/(^|\.)sextb\.net$/i.test(location.hostname) && (m.indexOf('.m3u8') !== -1 || m.indexOf('playlist.txt') !== -1 || m.indexOf('.mp4') !== -1)) {
                                                                         window.SextbBridge.onMediaFound(m);
                                                                     } else if (m.indexOf('stbturbo') !== -1 || m.indexOf('streamtb') !== -1 || m.indexOf('streamtape') !== -1 || m.indexOf('f4scdn') !== -1 || m.indexOf('f4splay') !== -1 || m.indexOf('f4stream') !== -1 || m.indexOf('hglink') !== -1 || m.indexOf('ryderjet') !== -1 || m.indexOf('playmogo') !== -1) {
                                                                         window.SextbBridge.onIframeFound(m);
@@ -342,7 +342,7 @@ object SextbWebViewFallback {
                                 var playerButtonActivated = false;
                                 function scan() {
                                     try {
-                                        var isSextbWatchPage = /(^|\\.)sextb\\.net$/i.test(location.hostname);
+                                        var isSextbWatchPage = /(^|\.)sextb\.net$/i.test(location.hostname);
                                         // The Sextb detail page's own player area is a preview. Only inspect
                                         // direct media after a server button was activated or on an embed host.
                                         if (!isSextbWatchPage) {
