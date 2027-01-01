@@ -202,6 +202,8 @@ object SupJavEmbedResolvers {
 
     private fun normalizeVidHideEmbedUrl(rawUrl: String): String = runCatching {
         val uri = java.net.URI(rawUrl)
+        val scheme = uri.scheme ?: return@runCatching rawUrl
+        val authority = uri.rawAuthority ?: return@runCatching rawUrl
         val path = uri.rawPath ?: return@runCatching rawUrl
         val normalizedPath = when {
             path.contains("/download/") -> path.replaceFirst("/download/", "/v/")
@@ -211,7 +213,11 @@ object SupJavEmbedResolvers {
             else -> path
         }
         if (normalizedPath == path) rawUrl
-        else java.net.URI(uri.scheme, uri.rawAuthority, normalizedPath, uri.rawQuery, uri.rawFragment).toASCIIString()
+        else buildString {
+            append(scheme).append("://").append(authority).append(normalizedPath)
+            uri.rawQuery?.let { append("?").append(it) }
+            uri.rawFragment?.let { append("#").append(it) }
+        }
     }.getOrDefault(rawUrl)
 
     private suspend fun resolveVidHideFamily(embedUrl: String, parentPageUrl: String): List<SupJavSource> {
