@@ -41,7 +41,8 @@ class SextbSourceSelectionTest {
     }
 
     @Test
-    fun unknownDurationIsKeptRatherThanDiscarded() {
+    fun invalidPlaylistIsRejectedButUnknownDurationIsKept() {
+        assertFalse(OnDeviceSources.isLikelyFullLength(9_061L, -1))
         assertTrue(OnDeviceSources.isLikelyFullLength(9_061L, null))
         assertTrue(OnDeviceSources.isLikelyFullLength(null, 108))
         // Short-form videos are not subject to the feature-length filter.
