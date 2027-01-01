@@ -38,6 +38,24 @@ object SupJavEmbedResolvers {
 
         try {
             when {
+                // Direct stream URLs (including audinifer playlist URLs) must not be fetched as HTML pages.
+                lower.contains(".m3u8") || lower.substringBefore('?').endsWith(".mp4") -> {
+                    val isHls = lower.contains(".m3u8") || lower.contains("playlist.txt")
+                    sources.add(
+                        SupJavSource(
+                            url = embedUrl,
+                            mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
+                            quality = "Auto",
+                            isHls = isHls,
+                            headers = mapOf(
+                                "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
+                                "Referer" to parentPageUrl
+                            ),
+                            sourceName = if (isHls) "Direct HLS" else "Direct MP4"
+                        )
+                    )
+                }
+
                 // 1. TVLogy / SupPlayer
                 lower.contains("tvlogy") || lower.contains("play.supjav") -> {
                     sources.addAll(resolveTvlogy(embedUrl, parentPageUrl))
@@ -82,24 +100,6 @@ object SupJavEmbedResolvers {
                             )
                         )
                     }
-                }
-
-                // 6. Direct HLS or MP4 stream
-                lower.contains(".m3u8") || lower.contains(".mp4") -> {
-                    val isHls = lower.contains(".m3u8")
-                    sources.add(
-                        SupJavSource(
-                            url = embedUrl,
-                            mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                            quality = "Auto",
-                            isHls = isHls,
-                            headers = mapOf(
-                                "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
-                                "Referer" to parentPageUrl
-                            ),
-                            sourceName = if (isHls) "SupJav Direct HLS" else "SupJav Direct MP4"
-                        )
-                    )
                 }
 
                 // 7. Generic HTML Scraper for other video hosts (Fembed, Fasting, Filelions, Mixdrop, etc.)
