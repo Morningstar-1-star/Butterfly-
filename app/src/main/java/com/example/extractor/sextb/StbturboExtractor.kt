@@ -136,7 +136,7 @@ object StbturboExtractor {
                     VideoSource(
                         url = hlsUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = isHls,
                         headers = playbackHeaders,
                         sourceName = "Stbturbo"
@@ -158,7 +158,7 @@ object StbturboExtractor {
                 VideoSource(
                     url = streamUrl,
                     mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                    quality = "1080p",
+                    quality = "Auto",
                     isHls = isHls,
                     headers = playbackHeaders,
                     sourceName = "Stbturbo Video"
@@ -186,7 +186,7 @@ object StbturboExtractor {
                     VideoSource(
                         url = foundUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = isHls,
                         headers = playbackHeaders,
                         sourceName = "Stbturbo Stream"

@@ -74,7 +74,7 @@ object StreamTapeExtractor {
                 VideoSource(
                     url = streamUrl,
                     mimeType = "video/mp4",
-                    quality = "1080p",
+                    quality = "Auto",
                     isHls = false,
                     headers = mapOf(
                         "User-Agent" to userAgent,
@@ -97,7 +97,7 @@ object StreamTapeExtractor {
                 VideoSource(
                     url = streamUrl,
                     mimeType = "video/mp4",
-                    quality = "1080p",
+                    quality = "Auto",
                     isHls = false,
                     headers = mapOf(
                         "User-Agent" to userAgent,

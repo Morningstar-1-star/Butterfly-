@@ -251,7 +251,9 @@ data class StreamData(
     val chapters: List<com.example.extractor.chapters.VideoChapter> = emptyList(),
     val heatmap: VideoHeatmap? = null,
     val previewThumbnails: List<String> = emptyList(),
-    val storyboard: StoryboardSpec? = null
+    val storyboard: StoryboardSpec? = null,
+    // Optional source-page runtime, used to reject short preview streams.
+    val durationSeconds: Long = -1L
 ) {
     fun getDisplayTitle(showOriginal: Boolean = false, appLanguage: String = "en"): String {
         if (showOriginal) {

@@ -118,8 +118,14 @@ object SextbResolver {
 
         val doc = Jsoup.parse(html, effectivePageUrl)
 
-        // 3. Direct #video_player on details page check
-        val directPlayerEl = doc.selectFirst("#video_player[data-hash], [data-hash], .player-wrapper [data-hash]")
+        // A details page with server buttons may also contain a separate preview player.
+        // Do not treat its page-level data-hash/video element as the main movie source.
+        val hasExplicitServerButtons = doc.select(
+            ".episode-list .btn-player, .btn-player, .list-server [data-id], .player-servers [data-id], .server-item[data-id], .play-btn[data-id], .btn-play[data-id]"
+        ).isNotEmpty()
+
+        // 3. Direct #video_player is only a fallback on pages without selectable server buttons.
+        val directPlayerEl = if (hasExplicitServerButtons) null else doc.selectFirst("#video_player[data-hash], [data-hash], .player-wrapper [data-hash]")
         val pageDataHash = directPlayerEl?.attr("data-hash")?.trim() ?: directPlayerEl?.attr("data-src")?.trim()
         if (!pageDataHash.isNullOrBlank()) {
             val hlsUrl = StbturboExtractor.httpsify(pageDataHash)
@@ -130,7 +136,7 @@ object SextbResolver {
                     VideoSource(
                         url = hlsUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = isHls,
                         headers = mapOf(
                             "User-Agent" to DEFAULT_UA,
@@ -169,23 +175,29 @@ object SextbResolver {
             val seenEpisodes = mutableSetOf<String>()
             // Prefer full-length main servers (ST/SW/DD/FL) ahead of F4 (which often serves short ~2m previews),
             // and keep VIP/trailer/preview buttons strictly last.
+            fun buttonLabel(btn: org.jsoup.nodes.Element): String =
+                listOf(btn.text(), btn.attr("data-type"), btn.attr("data-server"), btn.attr("title"))
+                    .filter { it.isNotBlank() }.joinToString(" ").lowercase()
+            fun hasToken(value: String, token: String): Boolean =
+                Regex("\\b" + Regex.escape(token) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)
+
             val orderedButtons = btnPlayers.sortedBy { btn ->
-                val text = "${btn.text()} ${btn.attr("class")} ${btn.attr("data-type")} ${btn.attr("title")}".lowercase()
+                val label = buttonLabel(btn)
                 when {
-                    text.contains("trailer") || text.contains("preview") || text.contains("sample") -> 99
-                    text.contains("vip") -> 50
-                    text.contains("st") || text.contains("stb") -> 0
-                    text.contains("sw") -> 1
-                    text.contains("dd") -> 2
-                    text.contains("fl") -> 3
-                    text.contains("f4") -> 4
+                    listOf("trailer", "preview", "sample").any { label.contains(it) } -> 99
+                    label.contains("vip") -> 50
+                    listOf("st", "stb", "streamtape", "streamtb").any { hasToken(label, it) } -> 0
+                    listOf("sw", "streamwish", "wish").any { hasToken(label, it) } -> 1
+                    hasToken(label, "dd") -> 2
+                    listOf("fl", "flaswish").any { hasToken(label, it) } -> 3
+                    hasToken(label, "f4") -> 4
                     else -> 5
                 }
             }
             var successfulButtons = 0
             for (btn in orderedButtons) {
-                val btnTextLower = btn.text().lowercase()
-                if (btnTextLower.contains("vip") || btnTextLower.contains("trailer") || btnTextLower.contains("preview") || btnTextLower.contains("sample")) continue
+                val btnTextLower = buttonLabel(btn)
+                if (btnTextLower.contains("vip") || listOf("trailer", "preview", "sample").any { btnTextLower.contains(it) }) continue
                 val episode = btn.attr("data-id").ifBlank { btn.attr("data-episode") }.ifBlank { btn.attr("data-ep") }.trim()
                 val episodeNum = episode.toLongOrNull()
                 if (episode.isBlank() || (episodeNum != null && episodeNum <= 0L) || seenEpisodes.contains(episode)) continue
@@ -224,7 +236,7 @@ object SextbResolver {
         }
 
         // 5. Fallback: direct iframes in page HTML
-        if (resolvedSources.isEmpty()) {
+        if (resolvedSources.isEmpty() && !hasExplicitServerButtons) {
             val embedUrls = SextbParser.extractPlayerEmbedUrls(html, effectivePageUrl)
             for (embedUrl in embedUrls) {
                 try {
@@ -237,7 +249,7 @@ object SextbResolver {
         }
 
         // 6. Fallback: direct HTML5 video / script sources
-        if (resolvedSources.isEmpty()) {
+        if (resolvedSources.isEmpty() && !hasExplicitServerButtons) {
             val directSources = SextbParser.parseDirectVideoSources(doc, effectivePageUrl)
             resolvedSources.addAll(directSources)
 
@@ -435,7 +447,7 @@ object SextbResolver {
         for (iframe in iframeElements) {
             val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }
             if (src.isNotBlank()) {
-                val cleaned = cleanIframeUrl(src)
+                val cleaned = normalizeEmbedUrlPreservingQuery(src)
                 if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                     list.add(cleaned)
                 }
@@ -446,17 +458,20 @@ object SextbResolver {
         val iframeRegex = Regex("""(?:<iframe[^>]+src=|"iframe"\s*:\s*|src=)\\?["']([^"'\\]+)\\?["']""", RegexOption.IGNORE_CASE)
         for (match in iframeRegex.findAll(responseBody)) {
             val src = match.groupValues[1]
-            val cleaned = cleanIframeUrl(src)
+            val cleaned = normalizeEmbedUrlPreservingQuery(src)
             if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                 list.add(cleaned)
             }
         }
 
         // 3. Direct embed player URLs anywhere in response
-        val embedRegex = Regex("""https?://[^"'\s<>]*(?:stbturbo|streamtape|streamtb|f4scdn|f4splay|f4stream|hglink|ryderjet|playmogo)[^"'\s<>]*""", RegexOption.IGNORE_CASE)
+        val embedRegex = Regex(
+            """https?://[^"'\s<>]*(?:stbturbo|streamtape|streamtb|f4scdn|f4splay|f4stream|hglink|ryderjet|playmogo|audinifer|vidhide|streamhg|flaswish|streamwish|wishembed)[^"'\s<>]*""",
+            RegexOption.IGNORE_CASE
+        )
         for (match in embedRegex.findAll(responseBody)) {
             val src = match.groupValues[0].replace("\\/", "/").trim()
-            val cleaned = cleanIframeUrl(src)
+            val cleaned = normalizeEmbedUrlPreservingQuery(src)
             if (cleaned.isNotBlank() && !list.contains(cleaned)) {
                 list.add(cleaned)
             }
@@ -504,7 +519,8 @@ object SextbResolver {
         return lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") ||
             lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
             lower.contains("dwish") || lower.contains("filelions") || lower.contains("dood") ||
-            lower.contains("ds2play") || lower.contains("voe.sx")
+            lower.contains("ds2play") || lower.contains("voe.sx") || lower.contains("audinifer.com") ||
+            lower.contains("vidhide") || lower.contains("streamhg") || lower.contains("flaswish")
     }
 
     private suspend fun resolveViaSupJavBridge(embedUrl: String, parentReferer: String): List<VideoSource> {
@@ -533,7 +549,7 @@ object SextbResolver {
             lower.contains("720") -> "720p"
             lower.contains("480") -> "480p"
             lower.contains("360") -> "360p"
-            else -> "1080p"
+            else -> "Auto"
         }
     }
 
@@ -632,12 +648,15 @@ object SextbResolver {
                 streamUrl.contains(".m3u8", ignoreCase = true) ||
                 streamUrl.contains("playlist.txt", ignoreCase = true) ||
                 streamUrl.contains("/index.txt", ignoreCase = true)
+            val declaredQuality = listOf("quality", "label", "resolution")
+                .firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() && it != "null" } }
+                ?: "Auto"
 
             listOf(
                 VideoSource(
                     url = streamUrl,
                     mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                    quality = "1080p",
+                    quality = normalizeQualityFromText(declaredQuality),
                     isHls = isHls,
                     headers = mapOf(
                         "User-Agent" to DEFAULT_UA,
@@ -702,7 +721,7 @@ object SextbResolver {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val file = obj.optString("file").ifBlank { obj.optString("src") }
-                        val label = obj.optString("label", "1080p")
+                        val label = obj.optString("label", "Auto")
                         val type = obj.optString("type")
                         if (file.isNotBlank() && file.startsWith("http")) {
                             val isHls = file.contains(".m3u8") || type.equals("hls", ignoreCase = true)
@@ -731,7 +750,7 @@ object SextbResolver {
                     VideoSource(
                         url = url,
                         mimeType = "application/x-mpegURL",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = true,
                         headers = playbackHeaders,
                         sourceName = "SEXТB HLS Master"
@@ -749,7 +768,7 @@ object SextbResolver {
                     VideoSource(
                         url = url,
                         mimeType = "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = false,
                         headers = playbackHeaders,
                         sourceName = "SEXТB Direct MP4"

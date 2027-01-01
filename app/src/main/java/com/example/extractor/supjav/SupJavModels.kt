@@ -10,7 +10,7 @@ import com.example.model.VideoItem
 data class SupJavSource(
     val url: String,
     val mimeType: String = "application/x-mpegURL",
-    val quality: String = "1080p",
+    val quality: String = "Auto",
     val isHls: Boolean = true,
     val headers: Map<String, String> = emptyMap(),
     val sourceName: String = "SupJav HLS"
