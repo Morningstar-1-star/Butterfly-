@@ -404,7 +404,7 @@ object SextbParser {
                     VideoSource(
                         url = fileUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = isHls,
                         headers = mapOf("Referer" to referer)
                     )
@@ -465,7 +465,7 @@ object SextbParser {
             lower.contains("720") -> "720p"
             lower.contains("480") -> "480p"
             lower.contains("360") -> "360p"
-            else -> "1080p"
+            else -> "Auto"
         }
     }
 
