@@ -314,6 +314,7 @@ fun SearchScreen(initial: String?) {
                         previewThumbnails = stream.previewThumbnails,
                         rawTitle = item.rawTitle ?: item.title,
                         altStreams = all,
+                        heatmap = stream.heatmap,
                     )
                     app.openVideo(video)
                 },

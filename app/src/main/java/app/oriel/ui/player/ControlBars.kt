@@ -159,7 +159,7 @@ private fun PlayButton(app: AppState, stay: () -> Unit) {
         Modifier.size(PLAY_SIZE)
             .clearAndSetSemantics { contentDescription = name; role = Role.Button; onClick { press(); true } }
             .pressClickable(haptic = null, onClick = press)
-            .playerGlass(CircleShape, 0.38f),
+            .liquidGlassPlayButton(),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -205,6 +205,11 @@ internal fun BottomBar(
     val isLive by connection.isLive.collectAsState()
     val watch by app.watch.state.collectAsState()
     val chapters = watch.page?.chapters.orEmpty()
+    val heatmap = remember(watch.video?.id, watch.page?.heatmap) {
+        val ext = watch.video?.id?.takeIf { ExternalStreams.isExternalId(it) }
+            ?.let { ExternalStreams.lookup(ExternalStreams.tokenOf(it))?.heatmap }
+        watch.page?.heatmap?.takeIf { it.size >= 4 } ?: ext.orEmpty()
+    }
     Box(modifier.fillMaxWidth().padding(start = space.gutter, end = space.gutter, bottom = space.foot)) {
         val rowShown = !scrub.on && !rail
         val row = animateFloatAsState(if (rowShown) 1f else 0f, motion(spring(stiffness = 900f)), label = "bottomRow")
@@ -235,12 +240,12 @@ internal fun BottomBar(
                 does.onFullscreen, iconSize = 27.dp, enabled = rowShown, dimmed = false, modifier = Modifier.offset(x = GLYPH_OVERHANG),
             )
         }
-        if (scrub.on) ScrubRise(app, scrub, chapters, Modifier.align(Alignment.BottomStart).padding(bottom = space.barMiddle + 14.dp), if (space.fullscreen) 208.dp else 148.dp)
+        if (scrub.on) ScrubRise(app, scrub, chapters, Modifier.align(Alignment.BottomStart).padding(bottom = space.barMiddle + if (heatmap.size >= 4) 36.dp else 14.dp), if (space.fullscreen) 208.dp else 148.dp)
         androidx.compose.animation.AnimatedVisibility(
             rail && !isLive, Modifier.zIndex(2f).align(Alignment.BottomCenter).padding(bottom = space.barMiddle + 14.dp).widthIn(max = 460.dp),
             enter = enterMotion(fadeIn(tween(120)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.94f)), exit = exitMotion(fadeOut(tween(120))),
         ) { SpeedCapsule(ruler, Modifier.fillMaxWidth()) { ruler.goTo(1f) } }
-        if (!isLive) Scrubber(app, connection, position, scrub, duration, chapters, space, does, Modifier.align(Alignment.BottomStart))
+        if (!isLive) Scrubber(app, connection, position, scrub, duration, chapters, heatmap, space, does, Modifier.align(Alignment.BottomStart))
     }
 }
 
@@ -293,6 +298,7 @@ private fun Scrubber(
     scrub: Scrub,
     duration: Long,
     chapters: List<Chapter>,
+    heatmap: List<Float>,
     space: ControlSpace,
     does: BottomActions,
     modifier: Modifier,
@@ -326,5 +332,6 @@ private fun Scrubber(
         middle = space.barMiddle,
         fillColorArgb = seekColor,
         thumbImageUri = thumbUri,
+        heatmap = heatmap,
     )
 }

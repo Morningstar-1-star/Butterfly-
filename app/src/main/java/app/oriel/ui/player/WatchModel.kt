@@ -327,6 +327,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             commentsCount = e.comments.takeIf { it.isNotEmpty() }?.size?.toString(),
             commentTeaser = e.comments.firstOrNull()?.text,
             commentTeaserAvatar = e.comments.firstOrNull()?.authorAvatar,
+            heatmap = e.heatmap,
         )
     }
 

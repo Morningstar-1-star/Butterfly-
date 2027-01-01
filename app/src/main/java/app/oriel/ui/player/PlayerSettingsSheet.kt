@@ -188,6 +188,7 @@ private fun ServerRow(app: AppState, line: Boolean) {
                             previewThumbnails = st.previewThumbnails.ifEmpty { entry.previewThumbnails },
                             rawTitle = entry.rawTitle,
                             altStreams = entry.altStreams,
+                            heatmap = st.heatmap.ifEmpty { entry.heatmap },
                         )
                         app.openVideo(switched)
                     }

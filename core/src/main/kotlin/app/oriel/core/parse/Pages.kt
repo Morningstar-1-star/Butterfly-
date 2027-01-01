@@ -334,7 +334,38 @@ object Pages {
             relatedContinuation = relatedContinuation,
             playlist = watchNext.at("playlist", "playlist")?.let(::playlistPanel),
             chatToken = ChatPages.token(watchNext.at("conversationBar", "liveChatRenderer")),
+            heatmap = heatmap(root),
         )
+    }
+
+    /** Extracts YouTube's normalized "Most Replayed" heatmap markers from watch response JSON. */
+    internal fun heatmap(root: JsonElement): List<Float> {
+        val raw = ArrayList<Float>()
+        for (renderer in root.findAll("heatMarkerRenderer")) {
+            val score = renderer["heatMarkerIntensityScoreNormalized"].string?.toFloatOrNull()
+                ?: renderer["intensityScoreNormalized"].string?.toFloatOrNull()
+                ?: runCatching { renderer["heatMarkerIntensityScoreNormalized"].toString().trim('"').toFloatOrNull() }.getOrNull()
+                ?: runCatching { renderer["intensityScoreNormalized"].toString().trim('"').toFloatOrNull() }.getOrNull()
+                ?: continue
+            if (score.isFinite()) raw += score.coerceIn(0f, 1f)
+        }
+        if (raw.size < 4) {
+            for (entity in root.findAll("macroMarkersListEntity")) {
+                val markers = entity.at("markersList", "markers").arr
+                for (m in markers) {
+                    val v = m["intensityScoreNormalized"].string?.toFloatOrNull()
+                        ?: runCatching { m["intensityScoreNormalized"].toString().trim('"').toFloatOrNull() }.getOrNull()
+                        ?: continue
+                    if (v.isFinite()) raw += v.coerceIn(0f, 1f)
+                }
+                if (raw.size >= 4) break
+            }
+        }
+        if (raw.size < 4) return emptyList()
+        val maxV = raw.maxOrNull() ?: return emptyList()
+        val minV = raw.minOrNull() ?: 0f
+        val span = (maxV - minV)
+        return if (span > 0.001f) raw.map { ((it - minV) / span).coerceIn(0f, 1f) } else emptyList()
     }
 
     private fun chapters(root: JsonElement): List<Chapter> {

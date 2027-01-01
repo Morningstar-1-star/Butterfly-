@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -103,6 +104,8 @@ fun ThinSlider(
     fillColorArgb: Long = 0L,
     /** Optional custom local image URI rendered as the seekbar thumb. */
     thumbImageUri: String? = null,
+    /** Normalized 0..1 "most replayed" heatmap curve rendered smoothly above the seekbar track. */
+    heatmap: List<Float> = emptyList(),
 ) {
     var dragging by remember { mutableStateOf(false) }
     val onChange by rememberUpdatedState(onValueChange)
@@ -117,13 +120,17 @@ fun ThinSlider(
     val fillFactor = animateFloatAsState(if (loading && atStart) 0f else 1f, motion(tween(450, easing = FastOutSlowInEasing)), label = "fill")
     // One path, refilled each frame, rather than a new one per frame of a drag.
     val capsule = remember { Path() }
+    val heatPath = remember { Path() }
+    val heatStroke = remember { Path() }
     val sheen = rememberSheen(loading)
 
     val fillColor = if (fillColorArgb != 0L) Color(fillColorArgb).copy(alpha = 0.95f) else FILL
+    val hasHeatmap = heatmap.size >= 4
+    val heatHeight = if (hasHeatmap) (if (activeHeight > 12.dp) 26.dp else 20.dp) else 0.dp
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(touchHeight)
+            .height(touchHeight + heatHeight)
             // TalkBack: announced as a position, and swiping up or down (or "set progress") seeks.
             .semantics {
                 contentDescription = "Seek"
@@ -143,11 +150,25 @@ fun ThinSlider(
         contentAlignment = Alignment.BottomCenter,
     ) {
         val barWidthPx = constraints.maxWidth.toFloat()
-        Canvas(Modifier.fillMaxWidth().padding(bottom = middle - activeHeight / 2).height(activeHeight)) {
+        Canvas(Modifier.fillMaxWidth().padding(bottom = middle - activeHeight / 2).height(activeHeight + heatHeight)) {
             val h = idleHeight.toPx() + (activeHeight.toPx() - idleHeight.toPx()) * grow.value
+            val trackTop = size.height - activeHeight.toPx()
+            val heatMaxPx = heatHeight.toPx()
+            if (hasHeatmap && heatMaxPx > 2f) {
+                drawHeatmap(
+                    points = heatmap,
+                    fillPath = heatPath,
+                    strokePath = heatStroke,
+                    baseY = trackTop + (activeHeight.toPx() - h) / 2f - 1.5.dp.toPx(),
+                    maxHeight = heatMaxPx - 2.dp.toPx(),
+                    progress = value().coerceIn(0f, 1f),
+                    activeColor = fillColor,
+                    boost = dragging,
+                )
+            }
             capsule.reset()
             capsule.addRoundRect(RoundRect(0f, 0f, size.width, h, CornerRadius(h / 2f)))
-            translate(top = (size.height - h) / 2f) {
+            translate(top = trackTop + (activeHeight.toPx() - h) / 2f) {
                 clipPath(capsule) {
                     val bar = Size(size.width, h)
                     drawRect(REST, size = bar)
@@ -178,7 +199,9 @@ fun ThinSlider(
                     style = Stroke(width = 0.75.dp.toPx()),
                 )
             }
-            origin()?.let { drawOrigin(it) }
+            origin()?.let {
+                translate(top = trackTop) { drawOrigin(it) }
+            }
         }
         if (!thumbImageUri.isNullOrBlank()) {
             val thumbSize = if (dragging) 24.dp else 18.dp
@@ -203,6 +226,56 @@ fun ThinSlider(
 private val FILL = Color.White.copy(alpha = 0.92f)
 private val BUFFERED = Color.White.copy(alpha = 0.40f)
 private val REST = Color.White.copy(alpha = 0.22f)
+
+/** Smooth cubic-Bezier "Most Replayed" heatmap wave anchored directly above the capsule track. */
+private fun DrawScope.drawHeatmap(
+    points: List<Float>,
+    fillPath: Path,
+    strokePath: Path,
+    baseY: Float,
+    maxHeight: Float,
+    progress: Float,
+    activeColor: Color,
+    boost: Boolean,
+) {
+    val count = points.size
+    if (count < 4 || size.width <= 1f) return
+    val stepX = size.width / (count - 1).toFloat()
+    val alphaBase = if (boost) 0.42f else 0.26f
+    val alphaPlayed = if (boost) 0.56f else 0.38f
+
+    strokePath.reset()
+    val y0 = baseY - points[0].coerceIn(0f, 1f) * maxHeight
+    strokePath.moveTo(0f, y0)
+    var prevX = 0f
+    var prevY = y0
+    for (i in 1 until count) {
+        val x = i * stepX
+        val y = baseY - points[i].coerceIn(0f, 1f) * maxHeight
+        val midX = (prevX + x) * 0.5f
+        strokePath.cubicTo(midX, prevY, midX, y, x, y)
+        prevX = x
+        prevY = y
+    }
+
+    fillPath.reset()
+    fillPath.addPath(strokePath)
+    fillPath.lineTo(size.width, baseY)
+    fillPath.lineTo(0f, baseY)
+    fillPath.close()
+
+    // Base translucent grey curve (matches YouTube's "Most Replayed" silhouette).
+    drawPath(fillPath, Color.White.copy(alpha = alphaBase))
+    // Brighter played slice clipped up to current playback position.
+    val playedX = size.width * progress.coerceIn(0f, 1f)
+    if (playedX > 1f) {
+        clipRect(left = 0f, top = baseY - maxHeight - 4f, right = playedX, bottom = baseY + 2f) {
+            drawPath(fillPath, activeColor.copy(alpha = alphaPlayed))
+        }
+    }
+    // Delicate top contour highlight for clarity over dark & bright frames alike.
+    drawPath(strokePath, Color.White.copy(alpha = if (boost) 0.62f else 0.38f), style = Stroke(width = 1.dp.toPx()))
+}
 
 private fun DrawScope.drawSegment(s: Segment, durationMs: Long, bar: Size) {
     val from = bar.width * (s.startMs.toFloat() / durationMs).coerceIn(0f, 1f)
