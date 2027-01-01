@@ -765,7 +765,7 @@ object SextbResolver {
                     VideoSource(
                         url = url,
                         mimeType = "video/mp4",
-                        quality = "1080p",
+                        quality = "Auto",
                         isHls = false,
                         headers = playbackHeaders,
                         sourceName = "SEXТB Direct MP4"
