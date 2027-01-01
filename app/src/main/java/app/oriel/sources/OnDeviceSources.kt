@@ -253,6 +253,8 @@ object OnDeviceSources {
     }
 
     internal fun isLikelyFullLength(expectedDurationSec: Long?, streamDurationSec: Int?): Boolean {
+        // -1 is reserved by the playlist probe for a confirmed non-HLS/HTTP-error response.
+        if (streamDurationSec == -1) return false
         if (expectedDurationSec == null || expectedDurationSec < 20 * 60L || streamDurationSec == null || streamDurationSec <= 0) return true
         // Allow generous upstream variance while excluding obvious 1–3 minute preview clips.
         return streamDurationSec >= (expectedDurationSec * 0.55).toInt()
@@ -292,16 +294,28 @@ object OnDeviceSources {
             val req = okhttp3.Request.Builder().url(target).apply {
                 headers.forEach { (k, v) -> if (!k.equals("X-Butterfly-Tls-Mode", ignoreCase = true)) header(k, v) }
             }.build()
-            return client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+            val call = client.newCall(req)
+            call.timeout().timeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            return call.execute().use { resp ->
+                if (!resp.isSuccessful) return@use "__INVALID_HLS_HTTP__"
+                resp.body?.string()
             }
         }
-        var body = fetch(url) ?: return null
+
+        var body = fetch(url) ?: return null // Network failure: keep as unknown, don't discard.
+        if (!body.trimStart().startsWith("#EXTM3U")) return -1 // HTTP 200 HTML/error page.
         if (body.contains("#EXT-X-STREAM-INF")) {
-            val childLine = body.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+            val childLine = body.lineSequence().map { it.trim() }
+                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
             val childUrl = if (childLine.startsWith("http")) childLine else java.net.URI(url).resolve(childLine).toString()
             body = fetch(childUrl) ?: return null
+            if (!body.trimStart().startsWith("#EXTM3U")) return -1
         }
+
+        // A live/rolling playlist describes only its current window, not the feature's full runtime.
+        // Leave its duration unknown so it cannot be mistaken for a short trailer.
+        if (!body.contains("#EXT-X-ENDLIST")) return null
+
         var total = 0.0
         for (line in body.lineSequence()) {
             if (line.startsWith("#EXTINF:")) {
