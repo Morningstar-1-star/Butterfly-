@@ -16,16 +16,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-disabled: false
 
@@ -171,14 +171,14 @@ jobs:
           echo "{\"versionName\": \"$VERSION_NAME\", \"versionCode\": $VERSION_CODE, \"tagName\": \"$RELEASE_TAG\", \"downloadUrl\": \"https://github.com/Morningstar-1-star/Butterfly-/releases/download/$RELEASE_TAG/$APK_NAME\", \"apkName\": \"$APK_NAME\", \"apkSize\": $APK_SIZE, \"publishedAt\": \"$CURRENT_DATE\", \"changelog\": [\"Fixed Google Sign-In & Firebase AI Logic SHA-1/App Check diagnostics and CI keystore signing\", \"Redesigned minimal YouTube Premium video cards with top-right Watch Later, Queue, and long-press playlist picker\", \"Added SubtitleCat JAV code lookup and manual subtitle file/URL/search loading\", \"Optimized RuTube playback speed, filtered invalid SpankBang entries, and fixed mini-player close behavior\"]}" > release-apk/update.json
 
       - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Butterfly-${{ env.VERSION_NAME }}-v${{ env.VERSION_CODE }}
           path: release-apk/*
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: "Butterfly v${{ env.VERSION_NAME }} (Build ${{ env.VERSION_CODE }})"
