@@ -151,7 +151,7 @@ object SupJavEmbedResolvers {
                     SupJavSource(
                         url = streamUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = "Auto",
+                        quality = if (isHls) "1080p FHD • TVLogy HLS" else "720p HD • TVLogy MP4",
                         isHls = isHls,
                         headers = headers,
                         sourceName = "TVLogy (SupJav Server)"
@@ -168,7 +168,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = streamUrl,
                             mimeType = "application/x-mpegURL",
-                            quality = "Auto",
+                            quality = "1080p FHD • TVLogy HLS",
                             isHls = true,
                             headers = headers,
                             sourceName = "TVLogy (SupJav Master HLS)"
@@ -186,7 +186,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = streamUrl,
                             mimeType = "video/mp4",
-                            quality = "Auto",
+                            quality = "720p HD • TVLogy MP4",
                             isHls = false,
                             headers = headers,
                             sourceName = "TVLogy (SupJav MP4)"
@@ -305,7 +305,7 @@ object SupJavEmbedResolvers {
                     SupJavSource(
                         url = streamUrl,
                         mimeType = "application/x-mpegURL",
-                        quality = "Auto",
+                        quality = "1080p FHD • VOE HLS",
                         isHls = true,
                         headers = headers,
                         sourceName = "VOE (SupJav Server)"
@@ -327,7 +327,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = decoded,
                             mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                            quality = "Auto",
+                            quality = if (isHls) "1080p FHD • VOE HLS" else "720p HD",
                             isHls = isHls,
                             headers = headers,
                             sourceName = "VOE (SupJav Decoded)"
@@ -344,7 +344,7 @@ object SupJavEmbedResolvers {
                     SupJavSource(
                         url = m3u8Matcher.group(),
                         mimeType = "application/x-mpegURL",
-                        quality = "Auto",
+                        quality = "1080p FHD • VOE HLS",
                         isHls = true,
                         headers = headers,
                         sourceName = "VOE (SupJav HLS)"
@@ -399,7 +399,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = streamUrl,
                             mimeType = "video/mp4",
-                            quality = "Auto",
+                            quality = "1080p HD • DoodStream",
                             isHls = false,
                             headers = mapOf(
                                 "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
@@ -452,7 +452,7 @@ object SupJavEmbedResolvers {
                     SupJavSource(
                         url = url,
                         mimeType = "application/x-mpegURL",
-                        quality = "Auto",
+                        quality = "1080p FHD • HLS",
                         isHls = true,
                         headers = headers,
                         sourceName = "SupJav Host ($host)"
@@ -468,7 +468,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = url,
                             mimeType = "video/mp4",
-                            quality = "Auto",
+                            quality = "720p HD • MP4",
                             isHls = false,
                             headers = headers,
                             sourceName = "SupJav Host ($host)"
