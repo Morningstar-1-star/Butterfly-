@@ -43,15 +43,21 @@ object SupJavEmbedResolvers {
                     sources.addAll(resolveTvlogy(embedUrl, parentPageUrl))
                 }
 
-                // 2. StreamWish / Wishembed / Awish / Dwish / Strwish / Cdnwish / Hglink / Ryderjet / Playmogo
-                lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
-                        lower.contains("dwish") || lower.contains("embedwish") || lower.contains("strwish") ||
-                        lower.contains("cdnwish") || lower.contains("sfastwish") || lower.contains("filelions") ||
-                        lower.contains("hglink") || lower.contains("ryderjet") || lower.contains("playmogo") -> {
-                    sources.addAll(resolveStreamwish(embedUrl, parentPageUrl))
+                // 2. VidHide / StreamHG family (including the audinifer host used by some Sextb SW buttons).
+                lower.contains("audinifer.com") || lower.contains("vidhide") || lower.contains("streamhg") -> {
+                    sources.addAll(resolveStreamwish(embedUrl, parentPageUrl, "VidHide/StreamHG"))
                 }
 
-                // 3. VOE
+                // 3. StreamWish-compatible hosts, including Flaswish.
+                lower.contains("streamwish") || lower.contains("wishembed") || lower.contains("awish") ||
+                        lower.contains("dwish") || lower.contains("embedwish") || lower.contains("strwish") ||
+                        lower.contains("flaswish") || lower.contains("cdnwish") || lower.contains("sfastwish") ||
+                        lower.contains("filelions") || lower.contains("hglink") || lower.contains("ryderjet") ||
+                        lower.contains("playmogo") -> {
+                    sources.addAll(resolveStreamwish(embedUrl, parentPageUrl, if (lower.contains("flaswish")) "Flaswish" else "StreamWish"))
+                }
+
+                // 4. VOE
                 lower.contains("voe.sx") || lower.contains("voe-unblock") || lower.contains("audaciousdefaulthouse") -> {
                     sources.addAll(resolveVoe(embedUrl, parentPageUrl))
                 }
@@ -85,7 +91,7 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = embedUrl,
                             mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                            quality = if (isHls) "1080p FHD" else "720p HD",
+                            quality = "Auto",
                             isHls = isHls,
                             headers = mapOf(
                                 "User-Agent" to SupJavNetwork.DEFAULT_USER_AGENT,
@@ -197,7 +203,7 @@ object SupJavEmbedResolvers {
     // ----------------------------------------------------
     // StreamWish / Wishembed / Awish / Dwish Extractor
     // ----------------------------------------------------
-    private suspend fun resolveStreamwish(embedUrl: String, parentPageUrl: String): List<SupJavSource> = withContext(Dispatchers.IO) {
+    private suspend fun resolveStreamwish(embedUrl: String, parentPageUrl: String, providerLabel: String = "StreamWish"): List<SupJavSource> = withContext(Dispatchers.IO) {
         val sources = mutableListOf<SupJavSource>()
         try {
             val req = Request.Builder()
@@ -237,10 +243,10 @@ object SupJavEmbedResolvers {
                     SupJavSource(
                         url = streamUrl,
                         mimeType = if (isHls) "application/x-mpegURL" else "video/mp4",
-                        quality = if (isHls) "1080p FHD • StreamWish HLS" else "720p HD • StreamWish MP4",
+                        quality = "Auto",
                         isHls = isHls,
                         headers = headers,
-                        sourceName = "StreamWish (SupJav Server)"
+                        sourceName = "$providerLabel (SupJav Server)"
                     )
                 )
             }
@@ -254,10 +260,10 @@ object SupJavEmbedResolvers {
                         SupJavSource(
                             url = streamUrl,
                             mimeType = "application/x-mpegURL",
-                            quality = "1080p FHD • StreamWish HLS",
+                            quality = "Auto",
                             isHls = true,
                             headers = headers,
-                            sourceName = "StreamWish (SupJav HLS)"
+                            sourceName = "$providerLabel (SupJav HLS)"
                         )
                     )
                 }
